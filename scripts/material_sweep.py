@@ -58,6 +58,34 @@ def field(pos, pattern, pitch):
     return grad
 
 
+def coiled_fibre_field(pos, pitch, center, axis):
+    """Fine strands following a planar coil in mesh-local millimetres."""
+    offset = pos - center
+    height = offset @ axis
+    radial = offset - height[:, None] * axis
+    radius = np.linalg.norm(radial, axis=1)
+    safe_radius = np.maximum(radius, pitch)
+    outward = radial / safe_radius[:, None]
+    tangent = np.cross(axis, outward)
+    anchor = np.eye(3, dtype="f")[np.argmin(np.abs(axis))]
+    across = anchor - (anchor @ axis) * axis
+    across /= np.linalg.norm(across)
+    angle = np.arctan2(radial @ np.cross(axis, across), radial @ across)
+
+    frequency = 2 * np.pi / pitch
+    turns = max(1, round(0.32 * frequency * float(np.median(radius))))
+    # Integer turns close across the angular seam. The secondary band stops
+    # the fine strands from reading as evenly machined grooves.
+    gradient = np.zeros_like(pos)
+    for r, h, n, weight, shift in (
+        (0.76, 0.64, turns, 0.64, 0.0), (1.68, 0.93, turns * 2 + 1, 0.22, 1.4)
+    ):
+        phase = frequency * (r * radius + h * height) - n * angle + shift
+        direction = r * outward + h * axis - (n / (frequency * safe_radius))[:, None] * tangent
+        gradient += (weight * np.cos(phase))[:, None] * direction
+    return gradient * np.clip(radius / pitch - 1, 0, 1)[:, None]
+
+
 def add_texture(doc, blob, name, array, sampler):
     im = Image.fromarray(array)
     out = io.BytesIO()
@@ -91,6 +119,7 @@ def validate_class(profile):
         "weave",
         "metal",
         "fibres",
+        "coiled_fibres",
         "pebble",
         "pores",
     ):
@@ -107,7 +136,7 @@ def apply_slot(doc, binary, blob, index, cfg, classes, directory):
     if ext.get("KHR_materials_ior", {}).get("ior", 1.5) != 1.5:
         raise ValueError("Response profiles are calibrated for IOR 1.5; keep this optical material")
     pbr = mat.setdefault("pbrMetallicRoughness", {})
-    common = {"size", "meters_per_mesh_unit"}
+    common = {"size", "meters_per_mesh_unit", "coil"}
     if "class" in cfg:
         valid = set(cfg) <= common | {"class"}
     else:
@@ -144,6 +173,21 @@ def apply_slot(doc, binary, blob, index, cfg, classes, directory):
     mm = float(cfg.get("meters_per_mesh_unit", 1.0)) * 1000
     if not np.isfinite(mm) or mm <= 0:
         raise ValueError("Bind-space scale must be finite and positive")
+    uses_coil = any(classes[name]["pattern"] == "coiled_fibres" for name in labelmap.values())
+    if uses_coil:
+        coil = cfg.get("coil")
+        if not isinstance(coil, dict) or coil.keys() != {"center", "axis"}:
+            raise ValueError("Coiled fibres need a mesh-local coil center and axis")
+        center = np.asarray(coil["center"], "f")
+        axis = np.asarray(coil["axis"], "f")
+        axis_length = float(np.linalg.norm(axis))
+        if (center.shape != (3,) or axis.shape != (3,) or not np.isfinite(center).all()
+                or not np.isfinite(axis_length) or axis_length < 1e-8):
+            raise ValueError("Coil center and nonzero axis must be finite XYZ triples")
+        center = center * mm
+        axis = axis / axis_length
+    elif "coil" in cfg:
+        raise ValueError("A coil frame only applies to a coiled fibre class")
     labels = np.ones((size, size), np.uint8)
     if "mask" in cfg:
         mask = (directory / cfg["mask"]).read_bytes()
@@ -207,7 +251,10 @@ def apply_slot(doc, binary, blob, index, cfg, classes, directory):
             pitch = prop["pitch_mm"]
             # Fade sub-texel detail instead of aliasing pores into pepper.
             aa = np.clip((pitch / np.maximum(footprint[use], 0.0001) - 1.6) / 1.6, 0, 1)
-            grad = field(pp, prop["pattern"], pitch)
+            if prop["pattern"] == "coiled_fibres":
+                grad = coiled_fibre_field(pp, pitch, center, axis)
+            else:
+                grad = field(pp, prop["pattern"], pitch)
             slope -= (prop["slope"] * aa)[:, None] * np.column_stack(
                 ((grad * t[use]).sum(1), (grad * b[use]).sum(1))
             )

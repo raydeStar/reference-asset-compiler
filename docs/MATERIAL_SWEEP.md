@@ -44,6 +44,14 @@ The [surface library](../profiles/materials/surface-response.json) provides dry 
 - For mapped slots use core, uncompressed triangles, normals, and usable untransformed UV0 within 0–1. Size is 32–4096 square. Use unique UV islands to retain independent detail. Overlapping islands share the same pixels: they cannot express different assignments, and rest-space grain for both sides cannot be guaranteed. Use a unique atlas first if that matters. Supplied tangents take precedence; otherwise the baker derives a frame from UV gradients and vertex normals. Existing normal and roughness images must be embedded core textures. Use `keep` for unsupported materials, unusual IORs or animated shader controls.
 - Detail pitch is in millimetres. The default assumes one mesh-local unit is one metre. Set `meters_per_mesh_unit` per mapped slot if the mesh uses a different local scale; bake nonuniform scale first. Run this step **after** reduction, rebaking and delivery texture sizing. Do not downsize the result without rechecking the normal mips and packed alpha in the target renderer.
 
+For a dry natural-fibre rope already modelled as a planar coil, set the manifest's
+`profile` and `profile_sha256` to [the coiled hemp profile](../profiles/materials/coiled-hemp.json)
+and its hash. Assign the slot to `coiled_hemp`.
+Enter the centre of the coil and the axis perpendicular to its plane in the mesh's local coordinates.
+The fine normal detail follows the winding and retains the braid already in the source.
+For a coil laid flat in local XZ with its hub at the origin, the assigned slot can read
+`{"class":"coiled_hemp","size":4096,"coil":{"center":[0,0,0],"axis":[0,1,0]}}`.
+
 ## Raider replay
 
 For dry, weathered characters intended for Framewright Scene, initialize the

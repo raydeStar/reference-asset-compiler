@@ -1,0 +1,7 @@
+{
+  "schema": "rac.surface-response.v1",
+  "note": "Dry natural-fibre rope with a braid already present in the acquired surface.",
+  "classes": {
+    "coiled_hemp": {"roughness":[0.76,0.91],"metallic":0.0,"specular":0.48,"pattern":"coiled_fibres","pitch_mm":1.55,"slope":0.28,"retain_normal":0.77}
+  }
+}

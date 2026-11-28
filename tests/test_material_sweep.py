@@ -11,7 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from compress_textures import read_glb, write_glb
-from material_sweep import starter, sweep
+from material_sweep import coiled_fibre_field, starter, sweep
 from surface_atlas import read_image
 
 
@@ -113,6 +113,39 @@ def test_encoded_channels_and_replay(tmp_path):
     assert set(left[:, :, 3].flat) == {round(0.48 * 255)} and set(right[:, :, 3].flat) == {255}
     n = np.asarray(read_image(d, b, mat["normalTexture"])).astype(float) / 127.5 - 1
     assert np.all(np.abs(np.linalg.norm(n, axis=-1) - 1) < 0.007) and np.std(n[:, :32, 0]) > 0.015
+
+
+def test_coiled_fibre_relief_closes_across_the_angular_seam():
+    points = np.array([[-100, 0, -0.00001], [-100, 0, 0.00001], [0, 0, 0]], "f")
+    relief = coiled_fibre_field(points, 1.55, np.zeros(3, "f"), np.array([0, 1, 0], "f"))
+    assert np.allclose(relief[0], relief[1], atol=0.0001)
+    assert np.all(relief[2] == 0)
+
+
+def test_coiled_hemp_requires_a_frame_and_keeps_source_geometry(tmp_path):
+    src, cfg = swatch(tmp_path)
+    assignment = json.loads(cfg.read_text())
+    profile = Path(__file__).resolve().parents[1] / "profiles/materials/coiled-hemp.json"
+    assignment["profile"] = str(profile)
+    assignment["profile_sha256"] = hashlib.sha256(profile.read_bytes()).hexdigest()
+    slot = {"class": "coiled_hemp", "size": 64}
+    assignment["materials"]["Hand-painted"] = slot
+    cfg.write_text(json.dumps(assignment))
+    target = tmp_path / "rope.glb"
+    report = tmp_path / "rope.json"
+    with pytest.raises(ValueError, match="coil center and axis"):
+        sweep(src, target, report, cfg)
+    slot["coil"] = {"center": [-0.03, 0, 0], "axis": [0, 0, 2]}
+    cfg.write_text(json.dumps(assignment))
+    sweep(src, target, report, cfg)
+    before, original = read_glb(src.read_bytes())
+    after, payload = read_glb(target.read_bytes())
+    assert payload.startswith(original) and after["meshes"] == before["meshes"]
+    material = after["materials"][0]
+    normal = np.asarray(read_image(after, payload, material["normalTexture"]))
+    assert np.std(normal[:, :, 0]) > 2
+    response = np.asarray(read_image(after, payload, material["pbrMetallicRoughness"]["metallicRoughnessTexture"]))
+    assert np.all(response[:, :, 2] == 0) and response[:, :, 1].min() >= round(0.76 * 255)
 
 
 @pytest.mark.parametrize("fault", ["stale_source", "stale_mask", "missing_label", "all_kept"])
