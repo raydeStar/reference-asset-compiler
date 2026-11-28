@@ -25,6 +25,7 @@ import math
 from pathlib import Path
 import sys
 from collections import Counter
+from tempfile import NamedTemporaryFile
 
 import bpy
 import numpy as np
@@ -32,6 +33,7 @@ from mathutils.kdtree import KDTree
 
 OVERLAP_RASTER = 1024
 OVERLAP_ANGLES = (45.0, 30.0, 15.0)
+OBJ_EXPORT_SCALE = 1024.0
 
 
 def parse_args() -> argparse.Namespace:
@@ -294,6 +296,24 @@ def public(value: dict[str, object]) -> dict[str, object]:
     }
 
 
+def restore_obj_metres(path: Path) -> None:
+    """Undo the power-of-two export scale without re-rounding vertex positions."""
+    saved = NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=path.parent, delete=False)
+    temporary = Path(saved.name)
+    try:
+        with saved as target, path.open(encoding="utf-8", newline="") as source:
+            for line in source:
+                if line.startswith("v "):
+                    fields = line.rstrip("\r\n").split()
+                    metres = [format(float(value) / OBJ_EXPORT_SCALE, ".17g") for value in fields[1:4]]
+                    ending = line[len(line.rstrip("\r\n")):]
+                    line = " ".join(["v", *metres, *fields[4:]]) + ending
+                target.write(line)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def load_authority(source: Path, allow_triangulated_glb: bool):
     glb_input = source.suffix.lower() == ".glb" and allow_triangulated_glb
     if source.suffix.lower() != ".blend" and not glb_input:
@@ -384,6 +404,9 @@ def main() -> int:
     bpy.ops.wm.save_as_mainfile(filepath=str(output_blend))
     bpy.ops.wm.obj_export(
         filepath=str(output_obj),
+        # Blender writes fixed decimal places. Scale exactly in binary before
+        # serialization so metre coordinates survive the one-micrometre gate.
+        global_scale=OBJ_EXPORT_SCALE,
         export_selected_objects=True,
         export_materials=True,
         export_uv=True,
@@ -392,6 +415,7 @@ def main() -> int:
         forward_axis="NEGATIVE_Z",
         up_axis="Y",
     )
+    restore_obj_metres(output_obj)
 
     # Reimport the transport and prove that triangulation/serialization did not
     # move the accepted surface or change the runtime triangle count.
@@ -446,6 +470,7 @@ def main() -> int:
             "atlas_occupancy": round(packed_occupancy, 5),
             "overlap": overlap,
             "triangulated_transport_only": True,
+            "obj_export_scale": OBJ_EXPORT_SCALE,
             "source_format": source.suffix.lower(),
             "static_triangle_glb_enabled": args.allow_triangulated_glb,
         },

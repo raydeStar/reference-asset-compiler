@@ -2,6 +2,7 @@
 import importlib.util
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
@@ -44,6 +45,22 @@ class UVSourceFormatTests(unittest.TestCase):
     def test_native_blend_route_is_unchanged(self):
         self.assertIs(self.mesh, self.module.load_authority(Path("mesh.blend"), False))
         self.bpy.ops.wm.open_mainfile.assert_called_once_with(filepath="mesh.blend")
+
+    def test_obj_export_restores_metres_without_losing_submicron_precision(self):
+        metres = (2.12345678, -0.76543216, 0.00000083)
+        scale = self.module.OBJ_EXPORT_SCALE
+        other_records = "vn 0.0 1.0 0.0\r\nvt 0.050000 0.125000\r\nf 1/1/1 2/2/2 3/3/3\r\n"
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "transport.obj"
+            vertex = "v " + " ".join(f"{value * scale:.6f}" for value in metres) + " 0.1 0.4 0.8\r\n"
+            path.write_bytes((vertex + other_records).encode("utf-8"))
+            self.module.restore_obj_metres(path)
+            line, remaining = path.read_bytes().decode("utf-8").split("\r\n", 1)
+        self.assertEqual(remaining, other_records)
+        fields = line.split()
+        self.assertEqual(fields[4:], ["0.1", "0.4", "0.8"])
+        for actual, expected in zip(fields[1:4], metres):
+            self.assertAlmostEqual(float(actual), expected, delta=1e-9)
         self.bpy.ops.import_scene.gltf.assert_not_called()
 
 
