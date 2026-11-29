@@ -518,7 +518,7 @@ class ReuseTests(unittest.TestCase):
         record.update(status="completed", atlas=16, no_upscale=True, bake_size=512,
                       inpaint_reach=32, transfer_mode="both", release_stages=True,
                       runner_kind="studio", conditioning_normals="face",
-                      runner_sha256=sha256(ROOT / "workflows/texture/hunyuan3d21/run_hy3d21_studio.py"))
+                      runner_sha256=sha256(ROOT / "workflows/texture/hunyuan3d21/run_hy3d21_studio.py").upper())
         receipt.write_text(json.dumps(record), encoding="utf-8")
         renamed = self.folder.with_name("section-09")
         self.folder.rename(renamed)

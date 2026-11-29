@@ -1022,6 +1022,7 @@ def previous_section_index(previous, args):
     for path in sorted(Path(previous).glob("section-*/paint/section.execution.json")):
         try:
             record = json.loads(path.read_text(encoding="utf-8-sig"))
+            record["runner_sha256"] = record["runner_sha256"].lower()
             if not all(record.get(k) == value for k, value in expected.items()):
                 continue
             completed = record.get("status") == "completed"
@@ -1037,7 +1038,9 @@ def previous_section_index(previous, args):
 def verified_map_job(paint, atlas, same_slot):
     """Validate the same maps the compositor will actually read."""
     try:
-        glb, _ = read_paint(paint)
+        glb, gate = read_paint(paint)
+        if not all(0 <= gate[key] <= 1e-6 for key in ("geometry_delta", "uv_delta")):
+            return False
         if glb is not None:
             return same_slot
         for name in MAPS:
@@ -1045,7 +1048,7 @@ def verified_map_job(paint, atlas, same_slot):
                 if image.format != "PNG" or image.size != (atlas, atlas):
                     return False
                 image.verify()
-    except (OSError, ValueError, RuntimeError, SyntaxError, KeyError):
+    except (OSError, ValueError, RuntimeError, SyntaxError, KeyError, TypeError):
         return False
     return True
 
@@ -1074,6 +1077,8 @@ def reusable_paint(previous, folder, args, bake_size=0, index=None):
     try:
         record = json.loads((paint / "section.execution.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict):
         return None
     if index is not None and "runner_sha256" in record and "transfer_mode" in record:
         # A recorded map job that missed this runner's provenance or PNG checks must be repainted.
