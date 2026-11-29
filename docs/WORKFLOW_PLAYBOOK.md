@@ -661,6 +661,16 @@ as drawn. One fault remains: the hull's teal paint is solid bands where the
 picture has chipped paint over wood. The hull is painted whole at 2.2 m, too
 coarse for chips, and the sections add only light and dark.
 
+For a paired trial on a model with independently finished materials,
+`paint-sections --focus-faces selection.npz` keeps the original fine grid and
+paints the sections that intersect the selected triangles. Each retained section
+uses its complete original context mesh and reference crop. The selection is a
+NumPy archive with a boolean `faces` array in triangle order and the scalar
+`mesh_sha256` from `label_parts.mesh_sha256`. Unselected faces retain the input
+colour and metal/roughness. Inspect their response under grazing light even
+when a later pass fully replaces their colour. Omitting the option paints
+the whole grid as usual.
+
 ### Challenger: TRELLIS.2
 
 ```bash

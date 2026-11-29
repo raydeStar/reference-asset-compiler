@@ -384,7 +384,7 @@ STAGES: dict[str, dict[str, Any]] = {
         "arguments": ("source", "output", "report"),
         "options": ("reference", "views", "resolution", "atlas", "section", "overlap", "context",
                     "keep_colour", "keep_tone", "min_length", "max_sections", "min_free_vram",
-                    "reuse_sections", "bake_scale", "inpaint_reach", "separate_runs", "no_upscale"),
+                    "reuse_sections", "focus_faces", "bake_scale", "inpaint_reach", "separate_runs", "no_upscale"),
         # A section took about 2.5 minutes at 4096 and 3.5 at 8192, and the
         # finer cut paints up to 48: the hour every other stage gets killed the
         # skiff's pass at section 20 of 32. Four hours, as Framewright already
@@ -1444,6 +1444,11 @@ def prepare_paint_sections(options: dict[str, Any], legacy: Path) -> dict[str, A
         arguments.append("--separate-runs")
     if options.get("no_upscale"):
         arguments.append("--no-upscale")
+    if options.get("focus_faces") is not None:
+        selection = Path(options["focus_faces"]).resolve()
+        if not selection.is_file():
+            raise StageError("The face selection does not exist: {0}".format(selection))
+        arguments += ["--focus-faces", str(selection)]
     if options.get("reuse_sections") is not None:
         earlier = Path(options["reuse_sections"]).resolve()
         if not earlier.is_dir():

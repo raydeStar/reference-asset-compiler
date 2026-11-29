@@ -99,6 +99,34 @@ def picture_of(positions, triangles, frame, canvas=(900, 600), size=400):
 
 
 class CuttingTests(unittest.TestCase):
+    def test_focused_stitch_preserves_base_on_excluded_surface_even_inside_crop(self):
+        from paint_sections import Stitch
+        base = np.full((2, 3, 3), 50, np.uint8)
+        surface = np.ones((2, 3), dtype=bool)
+        selected = surface.copy()
+        selected[:, 1:] = False
+        layout = [(np.arange(6), np.ones(6), surface)]
+        stitch = Stitch(base, layout, 0)
+        stitch.lay(0, np.full_like(base, 200))
+        pixels = stitch.result((selected, surface))
+        np.testing.assert_array_equal(pixels[:, 0], 200)
+        np.testing.assert_array_equal(pixels[:, 1:], 50)
+
+    def test_focus_requires_selected_faces_bound_to_this_mesh_and_uv(self):
+        from label_parts import mesh_sha256
+        from paint_sections import read_focus
+        pos, uv, tri = strip()
+        selected = np.arange(len(tri)) % 2 == 0
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "faces.npz"
+            np.savez(path, faces=selected, mesh_sha256=mesh_sha256(pos, uv, tri))
+            np.testing.assert_array_equal(read_focus(path, pos, uv, tri), selected)
+            with self.assertRaisesRegex(ValueError, "different mesh"):
+                read_focus(path, pos, uv + .01, tri)
+            np.savez(path, faces=selected & False, mesh_sha256=mesh_sha256(pos, uv, tri))
+            with self.assertRaisesRegex(ValueError, "nonempty"):
+                read_focus(path, pos, uv, tri)
+
     def test_a_long_model_is_cut_along_its_length_only(self):
         positions, _, triangles = strip()
         plan = plan_sections(positions, triangles, 0.6, 0.25, 0.1, 12, min_faces=1)
