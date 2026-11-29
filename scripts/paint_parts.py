@@ -420,7 +420,7 @@ def main(argv=None) -> int:
     if mr_index is not None and args.surface == "parts":
         base_mr = ps.as_pixels(Image.open(io.BytesIO(ps.image_bytes(document, binary, mr_index))),
                                size).astype(np.float32)
-    sheet = ps.face_sheet(uvs, triangles, size)
+    sheet = ps.face_pixels(uvs, triangles, size)
     pending = []
     for piece in pieces:
         record = piece["record"]

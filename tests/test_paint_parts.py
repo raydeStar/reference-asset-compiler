@@ -34,7 +34,7 @@ from paint_parts import (  # noqa: E402
     piece_picture,
     plan_pieces,
 )
-from paint_sections import GENERATOR_FRAME, face_sheet  # noqa: E402
+from paint_sections import GENERATOR_FRAME, face_pixels, face_sheet  # noqa: E402
 from reference_asset_compiler.stages import (  # noqa: E402
     STAGES,
     StageError,
@@ -218,6 +218,17 @@ class PictureTests(unittest.TestCase):
 
 
 class LayingTests(unittest.TestCase):
+    def test_hard_parts_use_the_same_edge_texels_without_interpolation(self):
+        _, uvs, triangles = strip(columns=8)
+        for grow in (0, 2):
+            owners = face_pixels(uvs, triangles, 64, grow)
+            blended = face_sheet(uvs, triangles, 64, grow)
+            self.assertNotIn("bary", owners)
+            for key in ("rows", "columns", "faces"):
+                np.testing.assert_array_equal(owners[key], blended[key])
+            np.testing.assert_array_equal(hard_weights(owners, np.arange(8), len(triangles), 64),
+                                          hard_weights(blended, np.arange(8), len(triangles), 64))
+
     def test_a_piece_weighs_one_on_its_own_texels_and_nothing_elsewhere(self):
         positions, uvs, triangles = strip(columns=8)
         sheet = face_sheet(uvs, triangles, 64, grow_texels=0)
