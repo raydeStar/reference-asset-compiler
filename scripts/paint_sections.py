@@ -1080,7 +1080,7 @@ def reusable_paint(previous, folder, args, bake_size=0, index=None):
         return None
     if not isinstance(record, dict):
         return None
-    if index is not None and "runner_sha256" in record and "transfer_mode" in record:
+    if index is not None and "runner_sha256" in record:
         # A recorded map job that missed this runner's provenance or PNG checks must be repainted.
         return None
     same_inputs = (str(record.get("input_mesh_sha256", "")).lower() == mesh_hash
