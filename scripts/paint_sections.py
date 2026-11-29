@@ -435,8 +435,8 @@ def texel_density(positions, uvs, triangles, size):
     return float(density[order][np.searchsorted(cumulative, 0.5)])
 
 
-def face_sheet(uvs, triangles, size, grow_texels=2):
-    """Which face each texel belongs to, and where in it: a face index and barycentrics.
+def face_pixels(uvs, triangles, size, grow_texels=2):
+    """Which face owns each covered texel, including the island edges.
 
     Drawn once and shared by every section. Texels just outside an island take
     their nearest face, as `grow` does for a mask, so a bilinear sample at an
@@ -457,6 +457,13 @@ def face_sheet(uvs, triangles, size, grow_texels=2):
                 ids = np.where(empty & (ids == 0), np.roll(ids, shift, axis=axis), ids)
     rows, columns = np.nonzero(ids)
     faces = ids[rows, columns] - 1
+    return {"size": size, "rows": rows, "columns": columns, "faces": faces}
+
+
+def face_sheet(uvs, triangles, size, grow_texels=2):
+    """Add within-face coordinates for the sections that blend across an edge."""
+    sheet = face_pixels(uvs, triangles, size, grow_texels)
+    rows, columns, faces = sheet["rows"], sheet["columns"], sheet["faces"]
     corner = uvs[triangles[faces]].astype(np.float64) * size          # (n, 3, 2)
     point = np.stack([columns + 0.5, rows + 0.5], axis=1)
     v0, v1 = corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0]
@@ -469,7 +476,8 @@ def face_sheet(uvs, triangles, size, grow_texels=2):
     b2 = np.where(safe, (d00 * d21 - d01 * d20) / np.where(safe, denominator, 1.0), 1.0 / 3.0)
     bary = np.clip(np.stack([1.0 - b1 - b2, b1, b2], axis=1), 0.0, 1.0)
     bary /= np.maximum(bary.sum(axis=1, keepdims=True), 1e-9)
-    return {"size": size, "rows": rows, "columns": columns, "faces": faces, "bary": bary.astype(np.float32)}
+    sheet["bary"] = bary.astype(np.float32)
+    return sheet
 
 
 def smooth_weights(sheet, triangles, vertex_weights, painted_faces):
