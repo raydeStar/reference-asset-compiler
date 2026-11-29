@@ -671,6 +671,12 @@ colour and metal/roughness. Inspect their response under grazing light even
 when a later pass fully replaces their colour. Omitting the option paints
 the whole grid as usual.
 
+When revising that selection, pass `--reuse-sections <earlier-attempt-directory>`
+to use its completed maps wherever the same mesh and reference crop occur,
+including a section whose number changed. RAC checks the studio runner hash,
+paint settings, geometry validation and PNG files. The receipt names the
+original directory of each reused section. A changed section gets fresh paint.
+
 ### Challenger: TRELLIS.2
 
 ```bash

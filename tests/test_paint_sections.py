@@ -501,6 +501,39 @@ class ReuseTests(unittest.TestCase):
     def test_the_same_section_painted_before_is_reused(self):
         self.assertEqual(reusable_paint(self.earlier, self.folder, self.args), self.paint)
 
+    def test_renumbered_section_requires_matching_provenance_and_valid_maps(self):
+        import os
+        from unittest.mock import patch
+        from paint_sections import MAPS, previous_section_index, sha256
+
+        self.args.launcher = ROOT / "scripts/run_hy3d21_texture.ps1"
+        self.args.atlas = 16
+        self.args.no_upscale = True
+        self.args.inpaint_reach = 32
+        (self.paint / "section.glb").unlink()
+        for name in MAPS:
+            (self.paint / name).write_bytes(solid_png(16, (90, 60, 30)))
+        receipt = self.paint / "section.execution.json"
+        record = json.loads(receipt.read_text(encoding="utf-8"))
+        record.update(status="completed", atlas=16, no_upscale=True, bake_size=512,
+                      inpaint_reach=32, transfer_mode="both", release_stages=True,
+                      runner_kind="studio", conditioning_normals="face",
+                      runner_sha256=sha256(ROOT / "workflows/texture/hunyuan3d21/run_hy3d21_studio.py"))
+        receipt.write_text(json.dumps(record), encoding="utf-8")
+        renamed = self.folder.with_name("section-09")
+        self.folder.rename(renamed)
+        with patch.dict(os.environ, RAC_PAINT_TRANSFER_MODE="both"):
+            def lookup():
+                index = previous_section_index(self.earlier, self.args)
+                return reusable_paint(self.earlier, renamed, self.args, 512, index)
+
+            self.assertEqual(lookup(), self.paint)
+            self.args.inpaint_reach = 64
+            self.assertIsNone(lookup())
+            self.args.inpaint_reach = 32
+            (self.paint / MAPS[0]).write_bytes(b"incomplete PNG")
+            self.assertIsNone(lookup())
+
     def test_without_an_earlier_attempt_nothing_is_reused(self):
         self.assertIsNone(reusable_paint(None, self.folder, self.args))
         self.assertIsNone(reusable_paint(self.root / "nowhere", self.folder, self.args))

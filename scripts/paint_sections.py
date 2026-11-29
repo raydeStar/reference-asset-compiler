@@ -1005,7 +1005,52 @@ def section_maps(paint_dir, glb):
     return albedo, Image.fromarray(np.stack([np.full_like(roughness, 255), roughness, metallic], axis=2), "RGB")
 
 
-def reusable_paint(previous, folder, args, bake_size=0):
+def previous_section_index(previous, args):
+    """Index completed studio map jobs from the one attempt supplied for reuse."""
+    index = {}
+    if previous is None:
+        return index
+    root = Path(__file__).resolve().parents[1]
+    if args.launcher.resolve() != root / "scripts/run_hy3d21_texture.ps1":
+        return None
+    expected = {"runner_sha256": sha256(root / "workflows/texture/hunyuan3d21/run_hy3d21_studio.py"),
+                "runner_kind": "studio", "release_stages": True,
+                "conditioning_normals": "face", "inpaint_reach": args.inpaint_reach,
+                "transfer_mode": os.environ.get("RAC_PAINT_TRANSFER_MODE") or "baseline",
+                "views": args.views, "resolution": args.resolution, "atlas": args.atlas,
+                "no_upscale": args.no_upscale}
+    for path in sorted(Path(previous).glob("section-*/paint/section.execution.json")):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8-sig"))
+            if not all(record.get(k) == value for k, value in expected.items()):
+                continue
+            completed = record.get("status") == "completed"
+            if not completed and record.get("status") != "failed":
+                continue
+            key = (record["input_mesh_sha256"].lower(), record["reference_sha256"].lower(), record["bake_size"])
+            index.setdefault(key, []).append((path.parent, completed))
+        except (AttributeError, KeyError, TypeError, ValueError, OSError):
+            continue
+    return index
+
+
+def verified_map_job(paint, atlas, same_slot):
+    """Validate the same maps the compositor will actually read."""
+    try:
+        glb, _ = read_paint(paint)
+        if glb is not None:
+            return same_slot
+        for name in MAPS:
+            with Image.open(paint / name) as image:
+                if image.format != "PNG" or image.size != (atlas, atlas):
+                    return False
+                image.verify()
+    except (OSError, ValueError, RuntimeError, SyntaxError, KeyError):
+        return False
+    return True
+
+
+def reusable_paint(previous, folder, args, bake_size=0, index=None):
     """The paint an earlier attempt made of exactly this section, or None.
 
     A long pass can be stopped part way: the skiff's 32 sections outlasted a
@@ -1020,12 +1065,21 @@ def reusable_paint(previous, folder, args, bake_size=0):
     if previous is None:
         return None
     paint = Path(previous) / folder.name / "paint"
+    mesh_hash = sha256(folder / "section.obj")
+    crop_hash = sha256(folder / "reference.png")
+    if index:
+        for match, completed in index.get((mesh_hash, crop_hash, bake_size), []):
+            if (completed or match == paint) and verified_map_job(match, args.atlas, match == paint):
+                return match
     try:
         record = json.loads((paint / "section.execution.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return None
-    same_inputs = (str(record.get("input_mesh_sha256", "")).lower() == sha256(folder / "section.obj")
-                   and str(record.get("reference_sha256", "")).lower() == sha256(folder / "reference.png"))
+    if index is not None and "runner_sha256" in record and "transfer_mode" in record:
+        # A recorded map job that missed this runner's provenance or PNG checks must be repainted.
+        return None
+    same_inputs = (str(record.get("input_mesh_sha256", "")).lower() == mesh_hash
+                   and str(record.get("reference_sha256", "")).lower() == crop_hash)
     same_settings = (record.get("views"), record.get("resolution"), record.get("atlas"),
                      int(record.get("bake_size") or 0), bool(record.get("no_upscale"))) == (
         args.views, args.resolution, args.atlas, int(bake_size), bool(getattr(args, "no_upscale", False)))
@@ -1323,9 +1377,10 @@ def main(argv=None) -> int:
 
     clock = time.monotonic()
     pending = []
+    reuse_index = previous_section_index(args.reuse_sections, args)
     for record in sections:
         folder = Path(record["folder"])
-        earlier = reusable_paint(args.reuse_sections, folder, args, record["bake_size"])
+        earlier = reusable_paint(args.reuse_sections, folder, args, record["bake_size"], reuse_index)
         if earlier is not None:
             shutil.copytree(earlier, folder / "paint")
             record["reused_from"] = str(earlier)
