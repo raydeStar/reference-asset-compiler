@@ -222,6 +222,7 @@ def build_parser() -> argparse.ArgumentParser:
                             "bakes facing in, or 'none' (default: 0.003,0.001)")
     stage.add_argument("--max-ray", type=float,
                        help="Bake shape: how far a ray may travel, in metres (default: 0.02)")
+    stage.add_argument("--focus-faces", type=Path, help="Mesh-bound boolean face selection for paint-sections")
     stage.add_argument("--reuse-sections", type=Path,
                        help="Paint in sections: an earlier attempt directory whose finished sections "
                             "are reused where the mesh and crop are the same")
@@ -543,6 +544,7 @@ def main(argv: list[str] | None = None) -> int:
                     "separate_runs": args.separate_runs or None,
                     "no_upscale": args.no_upscale or None,
                     "reuse_sections": args.reuse_sections,
+                    "focus_faces": args.focus_faces,
                     "keep_colour": args.keep_colour,
                     "keep_tone": args.keep_tone,
                     "min_length": args.min_length,

@@ -158,6 +158,8 @@ def parse_arguments(argv):
                              "it the painter's environment removes the background.")
     parser.add_argument("--launcher", type=Path,
                         default=Path(__file__).resolve().parent / "run_hy3d21_texture.ps1")
+    parser.add_argument("--focus-faces", type=Path,
+                        help="Optional mesh-bound NPZ with a boolean face selection. Keep the first paint elsewhere.")
     parser.add_argument("--reuse-sections", type=Path,
                         help="An earlier attempt directory of this pass. A section it already painted "
                              "from the same mesh and the same crop is taken from it, not painted again.")
@@ -704,6 +706,17 @@ def sparse_layout(weights, mask):
     return at, flat[at].astype(np.float32), mask
 
 
+def read_focus(path, positions, uvs, triangles):
+    from label_parts import mesh_sha256
+    with np.load(path, allow_pickle=False) as selection:
+        if str(selection["mesh_sha256"]) != mesh_sha256(positions, uvs, triangles):
+            raise ValueError("focus-faces was made for a different mesh or UV layout")
+        faces = selection["faces"]
+    if faces.dtype != np.bool_ or faces.shape != (len(triangles),) or not faces.any():
+        raise ValueError("focus-faces needs a nonempty boolean selection with one entry per triangle")
+    return faces
+
+
 class Stitch:
     """composite(), one section at a time: the same sums, taken in the same order.
 
@@ -756,7 +769,7 @@ class Stitch:
         self.laid[at] += here * weight[:, None]
         self.total[at] += weight
 
-    def result(self):
+    def result(self, scope=None):
         """The sheet once every section is laid."""
         if self.next != len(self.layout):
             raise ValueError("{0} of {1} sections were laid".format(self.next, len(self.layout)))
@@ -764,10 +777,14 @@ class Stitch:
         # Where weights sum away from one -- grown masks overlapping at an island's
         # edge, or a face one neighbour did not paint -- the sections share.
         covered = self.total > 0
+        padding_source = covered.reshape(height, width)
+        if scope is not None:
+            selected, padding_source = scope
+            covered = covered & selected.ravel()
         out = self.base.copy() if self.base.dtype == np.float32 else self.base.astype(np.float32)
         out_flat = out.reshape(-1, channels)
         out_flat[covered] = self.laid[covered] / self.total[covered][:, None]
-        return repad(out, covered.reshape(height, width))
+        return repad(out, padding_source)
 
 
 def composite(base, sections, sigma, gains=None, mode="colour"):
@@ -1092,6 +1109,14 @@ def main(argv=None) -> int:
     # the painter's framing margin, over one view. In every receipt, painted or
     # not, so a consumer can say what passing a model through means.
     report["whole_model_mm_per_pixel"] = round(float(extent.max()) * 1.1 / args.resolution * 1000.0, 2)
+    focus = None
+    if args.focus_faces is not None:
+        try:
+            focus = read_focus(args.focus_faces, positions, uvs, triangles)
+        except (ValueError, KeyError, OSError) as problem:
+            return failed(str(problem))
+        report["focus"] = {"path": str(args.focus_faces), "sha256": sha256(args.focus_faces),
+                           "selected_faces": int(focus.sum()), "total_faces": len(focus)}
 
     def finish(painted: bool, note: str, reason: str | None = None) -> int:
         report["painted"] = painted
@@ -1155,6 +1180,12 @@ def main(argv=None) -> int:
             args.output.parent.mkdir(parents=True, exist_ok=True)
             args.output.write_bytes(raw)
         return finish(False, "the model fits one section, so it is passed through unchanged", "fits_one_section")
+    if focus is not None:
+        report["focus"]["original_sections"] = len(plan["cells"])
+        # Context faces must stay in each OBJ. Even a small crop change changes the paint.
+        plan["cells"] = [cell for cell in plan["cells"] if np.any(focus[cell["faces"]])]
+        if not plan["cells"]:
+            return failed("no section covers the selected faces")
     points = project(positions, frame)
     model_low, model_high = points.min(axis=0), points.max(axis=0)
     whole_mm = float(extent.max()) * 1.1 / args.resolution * 1000.0
@@ -1224,6 +1255,13 @@ def main(argv=None) -> int:
     def plan_stitch():
         planning = time.monotonic()
         sheet = face_sheet(uvs, triangles, size)
+        if focus is not None:
+            surface = np.zeros((size, size), dtype=bool)
+            selected = np.zeros_like(surface)
+            at = (sheet["rows"], sheet["columns"])
+            surface[at] = True
+            selected[at] = focus[sheet["faces"]]
+            stitches["scope"] = selected, surface
         layout = [sparse_layout(*smooth_weights(sheet, triangles, cell["vertex_weights"], cell["faces"]))
                   for cell in plan["cells"]]
         del sheet
@@ -1355,11 +1393,11 @@ def main(argv=None) -> int:
             for number, paint in enumerate(mr_layers):
                 stitches["mr"].lay(number, paint)
         mr_layers.clear()
-    replacements = {albedo_index: png_bytes(to_image(stitches["albedo"].result()))}
+    replacements = {albedo_index: png_bytes(to_image(stitches["albedo"].result(stitches.get("scope"))))}
     if "mr" in stitches:
         # Roughness and metal keep the base's layout as well, with the sections'
         # fine variation in them: what is iron stays iron.
-        replacements[metal_rough_index] = png_bytes(to_image(stitches["mr"].result()))
+        replacements[metal_rough_index] = png_bytes(to_image(stitches["mr"].result(stitches.get("scope"))))
     for number, record in enumerate(sections):
         if albedo_gains is not None:
             record["colour_gain"] = [round(float(g), 4) for g in albedo_gains[number]]
