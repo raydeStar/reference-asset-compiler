@@ -145,37 +145,64 @@ def overlapping_faces(obj: bpy.types.Object, size: int = OVERLAP_RASTER) -> tupl
     uv = np.empty(len(obj.data.loops) * 2, dtype=np.float64)
     layer.data.foreach_get("uv", uv)
     uv = uv.reshape(-1, 2) * size
-    count = np.zeros((size, size), dtype=np.int32)
-    owner = np.full((size, size), -1, dtype=np.int64)
-    clash: set[int] = set()
-    for polygon in obj.data.polygons:
-        loops = list(polygon.loop_indices)
-        for index in range(1, len(loops) - 1):
-            points = uv[[loops[0], loops[index], loops[index + 1]]]
-            lo = np.maximum(np.floor(points.min(axis=0)).astype(int), 0)
-            hi = np.minimum(np.ceil(points.max(axis=0)).astype(int), size - 1)
-            if (hi < lo).any():
-                continue
-            xs, ys = np.meshgrid(np.arange(lo[0], hi[0] + 1) + 0.5, np.arange(lo[1], hi[1] + 1) + 0.5)
-            (ax, ay), (bx, by), (cx, cy) = points
-            denominator = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
-            if abs(denominator) < 1e-12:
-                continue
-            first = ((by - cy) * (xs - cx) + (cx - bx) * (ys - cy)) / denominator
-            second = ((cy - ay) * (xs - cx) + (ax - cx) * (ys - cy)) / denominator
-            inside = (first > 0.02) & (second > 0.02) & (1.0 - first - second > 0.02)
-            if not inside.any():
-                continue
-            block = count[lo[1]:hi[1] + 1, lo[0]:hi[0] + 1]
-            owners = owner[lo[1]:hi[1] + 1, lo[0]:hi[0] + 1]
-            shared = inside & (block > 0) & (owners != polygon.index)
-            if shared.any():
-                clash.add(polygon.index)
-                clash.update(int(other) for other in np.unique(owners[shared]))
-            block[inside & (owners != polygon.index)] += 1
-            owners[inside] = polygon.index
-    covered = int((count > 0).sum())
-    return clash, (float((count > 1).sum()) / covered) if covered else 0.0
+    polygons = obj.data.polygons
+    starts = np.empty(len(polygons), dtype=np.int32)
+    lengths = np.empty_like(starts)
+    polygons.foreach_get("loop_start", starts)
+    polygons.foreach_get("loop_total", lengths)
+    return raster_overlaps(uv, starts, lengths, size)
+
+
+def raster_overlaps(uv, starts, lengths, size):
+    """Check the original triangle fans in bounded batches of pixel centres."""
+    if not np.isfinite(uv).all():
+        raise ValueError("UV overlap check requires finite coordinates")
+    fan_sizes = np.maximum(lengths - 2, 0)
+    polygons = np.repeat(np.arange(len(starts)), fan_sizes)
+    fan_starts = np.cumsum(fan_sizes, dtype=np.int64) - fan_sizes
+    loop0 = starts[polygons]
+    loop1 = loop0 + 1 + np.arange(len(polygons)) - fan_starts[polygons]
+    points = uv[np.column_stack((loop0, loop1, loop1 + 1))]
+    lo = np.clip(np.floor(points.min(axis=1)), 0, size).astype(np.int64)
+    hi = np.clip(np.ceil(points.max(axis=1)), -1, size - 1).astype(np.int64)
+    width, height = np.maximum(hi - lo + 1, 0).T
+    (ax, ay), (bx, by), (cx, cy) = points.transpose(1, 2, 0)
+    denominator = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+    areas = np.where(np.abs(denominator) < 1e-12, 0, width * height)
+    ends = np.cumsum(areas, dtype=np.int64)
+    beginnings = ends - areas
+
+    owner = np.full(size * size, -1, dtype=np.int64)
+    shared = np.zeros(size * size, dtype=bool)
+    clash = np.zeros(len(starts), dtype=bool)
+    # Count pixel visits, not triangles: even a single atlas-sized face stays bounded.
+    batch_size = 131072
+    visits = int(ends[-1]) if len(ends) else 0
+    for begin in range(0, visits, batch_size):
+        offsets = np.arange(begin, min(begin + batch_size, visits), dtype=np.int64)
+        triangle = np.searchsorted(ends, offsets, side="right")
+        row, col = np.divmod(offsets - beginnings[triangle], width[triangle])
+        x, y = col + lo[triangle, 0], row + lo[triangle, 1]
+        dx, dy = (x + 0.5) - cx[triangle], (y + 0.5) - cy[triangle]
+        first = ((by[triangle] - cy[triangle]) * dx +
+                 (cx[triangle] - bx[triangle]) * dy) / denominator[triangle]
+        second = ((cy[triangle] - ay[triangle]) * dx +
+                  (ax[triangle] - cx[triangle]) * dy) / denominator[triangle]
+        inside = (first > 0.02) & (second > 0.02) & (1.0 - first - second > 0.02)
+        pixels = y[inside] * size + x[inside]
+        faces = polygons[triangle[inside]]
+        previous = owner[pixels]
+        owner[pixels] = faces
+        # Any one face can represent a texel. Compare every visitor with the
+        # prior and current representatives to catch inter- and intra-batch hits.
+        for other in (previous, owner[pixels]):
+            differs = (other >= 0) & (other != faces)
+            shared[pixels[differs]] = True
+            clash[faces[differs]] = True
+            clash[other[differs]] = True
+
+    covered = np.count_nonzero(owner >= 0)
+    return set(np.flatnonzero(clash).tolist()), float(np.count_nonzero(shared)) / covered if covered else 0.0
 
 
 def select_faces(obj: bpy.types.Object, faces: set[int]) -> None:

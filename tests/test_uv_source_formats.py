@@ -7,6 +7,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
+import numpy as np
+
 
 class UVSourceFormatTests(unittest.TestCase):
     def setUp(self):
@@ -25,6 +27,41 @@ class UVSourceFormatTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "explicitly enabled"):
             self.module.load_authority(Path("mesh.glb"), False)
         self.bpy.ops.import_scene.gltf.assert_not_called()
+
+    def test_overlap_uses_original_polygon_ids_across_batches(self):
+        # The second triangle in the first polygon folds back over the first.
+        # It is still a single owner. The large faces each span multiple batches.
+        quad = [(0, 0), (400, 0), (0, 400), (400, 0)]
+        triangle = quad[:3]
+        outside = [(-10, -10), (-1, -10), (-1, -1)]
+        uv = np.array(quad + outside + triangle + triangle, dtype=float)
+        faces, share = self.module.raster_overlaps(uv[:7], np.array([0, 4]), np.array([4, 3]), 400)
+        self.assertEqual((faces, share), (set(), 0.0))
+        faces, share = self.module.raster_overlaps(uv, np.array([0, 4, 7, 10]), np.array([4, 3, 3, 3]), 400)
+        self.assertEqual((faces, share), ({0, 2, 3}, 1.0))
+
+    def test_overlap_matches_pixel_centre_oracle_with_mixed_winding_and_clipping(self):
+        rng = np.random.default_rng(6102)
+        points = rng.uniform(-5, 24, size=(19, 3, 2))
+        points[1] = points[0, ::-1]
+        points[7] = 0.5  # Degenerate on a texel centre.
+        owners = [[set() for _ in range(16)] for _ in range(16)]
+        for index, ((ax, ay), (bx, by), (cx, cy)) in enumerate(points):
+            denominator = (by-cy)*(ax-cx) + (cx-bx)*(ay-cy)
+            if abs(denominator) < 1e-12:
+                continue
+            for y in range(16):
+                for x in range(16):
+                    dx, dy = x+0.5-cx, y+0.5-cy
+                    a = ((by-cy)*dx + (cx-bx)*dy) / denominator
+                    b = ((cy-ay)*dx + (ax-cx)*dy) / denominator
+                    if min(a, b, 1-a-b) > 0.02:
+                        owners[y][x].add(index)
+        covered = [cell for row in owners for cell in row if cell]
+        shared = [cell for cell in covered if len(cell) > 1]
+        result = self.module.raster_overlaps(points.reshape(-1, 2), np.arange(19)*3,
+                                             np.full(19, 3), 16)
+        self.assertEqual(result, (set.union(*shared), len(shared)/len(covered)))
 
     def test_static_triangle_glb_is_read_without_mesh_editing(self):
         self.assertIs(self.mesh, self.module.load_authority(Path("mesh.glb"), True))
