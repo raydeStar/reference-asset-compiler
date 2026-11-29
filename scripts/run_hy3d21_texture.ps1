@@ -60,7 +60,7 @@ function Write-Utf8NoBom {
     [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding $false))
 }
 $expectedRunnerHash = 'B039065EA96E0E63EFFECBA4379F63B8228F830B036EF1392790E5BF6B8F8A8B'
-$expectedStudioRunnerHash = '92A869FCA87F83695E122B6904D8002A07721456E7F13C61F2A77A37D5CA0BA1'
+$expectedStudioRunnerHash = '0C8E09516889A2C57A29E7ED3AFDBA9287165138FD564B1835F280996EB77367'
 $python = Join-Path $LegacyRoot '.venv-hy3d21\Scripts\python.exe'
 $runner = Join-Path $LegacyRoot 'scripts\run_hy3d21_pbr.py'
 if ($RunnerKind -eq 'studio') {

@@ -67,6 +67,35 @@ def test_atlas_patch_refuses_an_unknown_projector():
         runner_function("without_unused_atlases")(test_atlas_patch_refuses_an_unknown_projector)
 
 
+def test_surface_sample_bake_matches_every_dense_texel():
+    torch = pytest.importorskip("torch")
+    grid = torch.tensor([[0, 1], [1, 3], [3, 5], [4, 6]])
+    indices = [torch.tensor(v, dtype=torch.long) for v in ([], [1, 2], [0, 1], [0, 1], [2, 3])]
+    torch_rng = torch.Generator().manual_seed(42)
+    values = [torch.rand((len(idx), 3), generator=torch_rng) for idx in indices]
+    cosines = [torch.rand((len(idx), 1), generator=torch_rng) for idx in indices]
+
+    def project_dense(view, elev, azim):
+        rgb, weight = torch.zeros(6, 7, 3), torch.zeros(6, 7, 1)
+        rows, columns = grid[indices[view]].unbind(1)
+        rgb[rows, columns], weight[rows, columns] = values[view], cosines[view]
+        return rgb, weight, None
+
+    tree = ast.parse(RUNNER.read_text(encoding="utf-8"))
+    fn = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+              and node.name == "bake_from_multiview_one_view_at_a_time")
+    scope = {"torch": torch}
+    exec(compile(ast.Module([fn], []), str(RUNNER), "exec"), scope)
+    render = SimpleNamespace(device="cpu", texture_size=(6, 7), bake_mode="back_sample",
+                             tex_grid=grid, back_project=project_dense)
+    processor = SimpleNamespace(render=render, config=SimpleNamespace(bake_exp=4))
+    args = (processor, range(5), [0] * 5, [0] * 5, [1, 1, .7, .3, 1])
+    expected = scope[fn.name](*args)
+    render.back_project_samples = lambda view, elev, azim: (values[view], cosines[view], indices[view])
+    actual = scope[fn.name](*args)
+    assert all(torch.equal(a, b) for a, b in zip(actual, expected))
+
+
 def test_grouped_learned_prompt_tokens_follow_the_weights_to_the_device():
     denoise = Mock()
     pipeline = SimpleNamespace(unet=Mock(), encode_images=Mock(), denoise=denoise)

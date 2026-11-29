@@ -190,8 +190,8 @@ from DifferentiableRenderer import mesh_utils  # noqa: E402
 from DifferentiableRenderer.MeshRender import MeshRender  # noqa: E402
 
 
-def without_unused_atlases(original):
-    """Remove two dead allocations from the verified upstream projector in this process only."""
+def without_unused_atlases(original, surface_samples=False):
+    """Specialize the pinned upstream projector without changing its sampling arithmetic."""
     source = textwrap.dedent(inspect.getsource(original))
     expected = "2bb43b4cf9253c15ba865c2b2343af3d9a91be43be6658da57e5c8139209e0e4"
     if hashlib.sha256(source.encode()).hexdigest() != expected:
@@ -200,12 +200,22 @@ def without_unused_atlases(original):
             "    cos_map = torch.zeros(self.texture_size + (1,)).to(self.device)\n")
     if source.count(dead) != 1:
         raise RuntimeError("Could not identify both unused atlas allocations")
+    source = source.replace(dead, "")
+    if surface_samples:
+        # valid_idx indexes the renderer's unique covered texels. Stop before
+        # the upstream scatter creates three full sheets for this single view.
+        scatter = "        texture = torch.zeros(self.texture_size[0], self.texture_size[1], channel, device=self.device)"
+        if source.count(scatter) != 1:
+            raise RuntimeError("Could not identify the back-sample atlas scatter")
+        source = source.replace(scatter, "        return sampled_rgb, sampled_w[:, None], valid_idx\n" + scatter)
     namespace = {}
-    exec(compile(source.replace(dead, ""), original.__code__.co_filename, "exec"), original.__globals__, namespace)
+    exec(compile(source, original.__code__.co_filename, "exec"), original.__globals__, namespace)
     return namespace[original.__name__]
 
 
 if args.transfer_mode in ("atlas", "both"):
+    if args.jobs and args.maps_only and args.atlas == 8192:
+        MeshRender.back_project_samples = without_unused_atlases(MeshRender.back_project, surface_samples=True)
     MeshRender.back_project = without_unused_atlases(MeshRender.back_project)
 
 
@@ -521,10 +531,12 @@ def bake_from_multiview_one_view_at_a_time(self, views, camera_elevs, camera_azi
     fails before it can return its empty weight map.
     """
     render = self.render
+    samples = getattr(render, "back_project_samples", None) if getattr(render, "bake_mode", None) == "back_sample" else None
+    project = samples or render.back_project
     texture_merge = trust_map_merge = None
     for view, camera_elev, camera_azim, weight in zip(views, camera_elevs, camera_azims, view_weights):
         try:
-            texture, cos_map, _ = render.back_project(view, camera_elev, camera_azim)
+            texture, cos_map, indices = project(view, camera_elev, camera_azim)
         except RuntimeError as error:
             # Hunyuan's depth extrema require at least one raster hit. An
             # edge-on section can have none at its reduced bake resolution.
@@ -546,13 +558,22 @@ def bake_from_multiview_one_view_at_a_time(self, views, camera_elevs, camera_azi
             continue
         cos_map = weight * (cos_map ** self.config.bake_exp)
         if texture_merge is None:
-            texture_merge = torch.zeros(render.texture_size + (texture.shape[-1],)).to(render.device)
-            trust_map_merge = torch.zeros(render.texture_size + (1,)).to(render.device)
+            if samples:
+                texture_merge = texture.new_zeros((len(render.tex_grid), texture.shape[-1]))
+                trust_map_merge = cos_map.new_zeros((len(render.tex_grid), 1))
+            else:
+                texture_merge = torch.zeros(render.texture_size + (texture.shape[-1],)).to(render.device)
+                trust_map_merge = torch.zeros(render.texture_size + (1,)).to(render.device)
+        prior = trust_map_merge[indices] if samples else trust_map_merge
         view_sum = (cos_map > 0).sum()
-        painted_sum = ((cos_map > 0) * (trust_map_merge > 0)).sum()
+        painted_sum = ((cos_map > 0) * (prior > 0)).sum()
         if not painted_sum / view_sum > 0.99:
-            texture_merge += texture * cos_map
-            trust_map_merge += cos_map
+            if samples:
+                texture_merge[indices] += texture * cos_map
+                trust_map_merge[indices] += cos_map
+            else:
+                texture_merge += texture * cos_map
+                trust_map_merge += cos_map
         del texture, cos_map
     if trust_map_merge is None:
         raise RuntimeError("No paint view projected any texels of this mesh")
@@ -560,6 +581,15 @@ def bake_from_multiview_one_view_at_a_time(self, views, camera_elevs, camera_azi
     if not covered.any():
         raise RuntimeError("No paint view projected any texels of this mesh")
     texture_merge = texture_merge / torch.clamp(trust_map_merge, min=1e-8)
+    if samples:
+        height, width = render.texture_size
+        channels = texture_merge.shape[-1]
+        rows, columns = render.tex_grid.unbind(1)
+        sheet = texture_merge.new_zeros((height, width, channels))
+        mask = covered.new_zeros((height, width, 1))
+        sheet[rows, columns] = texture_merge
+        mask[rows, columns] = covered
+        return sheet, mask
     return texture_merge, covered
 
 
@@ -942,6 +972,7 @@ def paint(job, number):
             "texture_size": int(config.texture_size),
             "atlas": args.atlas,
             "bake_size": job["bake_size"],
+            "surface_sample_bake": hasattr(painter.render, "back_project_samples") and painter.render.bake_mode == "back_sample",
             "inpaint_reach": args.inpaint_reach,
             "downsample_disabled": args.atlas != 2048,
             "map_format": "png",
