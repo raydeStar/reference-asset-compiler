@@ -219,7 +219,9 @@ def wire_normal(material, image):
 
 
 def pixels_of(image):
-    return np.asarray(image.pixels[:], dtype=np.float32).reshape(image.size[1], image.size[0], 4)
+    pixels = np.empty((image.size[1], image.size[0], 4), dtype=np.float32)
+    image.pixels.foreach_get(pixels.ravel())
+    return pixels
 
 
 def blank(name, resolution, value):
@@ -238,7 +240,7 @@ def blank(name, resolution, value):
     image = bpy.data.images.new(name, resolution, resolution, alpha=False, float_buffer=False)
     image.colorspace_settings.name = "Non-Color"
     fill = np.tile(np.array([value, value, value, 1.0], dtype=np.float32), resolution * resolution)
-    image.pixels = fill.tolist()
+    image.pixels.foreach_set(fill)
     image.update()
     return image
 
@@ -254,7 +256,7 @@ def settle(image):
     image's actual content.
     """
     pixels = pixels_of(image)
-    image.pixels = pixels.reshape(-1).tolist()
+    image.pixels.foreach_set(pixels.ravel())
     image.update()
     return pixels
 
@@ -377,7 +379,7 @@ def main() -> int:
                   "so edge wear would land in the wrong place")
             return 1
         base[..., :3] = np.clip(base[..., :3] * (1.0 + edge_wear * lift), 0.0, 1.0)
-        albedo.pixels = base.reshape(-1).tolist()
+        albedo.pixels.foreach_set(base.ravel())
         worn = round(float(np.abs(lift).mean()), 4)
 
     # The painter delivers its base colour as a JPEG, and the exporter writes a
@@ -413,7 +415,7 @@ def main() -> int:
         normal_image = bpy.data.images.new(
             "baked_normal", albedo.size[0], albedo.size[1], alpha=False, float_buffer=False)
         normal_image.colorspace_settings.name = "Non-Color"
-        normal_image.pixels = encoded.reshape(-1).tolist()
+        normal_image.pixels.foreach_set(np.ascontiguousarray(encoded, dtype=np.float32).ravel())
         normal_image.update()
         wire_normal(painted, normal_image)
 
