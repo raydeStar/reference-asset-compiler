@@ -9352,3 +9352,21 @@ CPU verification in a clean environment: 1,285 passed, 53 skipped, 217 subtests 
 ## 2026-11-27 · Use the cached NAF ref in Pixal3D
 
 While acquiring the Frastown bow, Torch Hub's default-branch lookup failed with `HTTP Error 504: Gateway Time-out`. The existing `main` cache contains the NAF code and weights. The Pixal3D runner names that ref and the registry pins the updated runner. The Pixal geometry, frame and GPU-reservation tests completed with two environment skips. A WSL CPU check loaded the real cached NAF model with Torch Hub network calls forbidden and reused the same frozen model on a second call. The bow geometry and joint checks are still open.
+
+## 2026-11-29 · UV overlap checks and hard-part face ownership
+
+Compared with `e6a3a5e` on the same workstation. In normal-thread Blender
+UV replays, median times were 36.26 to 30.30 seconds on a 50,000-triangle
+basket and 15.16 to 6.68 seconds on a 100,000-triangle mine module (two
+runs per arm). OBJ and MTL hashes and the complete numerical gates matched
+on both assets and an independent bread tray. The basket still reported the
+same six overlapping faces.
+
+On the 8K mine atlas, skipping unused interpolation reduced peak process
+working set during part layout from 13.29 to 2.59 GiB. During the complete
+cached part stage it went from 14.88 to 8.67 GiB. Replaying the same two
+saved part paints took 63.33 and 49.89 seconds. A three-part cabin wall
+with a different surface mode took 39.18 and 30.61 seconds. Both optimized
+GLBs had the same SHA-256 as the new controls and archived production GLBs.
+The independent section-paint interpolation, GPU painter, and rendering
+settings were outside these changes. Timings exclude interrupted trials.

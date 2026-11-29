@@ -2,7 +2,7 @@
 
 *Type: reference*
 
-Last updated: 2026-11-27. This file holds the current state only and is
+Last updated: 2026-11-29. This file holds the current state only and is
 rewritten in place. History is in [HANDOFF.md](HANDOFF.md) (append-only,
 dated); failures and retained lessons are in [DECISIONS.md](DECISIONS.md);
 scoped open work is in [AGENT_TASKS.md](AGENT_TASKS.md). The stage names below
@@ -12,6 +12,17 @@ Every `work/`, `out/` and `output/` path here is on the development workstation
 and ignored by Git. Nothing in this repository is production-ready; the
 checked-in cohort snapshot (`docs/evidence/v1-cohort-audit-current.json`)
 truthfully reports 0 of 7 assets ready.
+
+### UV checks and hard-part painting
+
+The UV overlap check now batches pixel centres. Three saved Blender assets
+yielded byte-identical OBJ and MTL exports and identical gate measurements.
+On two production-thread replays per arm the basket's UV stage saved 6.0 s
+and the mine-mouth module's saved 8.5 s. Hard part painting now builds only
+the face ownership it consumes. Cached part-stage replays saved 13.4 s on
+the 8K mine module and 8.6 s on a cabin wall. Both output GLBs matched the
+archived production files byte for byte. These timings cover the changed
+stages. Geometry and diffusion were reused.
 
 The Pixal3D runner uses the explicit NAF `main` ref. Its installed Torch Hub
 cache loaded in a CPU check that forbids network calls. The Frastown bow still
