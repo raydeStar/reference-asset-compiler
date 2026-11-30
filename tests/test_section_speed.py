@@ -382,6 +382,37 @@ class OnePainterRunTests(unittest.TestCase):
         paint_sections.paint_batch(self.args, self.jobs, self.root)
         self.assertIn("-NoUpscale", FakePainter.calls[-1])
 
+    def test_the_painter_run_is_told_which_views_to_leave_out_only_when_asked(self):
+        paint_sections.paint_batch(self.args, self.jobs, self.root)
+        self.assertNotIn("-SkipViews", FakePainter.calls[-1])
+        self.args.skip_views = "0.01,0.10"
+        paint_sections.paint_batch(self.args, self.jobs, self.root)
+        command = FakePainter.calls[-1]
+        self.assertEqual(command[command.index("-SkipViews") + 1], "0.01,0.10")
+
+    def test_a_bare_switch_names_the_rule_the_owner_judged(self):
+        plain = ["a.glb", "b.glb", "c.json", "--reference", "r.png"]
+        self.assertEqual(paint_sections.parse_arguments(plain).skip_views, "")
+        self.assertEqual(paint_sections.SKIP_VIEWS, "0.01,0.10")
+        self.assertEqual(paint_sections.parse_arguments(plain + ["--skip-views"]).skip_views, "0.01,0.10")
+        self.assertEqual(paint_sections.parse_arguments(plain + ["--skip-views", "0.003,0.03"]).skip_views,
+                         "0.003,0.03")
+        for wrong in ("0.01", "a,b", "2,0.1", "0,0.1", "0.01,0.1,0.2"):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                paint_sections.parse_arguments(plain + ["--skip-views", wrong])
+
+    def test_the_studio_painter_can_leave_views_out(self):
+        source = (ROOT / "workflows" / "texture" / "hunyuan3d21" / "run_hy3d21_studio.py").read_text(encoding="utf-8")
+        self.assertIn('parser.add_argument("--skip-views", default=""', source)
+        self.assertNotIn("RAC_EXP_SKIP_VIEWS", source)
+        self.assertIn("    if skip_views:" + chr(10)
+                      + "        skip_views_that_add_nothing(painter, skip_views[0], skip_views[1], current)", source)
+        self.assertIn('"views_painted": views_of_job', source)
+        launcher = (ROOT / "scripts" / "run_hy3d21_texture.ps1").read_text(encoding="utf-8")
+        self.assertIn("if ($SkipViews) { $runnerArgs += @('--skip-views', $SkipViews) }", launcher)
+        self.assertIn("skip_views = $(if ($SkipViews) { $SkipViews } else { $null })", launcher)
+        self.assertIn("throw 'SkipViews requires RunnerKind studio.'", launcher)
+
     def test_the_studio_painter_can_skip_the_upscale(self):
         source = (ROOT / "workflows" / "texture" / "hunyuan3d21" / "run_hy3d21_studio.py").read_text(encoding="utf-8")
         self.assertIn('parser.add_argument("--no-upscale"', source)

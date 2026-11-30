@@ -92,6 +92,25 @@ from reference_asset_compiler.processes import kill_tree, run_bounded  # noqa: E
 
 TAG = "[SECTIONS]"
 POWERSHELL = "powershell.exe"
+
+# The rule a bare --skip-views names: a view is left out of a section's paint
+# when under 1% of the section's area is painted from it alone and under 10% of
+# the blend comes from it. The owner judged it on the CT-09.2 cooling shelf
+# (30 November 2026), where it left out 8 of 79 views.
+SKIP_VIEWS = "0.01,0.10"
+
+
+def skip_views_rule(text):
+    """ALONE,PART as the painter takes it: two fractions above 0 and up to 1. Empty is every view."""
+    if not text:
+        return ""
+    try:
+        alone, part = (float(value) for value in text.split(","))
+    except ValueError:
+        raise argparse.ArgumentTypeError("two fractions, ALONE,PART (for example {0})".format(SKIP_VIEWS))
+    if not (0.0 < alone <= 1.0 and 0.0 < part <= 1.0):
+        raise argparse.ArgumentTypeError("each fraction is above 0 and up to 1")
+    return text
 SCHEMA = "reference-asset-compiler.section-detail-paint.v1"
 
 
@@ -149,6 +168,13 @@ def parse_arguments(argv):
                         help="Skip the painter's 4x upscale of each view: every view is resized to the "
                              "section's bake size anyway, and on the PR-02.3 counter it looked the same "
                              "and saved about 10 s a section")
+    parser.add_argument("--skip-views", nargs="?", const=SKIP_VIEWS, default="", type=skip_views_rule,
+                        metavar="ALONE,PART",
+                        help="Leave a view out of a section's paint when it adds next to nothing: under "
+                             "ALONE of the section's area is painted from it alone and under PART of the "
+                             "blend comes from it (bare: {0}, the owner's choice on the CT-09.2 shelf). "
+                             "About 6 s a view; a section that loses one is painted differently in "
+                             "detail, the rest exactly as before".format(SKIP_VIEWS))
     parser.add_argument("--separate-runs", action="store_true",
                         help="Start the painter once for each section instead of once for them all")
     parser.add_argument("--plan-only", action="store_true",
@@ -887,6 +913,8 @@ def paint_section(args, mesh_obj, crop_png, paint_dir, bake_size=0):
         command += ["-InpaintReach", str(int(args.inpaint_reach))]
     if getattr(args, "no_upscale", False):
         command.append("-NoUpscale")
+    if getattr(args, "skip_views", ""):
+        command += ["-SkipViews", args.skip_views]
     painted = run_bounded(command, capture_output=True, text=True, errors="replace",
                              stdin=subprocess.DEVNULL, timeout=3000,
                              env={key: value for key, value in os.environ.items()
@@ -923,6 +951,8 @@ def paint_batch(args, jobs, attempt, minutes_each=10.0, on_progress=None):
         command += ["-InpaintReach", str(int(args.inpaint_reach))]
     if getattr(args, "no_upscale", False):
         command.append("-NoUpscale")
+    if getattr(args, "skip_views", ""):
+        command += ["-SkipViews", args.skip_views]
     limit = 600.0 + minutes_each * 60.0 * len(jobs)
     started = time.monotonic()
     reported = set()
@@ -1025,7 +1055,9 @@ def previous_section_index(previous, args):
                 "runner_kind": "studio", "release_stages": True,
                 "conditioning_normals": "face", "inpaint_reach": args.inpaint_reach,
                 "views": args.views, "resolution": args.resolution, "atlas": args.atlas,
-                "no_upscale": args.no_upscale}
+                "no_upscale": args.no_upscale,
+                # Absent from a receipt written before the switch existed, which painted every view.
+                "skip_views": getattr(args, "skip_views", "") or None}
     # The mode that was asked for: with too little of the card free the launcher
     # paints a held run as both, and records both.
     transfer_mode = os.environ.get("RAC_PAINT_TRANSFER_MODE") or "baseline"
@@ -1098,8 +1130,10 @@ def reusable_paint(previous, folder, args, bake_size=0, index=None):
     same_inputs = (str(record.get("input_mesh_sha256", "")).lower() == mesh_hash
                    and str(record.get("reference_sha256", "")).lower() == crop_hash)
     same_settings = (record.get("views"), record.get("resolution"), record.get("atlas"),
-                     int(record.get("bake_size") or 0), bool(record.get("no_upscale"))) == (
-        args.views, args.resolution, args.atlas, int(bake_size), bool(getattr(args, "no_upscale", False)))
+                     int(record.get("bake_size") or 0), bool(record.get("no_upscale")),
+                     record.get("skip_views") or "") == (
+        args.views, args.resolution, args.atlas, int(bake_size), bool(getattr(args, "no_upscale", False)),
+        getattr(args, "skip_views", "") or "")
     if not (same_inputs and same_settings):
         return None
     try:
@@ -1169,7 +1203,8 @@ def main(argv=None) -> int:
                      "resolution": args.resolution, "atlas": args.atlas,
                      "inpaint_reach": args.inpaint_reach,
                      "painter_runs": "one per section" if args.separate_runs else "one for every section",
-                     "upscale": "none" if args.no_upscale else "4x RealESRGAN"},
+                     "upscale": "none" if args.no_upscale else "4x RealESRGAN",
+                     "skip_views": args.skip_views or None},
         "geometry_unchanged": True,
         "uvs_unchanged": True,
         "requires_fixed_view_review": True,
@@ -1371,6 +1406,8 @@ def main(argv=None) -> int:
         record["gate"] = {key: gate.get(key) for key in ("faces_equal", "geometry_delta", "uv_delta", "atlas")}
         if "seconds" in gate:
             record["painter_seconds"] = gate["seconds"]
+        if isinstance(gate.get("views_painted"), dict):
+            record["views"] = {key: gate["views_painted"].get(key) for key in ("selected", "painted")}
         section_albedo, section_mr = section_maps(paint_dir, glb)
         albedo = as_pixels(section_albedo, size)
         mr = None if section_mr is None else as_pixels(section_mr, size)

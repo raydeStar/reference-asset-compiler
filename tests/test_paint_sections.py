@@ -531,6 +531,19 @@ class ReuseTests(unittest.TestCase):
             self.args.inpaint_reach = 64
             self.assertIsNone(lookup())
             self.args.inpaint_reach = 32
+            # A section painted with every view is not one painted with views left out, nor the reverse.
+            self.args.skip_views = "0.01,0.10"
+            self.assertIsNone(lookup())
+            record["skip_views"] = "0.01,0.10"
+            receipt.write_text(json.dumps(record), encoding="utf-8")
+            self.assertEqual(lookup(), self.paint)
+            self.args.skip_views = "0.003,0.03"
+            self.assertIsNone(lookup())
+            self.args.skip_views = ""
+            self.assertIsNone(lookup())
+            del record["skip_views"]
+            receipt.write_text(json.dumps(record), encoding="utf-8")
+            self.assertEqual(lookup(), self.paint)
             # A held run the launcher painted as both, for want of free memory,
             # is still the held run that was asked for; a run asked for as both is not.
             with patch.dict(os.environ, RAC_PAINT_TRANSFER_MODE="held"):
@@ -576,6 +589,19 @@ class ReuseTests(unittest.TestCase):
         (self.paint / "section.execution.json").write_text(json.dumps(record), encoding="utf-8")
         self.assertEqual(reusable_paint(self.earlier, self.folder, no_upscale), self.paint)
         self.assertIsNone(reusable_paint(self.earlier, self.folder, self.args))
+
+    def test_paint_made_with_other_views_left_out_is_painted_again(self):
+        # Records from before the option say nothing, which is every selected view painted.
+        skipping = type("Args", (), {"views": 12, "resolution": 768, "atlas": 4096, "no_upscale": False,
+                                     "skip_views": "0.01,0.10"})()
+        self.assertIsNone(reusable_paint(self.earlier, self.folder, skipping))
+        record = json.loads((self.paint / "section.execution.json").read_text(encoding="utf-8"))
+        record["skip_views"] = "0.01,0.10"
+        (self.paint / "section.execution.json").write_text(json.dumps(record), encoding="utf-8")
+        self.assertEqual(reusable_paint(self.earlier, self.folder, skipping), self.paint)
+        self.assertIsNone(reusable_paint(self.earlier, self.folder, self.args))
+        skipping.skip_views = "0.003,0.03"
+        self.assertIsNone(reusable_paint(self.earlier, self.folder, skipping))
 
     def test_a_section_the_painter_moved_is_painted_again(self):
         self.gate({"faces_equal": True, "geometry_delta": 0.01, "uv_delta": 0.0})

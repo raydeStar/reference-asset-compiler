@@ -399,6 +399,25 @@ mode is a small sample: read it as about 1.4 s a section less for `both` and
 about 3.4 s less for `held`, 3% and 7% of a 46 s section. Moving the weights was
 never most of a section; the denoising is.
 
+### Leaving views out of a section's paint
+
+`rac run-stage paint-sections --skip-views` leaves out of each section's paint
+the selected views that add next to nothing to it: under 1% of the section's
+area painted from the view alone, and under 10% of the blend. `--skip-views
+ALONE,PART` names another rule; the launcher's `-SkipViews ALONE,PART` and the
+runner's `--skip-views ALONE,PART` take the two fractions directly. Each view
+left out saves 6 to 10 s. A section that keeps every view is painted byte for
+byte as without the switch. One that loses a view is painted again whole and
+differs in detail, so it is the owner's choice per run, not a default: on the
+CT-09.2 cooling shelf it left out 8 of 79 views and the owner judged the result
+against production before it was built.
+
+The painter logs `HY3D21_VIEWS selected=7 painted=6 left_out=[...]` for each
+job, `section.validation.json` lists every selected view under `views_painted`
+with its part of the blend and what it alone reaches, and the stage report
+gives `views: {selected, painted}` for each section. `--reuse-sections` takes
+only sections painted under the same rule.
+
 ## Optional historical geometry through ComfyUI
 
 Earlier geometry work on the development workstation ran through the preserved

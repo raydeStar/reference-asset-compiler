@@ -248,3 +248,169 @@ def test_the_launcher_offers_held_and_falls_back_below_its_floor():
     assert "transfer_mode_requested = $requestedTransferMode" in launcher
     runner = RUNNER.read_text(encoding="utf-8")
     assert 'choices=("baseline", "atlas", "encodes", "both", "held")' in runner
+
+
+def worth(areas, served, cosines, weights, alone_under=0.003, part_under=0.03):
+    import numpy as np
+    rule = runner_function("views_worth_painting", np=np)
+    return rule(np.array(areas, float), np.array(served, bool), np.array(cosines, float), weights,
+                alone_under, part_under)
+
+
+def test_a_slab_keeps_the_view_that_faces_it_and_the_floor():
+    # Six views of one flat face: only the first sees it within the bake's angle.
+    served = [[True]] + [[False]] * 5
+    cosines = [[1.0]] + [[0.0]] * 5
+    keep, given = worth([1.0], served, cosines, [1, 0.1, 0.5, 0.1, 0.05, 0.05])
+    assert keep[0] == 0 and len(keep) == 2
+    assert given[0] == {"part": 1.0, "alone": 1.0}
+
+
+def test_a_view_that_alone_paints_an_edge_is_kept_however_little_it_gives():
+    # A big face the front view paints, and a rim of 1% that only a side view sees.
+    areas = [0.99, 0.01]
+    served = [[True, False], [False, True], [False, False], [False, False]]
+    cosines = [[1.0, 0.0], [0.0, 1.0], [0.0, 0.0], [0.0, 0.0]]
+    keep, given = worth(areas, served, cosines, [1, 0.1, 0.5, 0.1])
+    assert keep == [0, 1]
+    assert given[1]["alone"] == 0.01 and given[1]["part"] == 0.01
+    # Under the bolder rule's 1%, it would still stay at exactly that share; a thinner rim goes.
+    keep, _ = worth([0.999, 0.001], served, cosines, [1, 0.1, 0.5, 0.1])
+    assert keep[0] == 0 and 1 not in keep[:1] and len(keep) == 2
+
+
+def test_a_view_that_gives_much_of_the_blend_is_kept_though_nothing_is_its_alone():
+    # Two views see the same face equally: neither is alone, each gives half.
+    keep, given = worth([1.0], [[True], [True], [False]], [[0.9], [0.9], [0.0]], [1, 1, 1])
+    assert keep == [0, 1]
+    assert given[0]["part"] == 0.5 and given[0]["alone"] == 0.0
+
+
+def test_views_are_judged_against_the_ones_still_kept():
+    # Two side views share a small rim. Either can go, not both: once one has
+    # gone, the rim is the other's alone.
+    areas = [0.98, 0.02]
+    served = [[True, False], [False, True], [False, True]]
+    cosines = [[1.0, 0.0], [0.0, 0.5], [0.0, 0.5]]
+    keep, given = worth(areas, served, cosines, [1, 0.1, 0.1], alone_under=0.01, part_under=0.03)
+    assert keep == [0, 2]
+    assert given[2]["alone"] == 0.02
+
+
+class Tensor:
+    """Enough of a tensor for the facing sum: the runner's own arithmetic, on numpy."""
+
+    def __init__(self, values):
+        import numpy as np
+        self.values = np.asarray(values, dtype=float)
+
+    def __getitem__(self, key):
+        return Tensor(self.values[key.values if isinstance(key, Tensor) else key])
+
+    def __sub__(self, other):
+        return Tensor(self.values - other.values)
+
+    def __truediv__(self, other):
+        return Tensor(self.values / other.values)
+
+    def __neg__(self):
+        return Tensor(-self.values)
+
+    def detach(self):
+        return self
+
+    def cpu(self):
+        return self
+
+    def numpy(self):
+        return self.values
+
+
+def selection_with_views_left_out(alone_under, part_under, seen_by_view):
+    """The runner's wrapper around upstream's view selection, on two faces and three views.
+
+    Face 1 is 98% of the mesh and faces view 0. Face 2 is the other 2% and faces
+    views 1 and 2 alike. `seen_by_view` says which faces each view's render shows.
+    """
+    import sys
+    import types
+    import numpy as np
+
+    # In the camera's frame a face that looks back at the camera has its normal along -z.
+    vertices = np.array([[0, 0, 0, 1], [0, 1.4, 0, 1], [1.4, 0, 0, 1],      # face 1: normal -z
+                         [0, 0, 0, 1], [0, 0.2, 0, 1], [0, 0, 0.2, 1]], float)  # face 2: normal +x
+    faces = np.array([[0, 1, 2], [3, 4, 5]])
+    front = np.eye(4)                                 # face 1 looks straight back, face 2 is edge-on
+    side = np.array([[0, 0, 1, 0], [0, 1, 0, 0], [-1, 0, 0, 0], [0, 0, 0, 1]], float)  # turns +x to -z
+    matrices = {0.0: front, 90.0: side, 270.0: side}
+    cross = lambda a, b, dim=-1: Tensor(np.cross(a.values, b.values, axis=dim))  # noqa: E731
+    normalize = lambda v, dim=-1: Tensor(v.values / np.linalg.norm(v.values, axis=dim, keepdims=True))  # noqa: E731
+    torch = types.SimpleNamespace(cross=cross, nn=types.SimpleNamespace(
+        functional=types.SimpleNamespace(normalize=normalize)))
+    camera = types.ModuleType("DifferentiableRenderer.camera_utils")
+    camera.get_mv_matrix = lambda elev, azim, camera_distance, center: matrices[azim]
+    camera.transform_pos = lambda matrix, positions, keepdim: Tensor(positions.values @ matrix.T)
+    renders = []
+
+    class Render:
+        bake_angle_thres, camera_distance = 75, 1.45
+        pos_idx, vtx_pos = faces, Tensor(vertices)
+
+        def get_face_areas(self):
+            return np.array([0.98, 0.02])
+
+        def render_alpha(self, elev, azim, resolution, return_type):
+            renders.append((elev, azim, resolution, return_type))
+            return np.array([[0] + seen_by_view[azim]])
+
+    selected = ([0.0, 0.0, 0.0], [0.0, 90.0, 270.0], [1.0, 0.1, 0.1])
+    painter = types.SimpleNamespace(
+        render=Render(), config=types.SimpleNamespace(bake_exp=4),
+        view_processor=types.SimpleNamespace(bake_view_selection=lambda *a, **k: tuple(list(x) for x in selected)))
+    record = {"bake_size": 512}
+    wrap = runner_function("skip_views_that_add_nothing", np=np, torch=torch,
+                           views_worth_painting=runner_function("views_worth_painting", np=np))
+    held = {name: sys.modules.get(name) for name in ("DifferentiableRenderer", camera.__name__)}
+    sys.modules["DifferentiableRenderer"] = types.ModuleType("DifferentiableRenderer")
+    sys.modules[camera.__name__] = camera
+    try:
+        wrap(painter, alone_under, part_under, record)
+        painted = painter.view_processor.bake_view_selection("candidates", max_view=12)
+    finally:
+        for name, module in held.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+    assert renders == [(0.0, azim, 1024, "np") for azim in selected[1]]
+    return selected, painted, record
+
+
+def test_the_painter_leaves_out_a_view_whose_faces_another_view_paints(capsys):
+    # Both side views see the rim: one goes, and the rim is then the other's alone, so it stays.
+    selected, painted, record = selection_with_views_left_out(0.01, 0.10, {0.0: [1], 90.0: [2], 270.0: [2]})
+    assert painted == ([0.0, 0.0], [0.0, 270.0], [1.0, 0.1])
+    views = record["views"]
+    assert (views["selected"], views["painted"]) == (3, 2)
+    assert views["rule"] == {"alone_under": 0.01, "part_under": 0.10}
+    assert [view["painted"] for view in views["each"]] == [True, False, True]
+    assert views["each"][0] == {"elev": 0.0, "azim": 0.0, "weight": 1.0, "painted": True, "part": 0.98, "alone": 0.98}
+    assert views["each"][2]["alone"] == 0.02
+    assert record["bake_size"] == 512
+    assert "HY3D21_VIEWS selected=3 painted=2 left_out=['0/90 part=0.01 alone=0.0']" in capsys.readouterr().out
+
+
+def test_a_job_that_keeps_every_view_gets_the_selection_upstream_made():
+    # Views 0 and 1 each paint a face nothing else sees: both stay, whatever they give.
+    selected, painted, record = selection_with_views_left_out(0.01, 0.10, {0.0: [1], 90.0: [2], 270.0: []})
+    assert painted == ([0.0, 0.0], [0.0, 90.0], [1.0, 0.1])  # the view that sees nothing goes
+    selected, painted, record = selection_with_views_left_out(0.003, 0.004, {0.0: [1], 90.0: [2], 270.0: [2]})
+    assert painted == tuple(list(values) for values in selected)
+    assert (record["views"]["selected"], record["views"]["painted"]) == (3, 3)
+
+
+def test_a_face_seen_edge_on_is_not_one_the_view_paints():
+    # View 0 also renders the rim, but looks along it: past the bake's angle, it does not serve it.
+    selected, painted, record = selection_with_views_left_out(0.01, 0.10, {0.0: [1, 2], 90.0: [2], 270.0: []})
+    assert record["views"]["each"][1]["alone"] == 0.02
+    assert painted[1] == [0.0, 90.0]

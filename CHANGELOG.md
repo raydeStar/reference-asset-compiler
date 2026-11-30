@@ -5,6 +5,17 @@ and any attached wheel.
 
 ## Unreleased
 
+`paint-sections` takes `--skip-views`: a view is left out of a section's paint
+when it adds next to nothing to it, which is when under 1% of the section's
+area is painted from it alone and under 10% of the blend comes from it
+(`--skip-views ALONE,PART` names another rule). A section that keeps every view
+is painted byte for byte as before; one that loses a view is painted again
+whole, so its paint differs in detail. On the CT-09.2 cooling shelf it left out
+8 of 79 views over 12 sections and took about 8% off the section paint. The
+owner compared it with production in Framewright and chose it. It is off unless
+asked for, each section's receipt lists every view with what it gave, and a
+section painted under another rule is not reused.
+
 The section painter moves its weights less, and paints the same. With the
 encodes grouped (`both`), every job after the first brought the denoising
 weights to the card only for its first encode to send them back; they now wait

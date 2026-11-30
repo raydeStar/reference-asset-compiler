@@ -255,6 +255,11 @@ def build_parser() -> argparse.ArgumentParser:
     stage.add_argument("--no-upscale", action="store_true",
                        help="Paint in sections or by parts: skip the painter's 4x upscale of each view "
                             "(each is resized to its bake size anyway; about 10 s a section saved)")
+    stage.add_argument("--skip-views", nargs="?", const=True, metavar="ALONE,PART",
+                       help="Paint in sections: leave a view out of a section's paint when it adds next "
+                            "to nothing, under ALONE of the section's area painted from it alone and under "
+                            "PART of the blend (bare: 0.01,0.10). About 6 s a view; a section that loses "
+                            "one is painted differently in detail")
     stage.add_argument("--vocab",
                        help="Label parts: the part vocabulary, a JSON file or a name under "
                             "profiles/segmentation (e.g. skiff-parts)")
@@ -543,6 +548,7 @@ def main(argv: list[str] | None = None) -> int:
                     "inpaint_reach": args.inpaint_reach,
                     "separate_runs": args.separate_runs or None,
                     "no_upscale": args.no_upscale or None,
+                    "skip_views": args.skip_views,
                     "reuse_sections": args.reuse_sections,
                     "focus_faces": args.focus_faces,
                     "keep_colour": args.keep_colour,
