@@ -3614,3 +3614,19 @@ An empty back-projection can fail in both isolated and shared painter runs, beca
 ## 2026-11-27 · Resolve Pixal3D's NAF ref before cache lookup
 
 The Frastown bow failed before generating geometry with `HTTP Error 504: Gateway Time-out`. Torch Hub tries to discover the default branch for `valeoai/NAF` before inspecting its disk cache. A 504 escapes that branch discovery, even with `valeoai_NAF_main` and `naf_release.pth` already cached. The runner names `valeoai/NAF:main` explicitly so Torch Hub uses the existing cache. The NAF model, weights and settings match the prior successful runs. The installed WSL runner loaded and reused the cached model on CPU with Torch Hub's network calls forbidden.
+
+## 2026-11-30 · Views left out of a section's paint, A/B on the CT-09.2 shelf
+
+A section's time is its views, and some views weigh almost nothing in the bake. The owner asked for an A/B of leaving those out, on one model, before anything was built. Each version started from the shelf's production parts paint and picture, changed only which views each section painted, and was finished by replaying the production finish. They are revisions 1-3 on the shelf's Framewright card.
+
+| Version | A view is left out when | Views left out | Section paint | Up close (fixed views, then close-ups of the brackets, the front board and the top at each end) |
+|---|---|---|---|---|
+| A: production | never | 0 of 79 | 625 s | the reference |
+| B: careful | it alone reaches under 0.3% of the section and gives under 3% of the blend | 1 | about 1% less | the right bracket repainted; the rest identical to the byte |
+| C: bolder | it alone reaches under 1% and gives under 10% | 8 | about 8% less | both brackets and the front board and top at each end repainted: the same wear and flour, placed differently |
+
+- **The owner chose C** ("Build C"). It is `paint-sections --skip-views`, off unless asked for.
+- **B is not worth having:** one view in 79.
+- **A section that keeps its views is untouched**, byte for byte. One that loses a view is painted again whole, because the views are denoised together; that is why 8 views moved 41% of the sheet's texels, by 6/255 on average.
+- **The saving is a third of what was guessed** from face normals (2 views in 6). Most views that give little are still the only view on 1-3% of their section, and the rule keeps them so that nothing a view painted is left to the fill.
+- **Not tried:** letting a view go when it alone reaches under 3%. On the shelf that is 24 of 79 views, and those faces would be filled, not painted. It needs its own A/B.

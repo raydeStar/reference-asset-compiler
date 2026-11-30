@@ -104,6 +104,19 @@ rather than editing them in place:
      The same views, steps and sums on the card: the maps are byte for byte
      the same in every mode.
 
+ 15. With --skip-views ALONE,PART, a view upstream selected is left out of a
+     job's paint when it adds next to nothing: under ALONE of the mesh's area
+     is painted from it alone, so nothing a view painted is left to the fill,
+     and under PART of the whole blend comes from it. A thin section seen
+     end-on, a bracket seen from below: the view is denoised, upscaled and
+     baked like the rest and then weighs a few percent. Every view costs about
+     6 s at 768. A job that keeps all its views is painted exactly as without
+     the switch; one that loses a view is painted again whole, because the
+     views are denoised together, so its paint differs in detail. The owner
+     judged 0.01,0.10 on the CT-09.2 cooling shelf (30 November 2026): 8 of 79
+     views left out over 12 sections. The receipt lists every selected view
+     with its part, what it alone reaches and whether it was painted.
+
 The UV lock, the local model snapshots, the validation gate and its 1e-6
 tolerances match the legacy runner exactly, because those parts were right.
 
@@ -187,7 +200,20 @@ parser.add_argument("--transfer-mode", choices=("baseline", "atlas", "encodes", 
                     help="Which moves of the weights between the card and host memory are left out (patch 14). "
                          "held is both, with the weights left on the card through every job that bakes "
                          "small; it needs a card with room for them beside the encodes.")
+parser.add_argument("--skip-views", default="", metavar="ALONE,PART",
+                    help="Leave a selected view out of a job's paint when under ALONE of the mesh's area is "
+                         "painted from it alone and it gives under PART of the whole blend, both as "
+                         "fractions (0.01,0.10). Fewer views, less denoising; a job that loses a view is "
+                         "painted differently in detail (patch 15).")
 args = parser.parse_args()
+skip_views = None
+if args.skip_views:
+    try:
+        skip_views = tuple(float(value) for value in args.skip_views.split(","))
+    except ValueError:
+        skip_views = ()
+    if len(skip_views) != 2 or not all(0.0 < value <= 1.0 for value in skip_views):
+        parser.error("--skip-views takes two fractions above 0 and up to 1: ALONE,PART (0.01,0.10)")
 if args.transfer_mode in ("encodes", "both", "held") and not args.release_stages:
     parser.error("grouping encodes requires --release-stages")
 
@@ -745,6 +771,83 @@ def use_local_snapshot(repo_id, *snapshot_args, **snapshot_kwargs):
 
 huggingface_hub.snapshot_download = use_local_snapshot
 
+def views_worth_painting(areas, served, cosines, weights, alone_under, part_under, bake_exp=4, floor=2):
+    """Which of the selected views to paint. Returns the kept indices and what each view gave.
+
+    A face is served by a view that sees it within the bake's angle; the bake
+    blends the views that serve it by weight x cos^bake_exp. A view is left out
+    when the faces it alone serves are under `alone_under` of the mesh's area,
+    so nothing is left for the fill that a view painted before, and its part of
+    the whole blend is under `part_under`, so little of the paint came from it.
+    The smallest part goes first, and each view is judged against the views
+    still kept. At least `floor` views stay.
+    """
+    areas = np.asarray(areas, dtype=np.float64)
+    served = np.asarray(served, dtype=bool)
+    weight = np.asarray(weights, dtype=np.float64)[:, None] * np.where(served, cosines, 0.0) ** bake_exp
+    total = float(areas.sum()) or 1.0
+    keep = list(range(len(weight)))
+    given = {}
+    while True:
+        chosen = np.array(keep)
+        blend = weight[chosen] / np.maximum(weight[chosen].sum(axis=0), 1e-30)
+        part = (blend * areas).sum(axis=1) / total
+        candidates = []
+        for place, view in enumerate(keep):
+            others = [other for other in keep if other != view]
+            alone = served[view] & ~served[others].any(axis=0) if others else served[view]
+            only = float(areas[alone].sum()) / total
+            given[view] = {"part": round(float(part[place]), 4), "alone": round(only, 4)}
+            if only < alone_under and part[place] < part_under:
+                candidates.append((float(part[place]), view))
+        if not candidates or len(keep) <= floor:
+            return keep, given
+        keep.remove(min(candidates)[1])
+
+
+def skip_views_that_add_nothing(painter, alone_under, part_under, record):
+    """After upstream has selected its views, leave out the ones views_worth_painting names (patch 15)."""
+    from DifferentiableRenderer.camera_utils import get_mv_matrix, transform_pos
+    processor, render = painter.view_processor, painter.render
+    select = processor.bake_view_selection
+    cos_floor = float(np.cos(np.radians(render.bake_angle_thres)))
+
+    def select_then_skip(*select_args, **select_kwargs):
+        elevs, azims, weights = select(*select_args, **select_kwargs)
+        faces = render.pos_idx
+        areas = np.asarray(render.get_face_areas(), dtype=np.float64)
+        served, cosines = [], []
+        for elev, azim in zip(elevs, azims):
+            ids = np.unique(np.asarray(render.render_alpha(elev, azim, resolution=1024, return_type="np")))
+            seen = np.zeros(len(areas), dtype=bool)
+            seen[ids[ids > 0].astype(np.int64) - 1] = True
+            # The bake's own facing: the face normal in the camera's frame against its line of sight.
+            view = get_mv_matrix(elev=elev, azim=azim, camera_distance=render.camera_distance, center=None)
+            position = transform_pos(view, render.vtx_pos, keepdim=True)
+            position = position[:, :3] / position[:, 3:4]
+            corner = [position[faces[:, index], :] for index in range(3)]
+            normal = torch.nn.functional.normalize(
+                torch.cross(corner[1] - corner[0], corner[2] - corner[0], dim=-1), dim=-1)
+            facing = (-normal[:, 2]).detach().cpu().numpy().astype(np.float64)
+            served.append(seen & (facing > cos_floor))
+            cosines.append(facing)
+        keep, given = views_worth_painting(areas, np.array(served), np.array(cosines), weights,
+                                           alone_under, part_under, bake_exp=painter.config.bake_exp)
+        record["views"] = {
+            "selected": len(elevs), "painted": len(keep),
+            "rule": {"alone_under": alone_under, "part_under": part_under},
+            "each": [{"elev": float(elevs[view]), "azim": float(azims[view]), "weight": float(weights[view]),
+                      "painted": view in keep, **given[view]} for view in range(len(elevs))]}
+        print("HY3D21_VIEWS selected={0} painted={1} left_out={2}".format(
+            len(elevs), len(keep),
+            ["{0:g}/{1:g} part={2} alone={3}".format(elevs[view], azims[view], given[view]["part"],
+                                                     given[view]["alone"])
+             for view in range(len(elevs)) if view not in keep]), flush=True)
+        return [elevs[view] for view in keep], [azims[view] for view in keep], [weights[view] for view in keep]
+
+    processor.bake_view_selection = select_then_skip
+
+
 def release_between_stages(painter, bake_size=lambda: 0):
     multiview, upscale = painter.models["multiview_model"], painter.models["super_model"]
     grouped = args.transfer_mode in ("encodes", "both", "held")
@@ -912,6 +1015,9 @@ try:
     inpaint_while_baking(painter)
     current = {"bake_size": 0}
     bake_at_texel_scale(painter, lambda: current["bake_size"])
+    if skip_views:
+        skip_views_that_add_nothing(painter, skip_views[0], skip_views[1], current)
+        print("HY3D21_SKIP_VIEWS alone_under={0} part_under={1}".format(*skip_views), flush=True)
     if args.no_upscale:
         # The owner's A/B on the PR-02.3 counter (26 November): sections painted
         # without it looked the same up close, and each took about 10 s less.
@@ -973,6 +1079,7 @@ def paint(job, number):
         float(np.max(np.linalg.norm(painted_uv - source_uv, axis=1)))
         if painted_uv.shape == source_uv.shape else float("inf"))
     on_card = round(time.monotonic() - started, 1)
+    views_of_job = current.pop("views", None)
     vram = {"device": torch.cuda.get_device_name(0), "free_bytes_at_start": int(free_bytes),
             "pool_budget_bytes": pool_budget_bytes,
             "peak_allocated_bytes": int(torch.cuda.max_memory_allocated()),
@@ -986,6 +1093,7 @@ def paint(job, number):
             "source_mesh": str(mesh_path),
             "transfer_mode": args.transfer_mode,
             "weights_held_on_card": args.transfer_mode == "held" and bool(job["bake_size"]),
+            "views_painted": views_of_job,
             "reference": str(reference_path),
             "output_obj": str(output_obj),
             "output_glb": None if args.maps_only else str(output_obj.with_suffix(".glb")),

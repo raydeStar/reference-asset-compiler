@@ -38,6 +38,11 @@ param(
     # packed by Blender's exporter). The gate then asks for the maps.
     [switch] $MapsOnly,
     [switch] $NoUpscale,
+    # Studio only: 'ALONE,PART', two fractions. A selected view is left out of
+    # a job's paint when under ALONE of the mesh's area is painted from it
+    # alone and under PART of the whole blend comes from it (the runner's
+    # patch 15). Empty paints every selected view.
+    [ValidatePattern('^$|^(0?\.\d+|1(\.0+)?),(0?\.\d+|1(\.0+)?)$')][string] $SkipViews = '',
     # Which moves of the weights between the card and host memory are left out;
     # every mode writes the same maps. held is both, with the weights left on
     # the card through section and part jobs, for a card with room for them:
@@ -64,7 +69,7 @@ function Write-Utf8NoBom {
     [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding $false))
 }
 $expectedRunnerHash = 'B039065EA96E0E63EFFECBA4379F63B8228F830B036EF1392790E5BF6B8F8A8B'
-$expectedStudioRunnerHash = '008AB36965ADD8D0DF2719CC109F8090CB552C8AA13966CF2876F79878F8E49B'
+$expectedStudioRunnerHash = '3DA3AA01FBE85BF62FD31BCDA93785B3DAC8BF6A0F6CF2BFAFFCB776E396FE85'
 $python = Join-Path $LegacyRoot '.venv-hy3d21\Scripts\python.exe'
 $runner = Join-Path $LegacyRoot 'scripts\run_hy3d21_pbr.py'
 if ($RunnerKind -eq 'studio') {
@@ -89,6 +94,9 @@ if ($InpaintReach -gt 0 -and $RunnerKind -ne 'studio') {
 }
 if ($NoUpscale -and $RunnerKind -ne 'studio') {
     throw 'NoUpscale requires RunnerKind studio.'
+}
+if ($SkipViews -and $RunnerKind -ne 'studio') {
+    throw 'SkipViews requires RunnerKind studio.'
 }
 if ($MapsOnly -and $RunnerKind -ne 'studio') {
     throw 'MapsOnly requires RunnerKind studio.'
@@ -234,6 +242,7 @@ if ($RunnerKind -eq 'studio') {
     if ($InpaintReach -gt 0) { $runnerArgs += @('--inpaint-reach', $InpaintReach) }
     if ($MapsOnly) { $runnerArgs += '--maps-only' }
     if ($NoUpscale) { $runnerArgs += '--no-upscale' }
+    if ($SkipViews) { $runnerArgs += @('--skip-views', $SkipViews) }
     # The runner rechecks the same floor after CUDA initialises.
     $runnerArgs += @('--min-free-gib', ([double]$MinimumFreeVramMiB / 1024).ToString([Globalization.CultureInfo]::InvariantCulture))
 }
@@ -276,6 +285,7 @@ for ($number = 0; $number -lt $paintJobs.Count; $number++) {
         bake_size = $job.bake_size
         inpaint_reach = $InpaintReach
         no_upscale = [bool]$NoUpscale
+        skip_views = $(if ($SkipViews) { $SkipViews } else { $null })
         batch = $batch
         conditioning_normals = $(if ($SmoothConditioningNormals) { 'seam_independent_vertex' } else { 'face' })
         release_stages = $releaseStages

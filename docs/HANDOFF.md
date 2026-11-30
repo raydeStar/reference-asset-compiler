@@ -9485,3 +9485,71 @@ split or whole, was no faster on this card (UNet 35.4 to 37.1 s and 36.9 to
 1/255 on average and at most 39/255). The one-image setting costs a card with
 room nothing; keep it. What is left in a section is the denoising itself: its
 steps, its views and its guidance, each of which changes the paint.
+
+## 2026-11-30 — Views that add next to nothing are left out of a section's paint (`--skip-views`)
+
+The profile above says a section's time is its views: the UNet denoises every
+selected view, and each costs 6 to 10 s all in. Some of those views then weigh
+almost nothing in the bake: a thin section seen end-on, a bracket seen from
+below. `--skip-views` leaves such a view out before the painter spends anything
+on it.
+
+The rule, applied after upstream has selected its views: a view is left out
+when the faces only it serves are under ALONE of the mesh's area and its part
+of the whole blend (weight x cos^4, as the bake blends) is under PART. The
+smallest part goes first, each view is judged against the views still kept, and
+two always stay. A face is served by a view that renders it and sees it within
+the bake's angle. `paint-sections --skip-views` names 0.01,0.10; the launcher
+takes `-SkipViews ALONE,PART` and the runner `--skip-views ALONE,PART`.
+
+The owner asked for an A/B on one model. CT-09.2 cooling shelf, 12 sections,
+79 views selected (six sections chose 6 views, five chose 7, one chose 8), the
+production finish replayed on each version:
+
+| Version | Rule | Views left out | Sections painted again | Texels of the 8192 sheet that moved |
+| --- | --- | ---: | ---: | ---: |
+| A, production | none | 0 of 79 | 0 | 0 |
+| B, careful | 0.003, 0.03 | 1 | 1 | 10.2% |
+| C, bolder | 0.01, 0.10 | 8 | 6 | 41.1% |
+
+Where a texel moved it moved by 6/255 on average (90th percentile 13, 99th 33
+to 37): the same boards, brackets and flour, with the patches placed
+differently. Every section that kept all its views came out byte for byte as in
+production (11 of 12 in B, 6 of 12 in C), so the versions differ only where a
+view went. A section that loses one view is painted again whole, because the
+views are denoised together. The owner compared the three revisions on the
+shelf's Framewright card with fixed views and close-ups and said "Build C".
+
+The built switch, on the same shelf:
+
+- With `--skip-views`, the composed model is the experiment's version C by
+  SHA-256 (`d7fc494be828`), and all 36 section PNGs match.
+- Without it, three of the sections C changed (01, 08, 09) match production's
+  nine PNGs by SHA-256.
+- The 12 sections took 568 s on the card against 625 s in production. The
+  shelf in production was painted by the runner before the weight moves were
+  cut (about 2 s a section more: the three sections above took 43.1, 65.7 and
+  43.6 s against 45.0, 68.1 and 45.6), and tests run beside this painter slowed
+  two sections, so the switch itself is worth about 45 to 50 s here, 8%.
+  Section 09 went from 6 views to 4 and from 43.6 s to 27.3 s; section 08 from
+  8 to 7 and from 65.7 s to 54.5 s.
+
+The first guess, from face normals alone, was that about 2 of every 6 views
+could go. It was three times too high: most views that give little are still
+the only view on 1 to 3% of their section. On the shelf 24 of the 79 views give
+under 10% of the blend and alone reach under 3%; a 3% rule would drop them and
+leave those faces to the fill. That was not painted or judged.
+
+Across the 31 models made since 28 November the average is 52 minutes in
+stages, 30 of them section paint. At the shelf's rate the switch takes about
+2.5 minutes off that. Only the shelf is measured: each section's receipt now
+carries `views_painted` (every selected view, its part, what it alone reaches,
+whether it was painted) and the stage report gives `selected` and `painted` per
+section, so the first models painted with it give the real rate.
+
+The runner's hash changes, so `--reuse-sections` does not take sections painted
+by the runner before it, nor sections painted under another rule: take this
+change between models. The finish replay reproduced production bit for bit
+through `prune-payload`; `bake-shape` differed from run to run in 15 texels of
+the 8192 normal map by 1/255. Evidence, scripts and sheets: the Frastown run's
+`outputs/Skip-Views-20261130/ct-09.2` (`built/` holds the proof of the switch).

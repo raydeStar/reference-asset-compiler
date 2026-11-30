@@ -487,6 +487,24 @@ class StageTests(unittest.TestCase):
             "--reference", "r.png", "--no-upscale"])
         self.assertTrue(args.no_upscale)
 
+    def test_the_section_pass_is_told_which_views_to_leave_out(self):
+        from reference_asset_compiler.stages import prepare_paint_sections  # noqa: PLC0415
+        plain = prepare_paint_sections({"reference": self.reference}, self.legacy)["arguments"]
+        self.assertNotIn("--skip-views", plain)
+        # Bare, the section stage's own rule; named, that rule.
+        bare = prepare_paint_sections({"reference": self.reference, "skip_views": True}, self.legacy)["arguments"]
+        self.assertTrue((bare + ["--end"])[bare.index("--skip-views") + 1].startswith("--"))
+        named = prepare_paint_sections({"reference": self.reference, "skip_views": "0.003,0.03"},
+                                       self.legacy)["arguments"]
+        self.assertEqual(named[named.index("--skip-views") + 1], "0.003,0.03")
+        from reference_asset_compiler import cli  # noqa: PLC0415
+        stage = ["run-stage", "paint-sections", "--source", "p.glb", "--output", "o.glb", "--report", "o.json",
+                 "--reference", "r.png"]
+        self.assertIsNone(cli.build_parser().parse_args(stage).skip_views)
+        self.assertIs(cli.build_parser().parse_args(stage + ["--skip-views", "--no-upscale"]).skip_views, True)
+        self.assertEqual(cli.build_parser().parse_args(stage + ["--skip-views", "0.003,0.03"]).skip_views,
+                         "0.003,0.03")
+
     def test_the_part_painter_refuses_without_a_labelling(self):
         with self.assertRaises(StageError):
             prepare_paint_parts({"reference": self.reference}, self.legacy)
