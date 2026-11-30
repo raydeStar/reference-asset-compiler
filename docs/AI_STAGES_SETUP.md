@@ -341,7 +341,7 @@ faster but would change the paint, so that stays a quality decision.
 
 ### Section-painter transfer modes
 
-The studio launcher accepts `-TransferMode baseline|atlas|encodes|both`.
+The studio launcher accepts `-TransferMode baseline|atlas|encodes|both|held`.
 For a registered section stage, set `RAC_PAINT_TRANSFER_MODE` in the child
 process that invokes `rac run-stage paint-sections`. The default is
 `baseline`. The atlas option removes two unused full-sheet allocations from
@@ -368,6 +368,36 @@ separate complete 46-section model, both options brought the stage from
 composed GLB matched byte for byte, with zero reused sections. This 5.9%
 stage saving includes planning and compositing. Whole-asset build time also
 includes acquisition, preparation and finishing.
+
+From 30 November 2026 the grouped modes (`encodes`, `both`) also leave out a
+move every job after the first made for nothing: the denoising weights were
+brought to the card at the job's start, and its first encode sent them straight
+back to host memory. They now wait in host memory until the job's denoise. The
+text encoder, which is never called, is no longer moved to the card and back.
+
+`-TransferMode held` is `both` with nothing leaving the card through a job that
+bakes small (a section or a part): the denoising weights and DINO stay where
+they are. It needs room for them beside the encodes, so below 16,384 MiB free
+the launcher paints the run as `both` and says so; the execution receipt then
+records `transfer_mode` `both` and `transfer_mode_requested` `held`, and
+`--reuse-sections` goes by the mode that was asked for. A whole-model job in
+a `held` run is released as in `both`, because its bake takes the full sheet.
+
+Four real sections of one Frastown model (12 views, 768 pixels, no upscale,
+8192 atlas), one batch per mode on the workstation RTX 4090, against the same
+four sections in the production run that painted them. Seconds on the card per
+section; the first job of a batch starts with the weights already on the card.
+
+| Mode | First job | Later jobs | Peak allocated, later jobs |
+| --- | ---: | ---: | ---: |
+| `both`, production runner | 43.8 | 45.4 to 46.3 | 8.5 GiB |
+| `both`, this change | 45.1 | 44.3 to 44.5 | 8.0 GiB |
+| `held` | 41.7 | 42.2 to 42.6 | 11.7 GiB |
+
+All twelve PNGs of each batch have the production files' SHA-256. One batch per
+mode is a small sample: read it as about 1.4 s a section less for `both` and
+about 3.4 s less for `held`, 3% and 7% of a 46 s section. Moving the weights was
+never most of a section; the denoising is.
 
 ## Optional historical geometry through ComfyUI
 

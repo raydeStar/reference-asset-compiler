@@ -38,7 +38,11 @@ param(
     # packed by Blender's exporter). The gate then asks for the maps.
     [switch] $MapsOnly,
     [switch] $NoUpscale,
-    [ValidateSet('baseline','atlas','encodes','both')][string] $TransferMode = $(if ($env:RAC_PAINT_TRANSFER_MODE) { $env:RAC_PAINT_TRANSFER_MODE } else { 'baseline' }),
+    # Which moves of the weights between the card and host memory are left out;
+    # every mode writes the same maps. held is both, with the weights left on
+    # the card through section and part jobs, for a card with room for them:
+    # below $heldFloorMiB free it paints as both.
+    [ValidateSet('baseline','atlas','encodes','both','held')][string] $TransferMode = $(if ($env:RAC_PAINT_TRANSFER_MODE) { $env:RAC_PAINT_TRANSFER_MODE } else { 'baseline' }),
     [string] $DiagnosticsDir,
     [string] $LegacyRoot = $(if ($env:RAC_LEGACY_ROOT) { $env:RAC_LEGACY_ROOT } else { throw 'Set RAC_LEGACY_ROOT to the studio tree that holds the Hunyuan3D-Paint runner, upstream checkout and models.' }),
     # 0 selects the measured floor: 21504 resident, 10752 released (a 12 GB
@@ -60,7 +64,7 @@ function Write-Utf8NoBom {
     [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding $false))
 }
 $expectedRunnerHash = 'B039065EA96E0E63EFFECBA4379F63B8228F830B036EF1392790E5BF6B8F8A8B'
-$expectedStudioRunnerHash = '92A869FCA87F83695E122B6904D8002A07721456E7F13C61F2A77A37D5CA0BA1'
+$expectedStudioRunnerHash = '008AB36965ADD8D0DF2719CC109F8090CB552C8AA13966CF2876F79878F8E49B'
 $python = Join-Path $LegacyRoot '.venv-hy3d21\Scripts\python.exe'
 $runner = Join-Path $LegacyRoot 'scripts\run_hy3d21_pbr.py'
 if ($RunnerKind -eq 'studio') {
@@ -104,11 +108,32 @@ $releaseStages = $RunnerKind -eq 'studio' -and -not $KeepStagesResident
 if ($TransferMode -ne 'baseline' -and $RunnerKind -ne 'studio') {
     throw 'TransferMode requires the studio painter.'
 }
-if ($TransferMode -in @('encodes','both') -and -not $releaseStages) {
+if ($TransferMode -in @('encodes','both','held') -and -not $releaseStages) {
     throw 'Grouping encodes requires released stages.'
+}
+# held keeps the diffusion weights and DINO on the card through section and
+# part jobs. Measured 30 November 2026 on four real sections (12 views x 768,
+# no upscale, 8192 sheet): 11.7 GiB allocated at peak against 8.0 released,
+# and about 3.4 s less a section. The floor leaves room over that peak.
+$heldFloorMiB = 16384
+$requestedTransferMode = $TransferMode
+if ($TransferMode -eq 'held') {
+    $freeForHeld = 0
+    try {
+        $freeForHeld = [int]((& nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits 2>$null | Select-Object -First 1).ToString().Trim())
+    } catch {
+        $freeForHeld = 0
+    }
+    if ($freeForHeld -lt $heldFloorMiB) {
+        Write-Host "HY3D21_TRANSFER_MODE held needs $heldFloorMiB MiB free and $freeForHeld MiB is free; painting as both, which writes the same maps"
+        $TransferMode = 'both'
+    }
 }
 if ($MinimumFreeVramMiB -le 0) {
     $MinimumFreeVramMiB = if ($releaseStages) { 10752 } else { 21504 }
+}
+if ($TransferMode -eq 'held' -and $MinimumFreeVramMiB -lt $heldFloorMiB) {
+    $MinimumFreeVramMiB = $heldFloorMiB
 }
 $upstream = Join-Path $LegacyRoot 'upstream\Hunyuan3D-2.1'
 $models = Join-Path $LegacyRoot 'models\hy3d21\Hunyuan3D-2.1'
@@ -246,6 +271,7 @@ for ($number = 0; $number -lt $paintJobs.Count; $number++) {
         resolution = $Resolution
         runner_kind = $RunnerKind
         transfer_mode = $TransferMode
+        transfer_mode_requested = $requestedTransferMode
         atlas = $Atlas
         bake_size = $job.bake_size
         inpaint_reach = $InpaintReach

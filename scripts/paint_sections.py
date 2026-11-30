@@ -1024,14 +1024,18 @@ def previous_section_index(previous, args):
     expected = {"runner_sha256": sha256(root / "workflows/texture/hunyuan3d21/run_hy3d21_studio.py"),
                 "runner_kind": "studio", "release_stages": True,
                 "conditioning_normals": "face", "inpaint_reach": args.inpaint_reach,
-                "transfer_mode": os.environ.get("RAC_PAINT_TRANSFER_MODE") or "baseline",
                 "views": args.views, "resolution": args.resolution, "atlas": args.atlas,
                 "no_upscale": args.no_upscale}
+    # The mode that was asked for: with too little of the card free the launcher
+    # paints a held run as both, and records both.
+    transfer_mode = os.environ.get("RAC_PAINT_TRANSFER_MODE") or "baseline"
     for path in sorted(Path(previous).glob("section-*/paint/section.execution.json")):
         try:
             record = json.loads(path.read_text(encoding="utf-8-sig"))
             record["runner_sha256"] = record["runner_sha256"].lower()
             if not all(record.get(k) == value for k, value in expected.items()):
+                continue
+            if (record.get("transfer_mode_requested") or record.get("transfer_mode")) != transfer_mode:
                 continue
             completed = record.get("status") == "completed"
             if not completed and record.get("status") != "failed":

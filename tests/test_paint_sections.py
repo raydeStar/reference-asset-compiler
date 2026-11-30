@@ -531,6 +531,17 @@ class ReuseTests(unittest.TestCase):
             self.args.inpaint_reach = 64
             self.assertIsNone(lookup())
             self.args.inpaint_reach = 32
+            # A held run the launcher painted as both, for want of free memory,
+            # is still the held run that was asked for; a run asked for as both is not.
+            with patch.dict(os.environ, RAC_PAINT_TRANSFER_MODE="held"):
+                self.assertIsNone(lookup())
+                record["transfer_mode_requested"] = "held"
+                receipt.write_text(json.dumps(record), encoding="utf-8")
+                self.assertEqual(lookup(), self.paint)
+            self.assertIsNone(lookup())
+            del record["transfer_mode_requested"]
+            receipt.write_text(json.dumps(record), encoding="utf-8")
+            self.assertEqual(lookup(), self.paint)
             gate = self.paint / "section.validation.json"
             original = gate.read_bytes()
             for bad_gate in ([], {"faces_equal": "false", "geometry_delta": 0, "uv_delta": 0}):

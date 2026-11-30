@@ -91,6 +91,19 @@ rather than editing them in place:
      byte the same; each job's report is written after its maps, whole, and
      gives its time on the card as seconds_painting.
 
+ 14. --transfer-mode leaves out moves of the weights between the card and host
+     memory that --release-stages makes and nothing needs. atlas drops two
+     unused sheet-sized allocations from upstream's projector. encodes parks
+     the denoising weights once for a job's three VAE encodes instead of once
+     for each, and from the second job of a run leaves them in host memory
+     until the denoise: bringing them to the card at the job's start only had
+     its first encode send them back, 3.7 GiB each way. both is the two
+     together. held is both, and through a job that bakes small (a section,
+     a part) nothing leaves the card at all, for a card with room for the
+     weights beside the encodes; a whole-model job is released as in both.
+     The same views, steps and sums on the card: the maps are byte for byte
+     the same in every mode.
+
 The UV lock, the local model snapshots, the validation gate and its 1e-6
 tolerances match the legacy runner exactly, because those parts were right.
 
@@ -169,9 +182,13 @@ parser.add_argument("--maps-only", action="store_true",
                          "the maps saves that export, about 12 s a job at 8192.")
 parser.add_argument("--release-stages", action="store_true",
                     help="Move diffusion weights off the GPU before the upscale and bake.")
-parser.add_argument("--transfer-mode", choices=("baseline", "atlas", "encodes", "both"), default="baseline")
+parser.add_argument("--transfer-mode", choices=("baseline", "atlas", "encodes", "both", "held"),
+                    default="baseline",
+                    help="Which moves of the weights between the card and host memory are left out (patch 14). "
+                         "held is both, with the weights left on the card through every job that bakes "
+                         "small; it needs a card with room for them beside the encodes.")
 args = parser.parse_args()
-if args.transfer_mode in ("encodes", "both") and not args.release_stages:
+if args.transfer_mode in ("encodes", "both", "held") and not args.release_stages:
     parser.error("grouping encodes requires --release-stages")
 
 LEGACY = args.legacy_root.resolve()
@@ -205,12 +222,19 @@ def without_unused_atlases(original):
     return namespace[original.__name__]
 
 
-if args.transfer_mode in ("atlas", "both"):
+if args.transfer_mode in ("atlas", "both", "held"):
     MeshRender.back_project = without_unused_atlases(MeshRender.back_project)
 
 
-def offload_for_encodes(pipeline, device, empty_cache, grouped):
-    """In grouped mode keep weights off the card until denoising begins, including across VAE calls."""
+def offload_for_encodes(pipeline, device, empty_cache, grouped, held=lambda: False):
+    """In grouped mode keep weights off the card until denoising begins, including across VAE calls.
+
+    The returned restore() puts parked weights back on the card. restore.park()
+    moves them to host memory now and remembers it, so a job that ends with them
+    there starts the next one without bringing them to the card only for its
+    first encode to send them back. While held() is true nothing is parked: the
+    card has room for the weights beside the encodes.
+    """
     encode, denoise = pipeline.encode_images, pipeline.denoise
     parked = False
 
@@ -220,11 +244,15 @@ def offload_for_encodes(pipeline, device, empty_cache, grouped):
             pipeline.unet.to(device)
             parked = False
 
-    def encode_without_unet(*args, **kwargs):
+    def park():
         nonlocal parked
         if not parked:
             pipeline.unet.to("cpu")
             parked = True
+
+    def encode_without_unet(*args, **kwargs):
+        if not parked and not held():
+            park()
             empty_cache()
         try:
             return encode(*args, **kwargs)
@@ -244,6 +272,7 @@ def offload_for_encodes(pipeline, device, empty_cache, grouped):
     pipeline.encode_images = encode_without_unet
     if grouped:
         pipeline.denoise = denoise_on_device
+    restore.park = park
     return restore
 
 
@@ -716,8 +745,17 @@ def use_local_snapshot(repo_id, *snapshot_args, **snapshot_kwargs):
 
 huggingface_hub.snapshot_download = use_local_snapshot
 
-def release_between_stages(painter):
+def release_between_stages(painter, bake_size=lambda: 0):
     multiview, upscale = painter.models["multiview_model"], painter.models["super_model"]
+    grouped = args.transfer_mode in ("encodes", "both", "held")
+
+    def held():
+        # A job that bakes small (a section, a part) needs little of the card
+        # after its views are generated, so with --transfer-mode held the
+        # weights stay where they are. A whole-model job bakes the full sheet
+        # and is released as in "both".
+        return args.transfer_mode == "held" and bool(bake_size())
+
     for name, component in multiview.pipeline.components.items():
         if isinstance(component, torch.nn.Module):
             size = sum(p.numel() * p.element_size() for p in component.parameters())
@@ -738,8 +776,9 @@ def release_between_stages(painter):
     if dino is not None:
         def encode_reference_then_release(*dino_args, **dino_kwargs):
             states = dino(*dino_args, **dino_kwargs)
-            dino.to("cpu")
-            torch.cuda.empty_cache()
+            if not held():
+                dino.to("cpu")
+                torch.cuda.empty_cache()
             return states
 
         multiview.dino_v2 = encode_reference_then_release
@@ -784,8 +823,7 @@ def release_between_stages(painter):
         split += 1
     print("HY3D21_MULTIVIEW_ATTENTION_SPLIT blocks={0}".format(split), flush=True)
     pipeline = multiview.pipeline
-    restore_unet = offload_for_encodes(pipeline, execution_device, torch.cuda.empty_cache,
-                                       args.transfer_mode in ("encodes", "both"))
+    restore_unet = offload_for_encodes(pipeline, execution_device, torch.cuda.empty_cache, grouped, held)
     torch.cuda.empty_cache()
     vae = multiview.pipeline.vae
     decode = vae.decode
@@ -806,7 +844,15 @@ def release_between_stages(painter):
             views = multiview(*call_args, **call_kwargs)
         finally:
             restore_unet()
-        multiview.pipeline.to("cpu")
+        if held():
+            return views
+        if grouped:
+            # Parked here, the weights wait in host memory until the next job's
+            # denoise. The text encoder is there already.
+            restore_unet.park()
+            vae.to("cpu")
+        else:
+            multiview.pipeline.to("cpu")
         gc.collect()
         torch.cuda.empty_cache()
         return views
@@ -825,12 +871,23 @@ def release_between_stages(painter):
         After a job the diffusion pipeline and DINO wait in host memory. The
         first job began with both on the card and the never-called text
         encoder in host memory; so does every job after it.
+
+        With the encodes grouped, the denoising weights are left in host memory
+        instead: the job's first encode would send them straight back there
+        (3.7 GiB each way), and its denoise brings them to the card when they
+        are first used. The text encoder is not moved to the card and back.
+        With the weights held on the card, nothing has moved.
         """
-        multiview.pipeline.to(execution_device)
-        if getattr(multiview.pipeline.unet, "use_learned_text_clip", False):
-            multiview.pipeline.text_encoder.to("cpu")
+        if grouped:
+            vae.to(execution_device)
+        else:
+            multiview.pipeline.to(execution_device)
+            if getattr(multiview.pipeline.unet, "use_learned_text_clip", False):
+                multiview.pipeline.text_encoder.to("cpu")
         if dino is not None:
             dino.to(execution_device)
+        if held():
+            return
         gc.collect()
         torch.cuda.empty_cache()
 
@@ -860,7 +917,7 @@ try:
         # without it looked the same up close, and each took about 10 s less.
         painter.models["super_model"] = lambda image: image
         print("HY3D21_NO_UPSCALE", flush=True)
-    rearm = release_between_stages(painter) if args.release_stages else None
+    rearm = release_between_stages(painter, lambda: current["bake_size"]) if args.release_stages else None
     if args.smooth_conditioning_normals:
         painter.render.shader_type = 'vertex'
     print('HY3D21_CONDITIONING_NORMALS', painter.render.shader_type, flush=True)
@@ -928,6 +985,7 @@ def paint(job, number):
         report = {
             "source_mesh": str(mesh_path),
             "transfer_mode": args.transfer_mode,
+            "weights_held_on_card": args.transfer_mode == "held" and bool(job["bake_size"]),
             "reference": str(reference_path),
             "output_obj": str(output_obj),
             "output_glb": None if args.maps_only else str(output_obj.with_suffix(".glb")),
