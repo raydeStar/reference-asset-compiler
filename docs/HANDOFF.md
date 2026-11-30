@@ -9398,3 +9398,62 @@ PNG bytes. The range of control padding times, including five additional
 control repeats per model, was under 0.15 s on each asset. These measurements
 exclude diffusion and PNG encoding. Including encoding still saved over 7.6 s
 on all four pairs. The nearest-texel lookup ends before packing the GLB.
+
+## 2026-11-30 — Fewer moves of the painter's weights; `held` for a card with room
+
+A section is a constant 44 to 47 s on the card whatever its mesh (44 sections of
+one model: 43.8 to 47.0 s). With the encodes grouped, each job after the first
+still moved the 3.7 GiB of denoising weights four times: to the card at the
+job's start, back to host memory at its first encode, to the card for the
+denoise, and off after the views. The first two undo each other. The text
+encoder went to the card and back each job, unused, and DINO once each way.
+
+Before measuring, the two wasted moves were estimated at 8 s a section and
+keeping everything on the card at another 8 s, from the 15.6 s a section the
+29 November table shows between `baseline` and `encodes`. That estimate was
+wrong by about four times. Measured on four real sections (CT-01.1-C, sections
+0 to 3, one batch per mode behind the GPU reservation, with the production
+paint of the same sections as control):
+
+| Mode | Job 1 | Jobs 2 to 4 | Peak allocated, jobs 2 to 4 |
+| --- | ---: | ---: | ---: |
+| `both`, runner `92A869FC` (production) | 43.8 s | 45.7, 45.4, 46.3 s | 8.51 to 8.56 GiB |
+| `both`, this runner | 45.1 s | 44.3, 44.5, 44.3 s | 7.93 to 7.97 GiB |
+| `held`, this runner | 41.7 s | 42.4, 42.2, 42.6 s | 11.62 to 11.69 GiB |
+
+All 24 PNGs match the production files by SHA-256. So the moves cost about
+3.4 s of a 46 s section in all; the rest is the denoising itself (15 steps,
+three guidance branches, two materials, each view). On a 44-section model that
+is about 1 minute for `both` and 2.5 minutes for `held`. One batch per mode,
+run while the pipeline's CPU stages were going, so the figures are rough.
+
+The runner's hash changes, so `--reuse-sections` does not take sections painted
+by the runner before it: take this change between models, not between a model's
+paint and its recompose. Evidence: the Frastown run's
+`outputs/Painter-Moves-20261130`.
+
+Where a section's time goes, from a copy of the runner with a timer round each
+phase (three of the same sections, mode `both`; its maps matched production, so
+the timers changed nothing):
+
+| Phase | Seconds a section |
+| --- | ---: |
+| UNet, 15 steps (2.4 s a step) | 35.3 to 35.8 |
+| Weights to and from the card (UNet, DINO) | 2.7 to 3.2 |
+| Bake of the views onto the sheet | 1.5 |
+| VAE decode, and the three encodes | 1.0, 0.8 |
+| View selection, normal and position renders | 1.2 to 1.5 |
+| On the card in all | 44.1 to 44.3 |
+
+Every section was painted from the six fixed views only (front, right, back,
+left, top, bottom): no candidate view added the 1% of new area upstream asks
+for, which is why asking for 8 views instead of 12 changed so little on
+26 November. A step is 36 images through the UNet (three guidance branches, two
+materials, six views).
+
+Running the feed-forwards on every image at once, with the multiview attention
+split or whole, was no faster on this card (UNet 35.4 to 37.1 s and 36.9 to
+38.2 s), peaked 2.3 GiB higher, and moved the maps (1 to 17% of texels, by
+1/255 on average and at most 39/255). The one-image setting costs a card with
+room nothing; keep it. What is left in a section is the denoising itself: its
+steps, its views and its guidance, each of which changes the paint.

@@ -5,6 +5,16 @@ and any attached wheel.
 
 ## Unreleased
 
+The section painter moves its weights less, and paints the same. With the
+encodes grouped (`both`), every job after the first brought the denoising
+weights to the card only for its first encode to send them back; they now wait
+in host memory until the denoise, and the unused text encoder is not moved at
+all. `-TransferMode held` (`RAC_PAINT_TRANSFER_MODE=held`) leaves everything on
+the card through section and part jobs, for a card with 16 GiB free; below that
+the launcher paints as `both`. On four real sections a later job took about
+44.4 s as `both` and 42.4 s as `held`, against 45.8 s in production, and `both`
+peaked at 8.0 GiB allocated instead of 8.5. Every map is byte for byte the same.
+
 `paint-sections` and `paint-parts` take `--no-upscale`: the painter skips its 4x
 upscale of each view, which these passes shrink to the bake size anyway. On the
 PR-02.3 counter its sections looked the same up close and took 27.7 minutes
