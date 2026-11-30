@@ -175,6 +175,34 @@ class BlurAtTests(unittest.TestCase):
         self.check(250, 9.5)
 
 
+class AtlasPaddingTests(unittest.TestCase):
+    def test_matching_masks_share_indices_and_changed_masks_get_their_own(self):
+        from scipy import ndimage  # noqa: PLC0415
+        from unittest.mock import patch  # noqa: PLC0415
+
+        pixels = np.arange(25, dtype=np.uint8).reshape(5, 5)
+        mr = np.stack((pixels + 60, pixels, 255 - pixels), axis=-1)
+        covered = np.zeros((5, 5), dtype=bool)
+        covered[2, [1, 3]] = True  # equidistant texels exercise SciPy's tie break
+        changed = covered.copy()
+        changed[2, 1] = False
+        changed[0, 0] = True
+        original = ndimage.distance_transform_edt
+        first_indices = tuple(original(~covered, return_indices=True)[1])
+        changed_indices = tuple(original(~changed, return_indices=True)[1])
+        padding = paint_sections.AtlasPadding()
+        with patch.object(ndimage, "distance_transform_edt", wraps=original) as transform:
+            np.testing.assert_array_equal(padding.fill(pixels, covered), pixels[first_indices])
+            np.testing.assert_array_equal(padding.fill(mr, covered.copy()), mr[first_indices])
+            self.assertEqual(transform.call_count, 1)
+            covered[:] = changed
+            np.testing.assert_array_equal(padding.fill(mr, covered), mr[changed_indices])
+            self.assertEqual(transform.call_count, 2)
+            self.assertIs(padding.fill(mr, np.ones_like(covered)), mr)
+            self.assertIs(padding.fill(pixels, np.zeros_like(covered)), pixels)
+            self.assertEqual(transform.call_count, 2)
+
+
 class SparseCompositeTests(unittest.TestCase):
     """The composite now sums only where a section weighs; these are the whole-sheet sums it replaced."""
 
