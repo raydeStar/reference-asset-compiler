@@ -5,6 +5,14 @@ and any attached wheel.
 
 ## Unreleased
 
+`bake-detail` with relief from paint is faster and bakes the same. Before the
+relief is read, each island's edge colour is carried into the gutter a texel a
+step; every step passed over the whole sheet, 73 times at 8192. A step now
+visits only the texels it can change, with the same sums in the same order. On
+two Frastown models at 8192 the stage took 45 s instead of 181 s and 52 s
+instead of 184 s, and each model file and its three maps are byte for byte the
+same as the ones in production.
+
 `paint-sections` and `paint-parts` take `--no-upscale`: the painter skips its 4x
 upscale of each view, which these passes shrink to the bake size anyway. On the
 PR-02.3 counter its sections looked the same up close and took 27.7 minutes
