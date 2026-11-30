@@ -15,6 +15,12 @@ truthfully reports 0 of 7 assets ready.
 
 ### Section paint reuse on revisions
 
+The section compositor shares the nearest painted texel lookup for both 8K
+maps when their UV island coverage matches. Two paired tests each on a
+12-section oven and a nine-section mine mouth saved 7.6–7.7 s per pair of
+maps. Both exported PNGs matched the archived asset on every arm. This is a
+one-time saving per atlas pair at the end of section painting.
+
 `paint-sections --reuse-sections <previous-attempt>` finds matching studio
 maps even when the section number changes. In two replays of a revised fine
 selection, all 12 cells reused their earlier paint. The stage took 81.9 s

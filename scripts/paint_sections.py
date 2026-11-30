@@ -681,19 +681,27 @@ def harmonize(sections, limits=(0.7, 1.4), least=64):
     return gains, pairs
 
 
+class AtlasPadding:
+    """Share nearest painted texels across maps with the same UV island coverage."""
+
+    def __init__(self):
+        self.covered = None
+        self.indices = None
+
+    def fill(self, image, covered):
+        from scipy.ndimage import distance_transform_edt  # noqa: PLC0415
+
+        if self.covered is None or not np.array_equal(self.covered, covered):
+            indices = None
+            if covered.any() and not covered.all():
+                indices = tuple(distance_transform_edt(~covered, return_distances=False, return_indices=True))
+            self.covered, self.indices = covered.copy(), indices
+        return image if self.indices is None else image[self.indices]
+
+
 def repad(image, covered):
-    """Fill the atlas outside every island from its nearest painted texel.
-
-    The padding round an island is what a mip level or a bilinear sample at its
-    edge reads. Left as the first paint's, a section painted a different colour
-    would show its islands' outlines from a distance.
-    """
-    from scipy.ndimage import distance_transform_edt  # noqa: PLC0415
-
-    if covered.all() or not covered.any():
-        return image
-    _, (rows, columns) = distance_transform_edt(~covered, return_indices=True)
-    return image[rows, columns]
+    """Fill a single atlas outside its islands from the nearest painted texel."""
+    return AtlasPadding().fill(image, covered)
 
 
 LUMINANCE = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
@@ -769,7 +777,7 @@ class Stitch:
         self.laid[at] += here * weight[:, None]
         self.total[at] += weight
 
-    def result(self, scope=None):
+    def result(self, scope=None, *, padding=None):
         """The sheet once every section is laid."""
         if self.next != len(self.layout):
             raise ValueError("{0} of {1} sections were laid".format(self.next, len(self.layout)))
@@ -784,7 +792,7 @@ class Stitch:
         out = self.base.copy() if self.base.dtype == np.float32 else self.base.astype(np.float32)
         out_flat = out.reshape(-1, channels)
         out_flat[covered] = self.laid[covered] / self.total[covered][:, None]
-        return repad(out, padding_source)
+        return repad(out, padding_source) if padding is None else padding.fill(out, padding_source)
 
 
 def composite(base, sections, sigma, gains=None, mode="colour"):
@@ -1453,11 +1461,14 @@ def main(argv=None) -> int:
             for number, paint in enumerate(mr_layers):
                 stitches["mr"].lay(number, paint)
         mr_layers.clear()
-    replacements = {albedo_index: png_bytes(to_image(stitches["albedo"].result(stitches.get("scope"))))}
+    padding = AtlasPadding()
+    scope = stitches.get("scope")
+    replacements = {albedo_index: png_bytes(to_image(stitches["albedo"].result(scope, padding=padding)))}
     if "mr" in stitches:
         # Roughness and metal keep the base's layout as well, with the sections'
         # fine variation in them: what is iron stays iron.
-        replacements[metal_rough_index] = png_bytes(to_image(stitches["mr"].result(stitches.get("scope"))))
+        replacements[metal_rough_index] = png_bytes(to_image(stitches["mr"].result(scope, padding=padding)))
+    del padding  # release the full-resolution index arrays before packing the GLB
     for number, record in enumerate(sections):
         if albedo_gains is not None:
             record["colour_gain"] = [round(float(g), 4) for g in albedo_gains[number]]
