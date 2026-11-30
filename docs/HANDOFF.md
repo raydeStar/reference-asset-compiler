@@ -9385,3 +9385,14 @@ settings intact. The platform controls took 197.5 and 196.9 s, and the paired
 candidate bakes took 179.3 and 179.2 s. The smaller basket controls took 22.5
 and 23.1 s, with candidate times of 18.9 and 19.1 s. The complete output GLB
 and its sidecar PNGs matched on each pair. These are individual stage times.
+
+## 2026-11-29 — Read a completed section while blending its predecessor
+
+The final section-read timer includes time waiting for the geometry plan. On
+an 8K oven revision, reads and conversion accounted for about 14 s, and
+laying the layers accounted for 12 s. A single read-ahead worker after the
+painter exits overlaps these operations. A whole-stage A/B/B/A CPU replay
+took 81.6 / 71.0 / 71.2 / 80.7 s. All four outputs matched the archived GLB
+and the 36 individual maps. The painter and the harmonized blend keep their
+existing scheduling. A run that lays all its layers during paint has no
+remaining reads to overlap. The setting is automatic.

@@ -423,6 +423,29 @@ class StageOptionTests(unittest.TestCase):
 
 
 class MapsOnlyTests(unittest.TestCase):
+    def test_read_ahead_holds_one_future_and_preserves_order_on_failure(self):
+        from threading import Event  # noqa: PLC0415
+
+        second_started = Event()
+        calls = []
+
+        def read(number):
+            calls.append(number)
+            if number == 1:
+                second_started.set()
+            if number == 2:
+                raise RuntimeError("invalid section 2")
+            return number
+
+        with contextlib.closing(paint_sections.read_one_ahead(range(4), read)) as layers:
+            self.assertEqual(next(layers), 0)
+            self.assertTrue(second_started.wait(5))
+            self.assertEqual(calls, [0, 1])
+            self.assertEqual(next(layers), 1)
+            with self.assertRaisesRegex(RuntimeError, "invalid section 2"):
+                next(layers)
+        self.assertEqual(calls, [0, 1, 2])
+
     def test_a_section_painted_maps_only_reads_as_its_glb_would(self):
         from PIL import Image  # noqa: PLC0415
         root = Path(tempfile.mkdtemp())
@@ -588,6 +611,12 @@ class StreamedPassTests(unittest.TestCase):
 
         def shutdown(self, wait=True):
             pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            self.shutdown()
 
     def setUp(self):
         from PIL import Image  # noqa: PLC0415

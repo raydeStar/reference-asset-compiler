@@ -677,6 +677,12 @@ including a section whose number changed. RAC checks the studio runner hash,
 paint settings, geometry validation and PNG files. The receipt names the
 original directory of each reused section. A changed section gets fresh paint.
 
+`reading_sections_after_painting` includes waiting for the UV layout and laying
+the remaining maps. When at least two sections are ready for sequential
+blending after paint, the CPU can read the next set while it lays the current
+one. This runs automatically and preserves section order. Compare complete
+stage times when measuring the saving because layout and read times overlap.
+
 ### Challenger: TRELLIS.2
 
 ```bash

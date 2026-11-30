@@ -1005,6 +1005,22 @@ def section_maps(paint_dir, glb):
     return albedo, Image.fromarray(np.stack([np.full_like(roughness, 255), roughness, metallic], axis=2), "RGB")
 
 
+def read_one_ahead(numbers, read):
+    """Yield completed sections in order, decoding at most one ahead of the consumer."""
+    numbers = iter(numbers)
+    first = next(numbers, None)
+    if first is None:
+        return
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="section-read") as reader:
+        pending = reader.submit(read, first)
+        for number in numbers:
+            current = pending.result()
+            pending = reader.submit(read, number)
+            yield current
+            del current
+        yield pending.result()
+
+
 def previous_section_index(previous, args):
     """Index completed studio map jobs from the one attempt supplied for reuse."""
     index = {}
@@ -1338,15 +1354,12 @@ def main(argv=None) -> int:
     albedo_layers, mr_layers = [], []
     taken = {"next": 0}
 
-    def take_next(strict):
-        """Read the next section in order and lay it; False when it is not painted yet (unless strict)."""
-        if not strict and not planned.done():
-            return False
-        planned.result()  # the plan's own failure, if it failed
-        record = sections[taken["next"]]
+    def read_section(number, strict=True):
+        """Read and validate one map set. During paint, an unfinished section can wait."""
+        record = sections[number]
         paint_dir = Path(record["folder"]) / "paint"
         if not strict and not (paint_dir / "section.validation.json").is_file():
-            return False
+            return None
         try:
             glb, gate = read_paint(paint_dir, why_unpainted(paint_dir, attempt) if strict else "")
         except (RuntimeError, ValueError, OSError):
@@ -1354,14 +1367,19 @@ def main(argv=None) -> int:
             # taken after it stops, where what is wrong with it is reported.
             if strict:
                 raise
-            return False
-        number = taken["next"]
-        record["gate"] = {key: gate.get(key) for key in ("faces_equal", "geometry_delta", "uv_delta", "atlas")}
-        if "seconds" in gate:
-            record["painter_seconds"] = gate["seconds"]
+            return None
         section_albedo, section_mr = section_maps(paint_dir, glb)
         albedo = as_pixels(section_albedo, size)
         mr = None if section_mr is None else as_pixels(section_mr, size)
+        return gate, albedo, mr
+
+    def lay_section(layer):
+        gate, albedo, mr = layer
+        number = taken["next"]
+        record = sections[number]
+        record["gate"] = {key: gate.get(key) for key in ("faces_equal", "geometry_delta", "uv_delta", "atlas")}
+        if "seconds" in gate:
+            record["painter_seconds"] = gate["seconds"]
         if harmonize_sections:
             albedo_layers.append(albedo)
             mr_layers.append(mr)
@@ -1374,11 +1392,17 @@ def main(argv=None) -> int:
                 else:
                     stitches["mr"].lay(number, mr)
         taken["next"] += 1
-        return True
 
     def take_ready():
-        while taken["next"] < len(sections) and take_next(strict=False):
-            pass
+        if not planned.done():
+            return
+        planned.result()
+        while taken["next"] < len(sections):
+            layer = read_section(taken["next"], strict=False)
+            if layer is None:
+                return
+            lay_section(layer)
+            del layer
 
     clock = time.monotonic()
     pending = []
@@ -1424,14 +1448,20 @@ def main(argv=None) -> int:
     report["sections_laid_while_painting"] = taken["next"]
     clock = time.monotonic()
 
-    while taken["next"] < len(sections):
-        number = taken["next"]
-        try:
-            take_next(strict=True)
-        except RuntimeError as problem:
-            return failed("section {0} could not be painted, and no half-painted model is delivered: "
-                          "{1}. The sections that were painted are kept: pass --reuse-sections {2} to "
-                          "paint only the rest".format(number, problem, attempt))
+    remaining = range(taken["next"], len(sections))
+    layers = (read_one_ahead(remaining, read_section) if len(remaining) > 1 and not harmonize_sections
+              else (read_section(number) for number in remaining))
+    try:
+        for layer in layers:
+            planned.result()
+            lay_section(layer)
+            del layer
+    except RuntimeError as problem:
+        return failed("section {0} could not be painted, and no half-painted model is delivered: "
+                      "{1}. The sections that were painted are kept: pass --reuse-sections {2} to "
+                      "paint only the rest".format(taken["next"], problem, attempt))
+    finally:
+        layers.close()
     for record in sections:
         record["launcher_exit_code"] = exit_codes.get(record["number"])
 

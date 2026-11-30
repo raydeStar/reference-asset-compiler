@@ -21,6 +21,12 @@ selection, all 12 cells reused their earlier paint. The stage took 81.9 s
 each time, down from 628.6 s for fresh paint. All 36 maps and the assembled
 8K GLB matched byte for byte. The saving applies to previously painted cells.
 
+After the painter exits, the section stage can read one completed map set ahead
+while blending the preceding one. A 12-section oven replay took 81.6 and
+80.7 s with serial reads, and 71.0 and 71.2 s with read-ahead. All 36 section
+PNGs and the complete GLB matched. The highest sampled process working set
+across the two candidates was 0.75 GiB above the highest control.
+
 `bake-detail` transfers float pixels directly between Blender and NumPy. Across
 two source-controlled pairs per asset, the bake saved 17.9 s on an 8K platform
 and 3.8 s on a basket. The platform's sampled peak Blender working set fell
