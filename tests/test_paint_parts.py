@@ -212,6 +212,17 @@ class PictureTests(unittest.TestCase):
         picture, region, _ = piece_picture(self.rgba, own, (80, 25), together=True)
         self.assertTrue(region[20, 80] and region[20, 20])
 
+    def test_closing_a_part_mask_can_absorb_a_nested_region(self):
+        own = np.zeros((60, 100), bool)
+        own[10:40, 15:45] = True
+        own[14:36, 20:40] = False
+        own[22:27, 27:32] = True
+        picture, region, _ = piece_picture(self.rgba, own, (30, 25), together=False)
+        expected = np.zeros_like(own)
+        expected[10:40, 15:45] = True
+        np.testing.assert_array_equal(region, expected)
+        self.assertTrue((picture[expected, 3] == 255).all())
+
     def test_a_part_the_picture_does_not_show_gives_no_picture(self):
         picture, region, _ = piece_picture(self.rgba, np.zeros((60, 100), bool), (50, 30), together=False)
         self.assertIsNone(picture)

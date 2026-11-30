@@ -240,7 +240,8 @@ def piece_picture(rgba, own, centre, together):
         rows, columns = np.nonzero(chosen)
         x0, y0, x1, y1 = columns.min(), rows.min(), columns.max() + 1, rows.max() + 1
         for region in range(1, found + 1):
-            if region == best:
+            # Closing an enclosing region can consume a nested one.
+            if region == best or sizes[region] == 0:
                 continue
             rows2, columns2 = np.nonzero(regions == region)
             if columns2.min() < x1 and columns2.max() >= x0 and rows2.min() < y1 and rows2.max() >= y0:
