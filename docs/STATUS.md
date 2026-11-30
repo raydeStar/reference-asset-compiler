@@ -13,6 +13,20 @@ and ignored by Git. Nothing in this repository is production-ready; the
 checked-in cohort snapshot (`docs/evidence/v1-cohort-audit-current.json`)
 truthfully reports 0 of 7 assets ready.
 
+### Section paint reuse on revisions
+
+`paint-sections --reuse-sections <previous-attempt>` finds matching studio
+maps even when the section number changes. In two replays of a revised fine
+selection, all 12 cells reused their earlier paint. The stage took 81.9 s
+each time, down from 628.6 s for fresh paint. All 36 maps and the assembled
+8K GLB matched byte for byte. The saving applies to previously painted cells.
+
+`bake-detail` transfers float pixels directly between Blender and NumPy. Across
+two source-controlled pairs per asset, the bake saved 17.9 s on an 8K platform
+and 3.8 s on a basket. The platform's sampled peak Blender working set fell
+from 14.6–14.9 GiB to 9.8 GiB. Both assets' complete GLBs and sidecar maps
+were byte-identical across their four runs.
+
 ### UV checks and hard-part painting
 
 The UV overlap check now batches pixel centres. Three saved Blender assets

@@ -1039,7 +1039,7 @@ def verified_map_job(paint, atlas, same_slot):
     """Validate the same maps the compositor will actually read."""
     try:
         glb, gate = read_paint(paint)
-        if not all(0 <= gate[key] <= 1e-6 for key in ("geometry_delta", "uv_delta")):
+        if gate.get("faces_equal") is not True or not all(0 <= gate[key] <= 1e-6 for key in ("geometry_delta", "uv_delta")):
             return False
         if glb is not None:
             return same_slot
@@ -1048,7 +1048,7 @@ def verified_map_job(paint, atlas, same_slot):
                 if image.format != "PNG" or image.size != (atlas, atlas):
                     return False
                 image.verify()
-    except (OSError, ValueError, RuntimeError, SyntaxError, KeyError, TypeError):
+    except (OSError, ValueError, RuntimeError, SyntaxError, KeyError, TypeError, AttributeError):
         return False
     return True
 

@@ -531,6 +531,12 @@ class ReuseTests(unittest.TestCase):
             self.args.inpaint_reach = 64
             self.assertIsNone(lookup())
             self.args.inpaint_reach = 32
+            gate = self.paint / "section.validation.json"
+            original = gate.read_bytes()
+            for bad_gate in ([], {"faces_equal": "false", "geometry_delta": 0, "uv_delta": 0}):
+                gate.write_text(json.dumps(bad_gate), encoding="utf-8")
+                self.assertIsNone(lookup())
+            gate.write_bytes(original)
             (self.paint / MAPS[0]).write_bytes(b"incomplete PNG")
             self.assertIsNone(lookup())
 

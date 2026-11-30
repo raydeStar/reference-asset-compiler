@@ -9370,3 +9370,18 @@ with a different surface mode took 39.18 and 30.61 seconds. Both optimized
 GLBs had the same SHA-256 as the new controls and archived production GLBs.
 The independent section-paint interpolation, GPU painter, and rendering
 settings were outside these changes. Timings exclude interrupted trials.
+
+## 2026-11-29 — Reuse renumbered sections and transfer Blender pixels in bulk
+
+On a revised oven selection, `--reuse-sections` found all 12 original cells
+even though their folder numbers had changed. Replaying two fresh output
+directories took 81.9 s each versus 628.6 s for the saved fresh paint. Both
+replays matched all 36 original PNGs and the composed GLB. Eighteen sections
+from a different, coarser plan had no match. The earlier attempt is supplied
+explicitly and each reused cell records its source directory.
+
+For `bake-detail`, bulk float transfers kept Blender's calculations and export
+settings intact. The platform controls took 197.5 and 196.9 s, and the paired
+candidate bakes took 179.3 and 179.2 s. The smaller basket controls took 22.5
+and 23.1 s, with candidate times of 18.9 and 19.1 s. The complete output GLB
+and its sidecar PNGs matched on each pair. These are individual stage times.
