@@ -9385,3 +9385,16 @@ settings intact. The platform controls took 197.5 and 196.9 s, and the paired
 candidate bakes took 179.3 and 179.2 s. The smaller basket controls took 22.5
 and 23.1 s, with candidate times of 18.9 and 19.1 s. The complete output GLB
 and its sidecar PNGs matched on each pair. These are individual stage times.
+
+## 2026-11-29 — Reuse nearest-texel indices for texture-edge padding
+
+The section compositor previously ran the distance transform for each of its
+two maps and discarded the distances. It now requests only indices and reuses
+them if the UV coverage is identical. Coverage changes trigger a fresh lookup.
+In A/B/B/A tests on the actual float maps presented to the compositor, padding
+the 8K oven atlases took 15.25 / 7.61 / 7.57 / 15.27 s. The mine-mouth pair
+took 15.14 / 7.51 / 7.48 / 15.14 s. All encoded maps matched their archived
+PNG bytes. The range of control padding times, including five additional
+control repeats per model, was under 0.15 s on each asset. These measurements
+exclude diffusion and PNG encoding. Including encoding still saved over 7.6 s
+on all four pairs. The nearest-texel lookup ends before packing the GLB.

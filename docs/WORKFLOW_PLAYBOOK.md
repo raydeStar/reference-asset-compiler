@@ -430,7 +430,9 @@ python scripts\paint_sections.py -- painted.glb sections.glb plan.json --referen
   was the picture's dark iron. Neighbours overlap by `--overlap` of a section
   and their weights sum to one on every face either way.
 - The atlas padding is refilled from the nearest painted texel, so mip levels
-  do not outline the islands in the first paint's colour.
+  do not outline the islands in the first paint's colour. The color and
+  metallic/roughness maps share the nearest-texel lookup when their UV
+  coverage matches. A different coverage mask gets its own lookup.
 - One painter run paints every section, its models loaded once, and writes
   only the maps; `painter.log` and `paint-jobs.json` in the attempt folder
   record it, and the receipt's `seconds_by_step` splits the time. A section
