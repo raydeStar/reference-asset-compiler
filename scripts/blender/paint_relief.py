@@ -63,27 +63,68 @@ def fill_outside(plane, coverage, steps):
     that distance of an island carries that island's edge colour, so a blur
     that looks across the edge sees no edge. Texels further out than the blur
     can reach take the covered mean, which is neutral by construction.
+
+    The sheet wraps: a texel on one border is next to the texel on the opposite
+    one. Only the texels a step can change are visited (those beside the texels
+    the step before filled), so a step costs the length of the islands' edges
+    and not the sheet: at 8192 the 73 steps of a relief bake took about 165 s
+    as whole-sheet passes. The sums are the same ones in the same order and
+    precision, so the result is the same to the bit.
     """
     coverage = np.asarray(coverage, dtype=bool)
     if not coverage.any():
         return np.asarray(plane, dtype=np.float32).copy()
     filled = np.where(coverage, plane, 0.0).astype(np.float32)
     known = coverage.copy()
-    for _ in range(int(steps)):
-        if known.all():
+    rows, columns = known.shape
+    known_flat = known.reshape(-1)
+    remaining = known.size - int(np.count_nonzero(known))
+
+    def neighbours(texels):
+        """Flat indices of each texel's four neighbours, in the order the sums take them."""
+        row, column = np.divmod(texels, columns)
+        return (((row - 1) % rows) * columns + column, ((row + 1) % rows) * columns + column,
+                row * columns + (column - 1) % columns, row * columns + (column + 1) % columns)
+
+    # Scratch for dropping repeats without sorting: each candidate writes its
+    # place in the list, and the one whose place is still there is kept.
+    place = None
+    candidates = None
+    for step in range(int(steps)):
+        if remaining == 0:
             break
-        total = np.zeros_like(filled)
-        count = np.zeros(filled.shape, dtype=np.int32)
-        for axis in (0, 1):
-            for shift in (1, -1):
-                neighbour = np.roll(filled, shift, axis=axis)
-                seen = np.roll(known, shift, axis=axis)
-                total += np.where(seen, neighbour, 0.0)
-                count += seen
-        grow = (~known) & (count > 0)
-        filled = np.where(grow, total / np.maximum(count, 1), filled)
-        known |= grow
-    if not known.all():
+        if step == 0:
+            beside = np.zeros_like(known)
+            for axis in (0, 1):
+                for shift in (1, -1):
+                    beside |= np.roll(known, shift, axis=axis)
+            candidates = np.flatnonzero(beside & ~known)
+            del beside
+        values = filled.reshape(-1)
+        total = np.zeros(candidates.size, dtype=filled.dtype)
+        count = np.zeros(candidates.size, dtype=np.int32)
+        for index in neighbours(candidates):
+            seen = known_flat[index]
+            total += np.where(seen, values[index], 0.0)
+            count += seen
+        grown = total / np.maximum(count, 1)
+        if step == 0:
+            # The first step's sums are in the plane's own float32; what it
+            # writes, and everything after, is double.
+            filled = filled.astype(grown.dtype)
+        filled.reshape(-1)[candidates] = grown
+        known_flat[candidates] = True
+        remaining -= candidates.size
+        if remaining == 0 or step + 1 == int(steps):
+            break
+        beside = np.concatenate(neighbours(candidates))
+        beside = beside[~known_flat[beside]]
+        if place is None:
+            place = np.empty(known.size, dtype=np.int32 if 4 * known.size < 2 ** 31 else np.intp)
+        order = np.arange(beside.size, dtype=place.dtype)
+        place[beside] = order
+        candidates = beside[place[beside] == order]
+    if remaining:
         filled = np.where(known, filled, float(plane[coverage].mean()))
     return filled
 
