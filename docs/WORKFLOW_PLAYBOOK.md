@@ -679,6 +679,35 @@ including a section whose number changed. RAC checks the studio runner hash,
 paint settings, geometry validation and PNG files. The receipt names the
 original directory of each reused section. A changed section gets fresh paint.
 
+**Fine horizontal streaks after section painting**
+
+Compare the same patch in the input material, section output and final unlit
+colour view. Check the clay view for ridges. On a cliff end and a mine-door
+jamb, thin lines crossed otherwise continuous stone after the section paint.
+On the cliff, an individual saved section already contained the lines.
+
+To locate affected areas, use lossless unlit RGB views from the same camera,
+with identical framing, exposure and colour transform. Supply a same-size
+black-and-white mask of the surface to inspect. A front view and a side view
+can expose different parts of the pattern.
+
+```powershell
+python scripts/find_section_streaks.py base-side.png sections-side.png surface-side.png candidates-side.png
+```
+
+White pixels mark new, predominantly horizontal brightness changes. Check
+them against the source and material at player distance. Timber grain,
+tool marks and straight ornamental cuts can also trigger the comparison.
+On affected faces whose input material already holds clean close-up detail,
+retain that input colour and roughness using the mesh-bound `--focus-faces`
+selection above. **True in that selection means keep the section paint.**
+Use a reviewed face region or the registered guide's triangle hits to locate
+the affected surface. The image mask itself is in camera coordinates.
+If the input surface is still bare, establish a detailed registered
+material for it first. Inspect the transition and the finished normal and
+roughness under grazing light. A piece built without sections needs the
+equivalent before/after comparison at its own material stages.
+
 ### Challenger: TRELLIS.2
 
 ```bash
