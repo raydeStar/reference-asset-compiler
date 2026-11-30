@@ -9399,6 +9399,34 @@ control repeats per model, was under 0.15 s on each asset. These measurements
 exclude diffusion and PNG encoding. Including encoding still saved over 7.6 s
 on all four pairs. The nearest-texel lookup ends before packing the GLB.
 
+## 2026-11-30 — Relief from paint fills the gutter along the islands' edges only
+
+Stage receipts since 28 November put `bake-detail` second after section paint:
+140 minutes over 34 models, 8.5% of the time in stages. A bake with relief from
+paint took 180 to 200 s, and one without 14 to 20 s. The difference was
+`paint_relief.fill_outside`: at 8192 it ran 73 steps, and each rolled the whole
+sheet four times (about 1.7 s a step on one core).
+
+Only texels beside the ones the previous step filled can change, so a step now
+gathers those texels' four neighbours and nothing else. The sums are taken in
+the same order and precision (the first step in the plane's float32, the rest in
+double, as the whole-sheet passes did), and the sheet still wraps at its
+borders. A unit test compares it with the whole-sheet passes over 200 cases,
+values and type; each of four deliberate defects (the order of the sums, no
+wrap, float32 after the first step, repeated texels) fails it.
+
+Rebaked from the production inputs with the production settings (2048 bake, 64
+samples, occlusion on), one run each, while a section paint was running:
+
+| Model | Relief tilt | Production | This change |
+| --- | ---: | ---: | ---: |
+| CT-10.1-B | 3.5 | 180.8 s | 45.3 s |
+| CT-01.1-A | 5.3 | 184.1 s | 52.3 s |
+
+On both, `detail.glb` and the normal, occlusion and curvature PNGs have the same
+SHA-256 as the production files. Evidence is under the Frastown run's
+`outputs/Relief-Fill-20261130`. These are stage times; what is left is the
+occlusion and curvature bakes, the blur and gradient at 8192, and the export.
 ## 2026-11-30 — Fewer moves of the painter's weights; `held` for a card with room
 
 A section is a constant 44 to 47 s on the card whatever its mesh (44 sections of

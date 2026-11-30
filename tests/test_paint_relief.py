@@ -159,6 +159,71 @@ class HelperTests(unittest.TestCase):
         plane = np.arange(16, dtype=np.float32).reshape(4, 4)
         self.assertTrue(np.array_equal(fill_outside(plane, np.zeros((4, 4), bool), 3), plane))
 
+    def test_the_fill_is_the_whole_sheet_passes_to_the_bit(self):
+        """The fill visits only the texels a step can change. Same values, same type."""
+        rng = np.random.default_rng(20261130)
+        shapes = [(1, 1), (1, 7), (2, 2), (2, 9), (3, 5), (17, 23), (64, 64), (96, 40)]
+        checked = 0
+        for rows, columns in shapes:
+            for share in (0.002, 0.05, 0.4, 0.97, 1.0):
+                coverage = rng.random((rows, columns)) < share
+                plane = rng.random((rows, columns), dtype=np.float32)
+                for steps in (0, 1, 2, 5, 40):
+                    expected = fill_by_whole_sheet_passes(plane, coverage, steps)
+                    got = fill_outside(plane, coverage, steps)
+                    self.assertEqual(got.dtype, expected.dtype, (rows, columns, share, steps))
+                    self.assertTrue(np.array_equal(got, expected), (rows, columns, share, steps))
+                    checked += 1
+        self.assertEqual(checked, len(shapes) * 5 * 5)
+
+    def test_the_fill_crosses_the_border_of_the_sheet_as_the_passes_did(self):
+        plane = np.zeros((8, 8), dtype=np.float32)
+        coverage = np.zeros((8, 8), dtype=bool)
+        plane[0, 0], coverage[0, 0] = 0.75, True
+        filled = fill_outside(plane, coverage, 1)
+        self.assertTrue(np.array_equal(filled, fill_by_whole_sheet_passes(plane, coverage, 1)))
+        # One step from the corner texel, round the border.
+        self.assertEqual(filled[7, 0], 0.75)
+        self.assertEqual(filled[0, 7], 0.75)
+
+    def test_the_fill_leaves_its_inputs_alone_and_takes_doubles_and_islands_that_meet(self):
+        plane = np.zeros((12, 12), dtype=np.float64)
+        coverage = np.zeros((12, 12), dtype=bool)
+        plane[2:4, 2:4], coverage[2:4, 2:4] = 0.3, True
+        plane[8:10, 7:9], coverage[8:10, 7:9] = 0.9, True
+        plane_before, coverage_before = plane.copy(), coverage.copy()
+        for steps in (1, 3, 30):
+            self.assertTrue(np.array_equal(fill_outside(plane, coverage, steps),
+                                           fill_by_whole_sheet_passes(plane, coverage, steps)))
+        self.assertTrue(np.array_equal(plane, plane_before))
+        self.assertTrue(np.array_equal(coverage, coverage_before))
+
+
+def fill_by_whole_sheet_passes(plane, coverage, steps):
+    """The fill as it was first written: every step a pass over the whole sheet."""
+    coverage = np.asarray(coverage, dtype=bool)
+    if not coverage.any():
+        return np.asarray(plane, dtype=np.float32).copy()
+    filled = np.where(coverage, plane, 0.0).astype(np.float32)
+    known = coverage.copy()
+    for _ in range(int(steps)):
+        if known.all():
+            break
+        total = np.zeros_like(filled)
+        count = np.zeros(filled.shape, dtype=np.int32)
+        for axis in (0, 1):
+            for shift in (1, -1):
+                neighbour = np.roll(filled, shift, axis=axis)
+                seen = np.roll(known, shift, axis=axis)
+                total += np.where(seen, neighbour, 0.0)
+                count += seen
+        grow = (~known) & (count > 0)
+        filled = np.where(grow, total / np.maximum(count, 1), filled)
+        known |= grow
+    if not known.all():
+        filled = np.where(known, filled, float(plane[coverage].mean()))
+    return filled
+
 
 if __name__ == "__main__":
     unittest.main()
