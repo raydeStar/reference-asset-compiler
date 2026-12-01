@@ -267,6 +267,11 @@ def build_parser() -> argparse.ArgumentParser:
                        help="Label parts: a Python with torch, transformers and segment_anything "
                             "(default: $RAC_TORCH_PYTHON, then ComfyUI's portable Python). Sharpen-reference: "
                             "the painter's Python, when it is not the studio tree's own")
+    stage.add_argument("--detail-runs-one-way", metavar="WHY",
+                       help="Sharpen-reference: go ahead with a picture whose detail runs much finer one way "
+                            "than the other because the material does (e.g. 'oak grain runs along the boards'). "
+                            "Without it such a picture is stopped: it is what a wall flattened out of an angled "
+                            "view looks like")
     stage.add_argument("--detector", help="Label parts: the grounding-dino-base folder (default: $RAC_GROUNDING_DINO)")
     stage.add_argument("--sam", help="Label parts: sam_vit_b_01ec64.pth (default: $RAC_SAM_CHECKPOINT)")
     stage.add_argument("--parts", type=Path, help="Paint by parts: the labelling label-parts made (.npz)")
@@ -578,6 +583,7 @@ def main(argv: list[str] | None = None) -> int:
                     "no_climb": args.no_climb or None,
                     "vocab": args.vocab,
                     "torch_python": args.torch_python,
+                    "detail_runs_one_way": args.detail_runs_one_way,
                     "detector": args.detector,
                     "sam": args.sam,
                     "parts": args.parts,

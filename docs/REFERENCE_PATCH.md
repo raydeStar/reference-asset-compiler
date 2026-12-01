@@ -192,3 +192,50 @@ listed in [AGENT_TASKS.md](AGENT_TASKS.md).
 What it does not fix: a material boundary that follows triangles, the softness
 of a joint that comes from the shape bake, and anything finer than the sheet's
 texels. That last is [the detail layer](DETAIL_LAYER.md)'s job.
+
+## A picture flattened out of an angled view
+
+When the reference shows a wall only at a steep angle, flattening that wall to
+face-on widens everything on it. Both walls of the CT-04.3-B corner module were
+flattened this way. Their stones came out about twice as wide as they are tall
+(1.7 to 1.8 times at the median, up to 3.6 at the ends and on the corner post), and on the
+model they read as streaks. Sharpening the reference before flattening it was
+tried and is not the fix: the chips came out crisper and the stones stayed
+twice as wide.
+
+So `sharpen-reference` measures a picture before it asks for the GPU: how much
+finer its detail runs down the picture than across it, on the subject only.
+Padding copied outward from an edge and a flat backdrop are left out. It takes
+under a second. Past 1.5 either way the stage stops and says which way. On
+Frastown's registered pictures:
+
+| Pictures | Down over across | |
+|---|---|---|
+| Face-on registered pictures (CT-04.3-A, CT-12.1-A, CT-13.1-A and B) | 0.95 to 1.13 | goes ahead |
+| The other ten that go ahead (stone, slate, a deck, a window, a casting) | 0.71 to 1.44 | goes ahead |
+| Four face-on pictures stretched twice across | 1.58 to 2.83 | stopped |
+| CT-04.3-B's street and return walls | 1.75 and 1.91 | stopped |
+| CT-01.1-B and CT-01.1-C slate side pictures, visibly smeared | 3.00 and 2.67 | stopped |
+| CT-08.2-B deck boards, CT-04.3-C fascia, CT-07.1-A oak | 3.12, 2.38 and 0.49 | stopped; may run one way |
+
+A stopped picture is redrawn face-on (step 3 of the repair loop above). The
+image tool edits the flattened picture with the wall's clay render and the
+reference beside it, and keeps the windows, beams and trim where they are. The
+redraw is then measured again by the same stage.
+
+Some materials do run one way: wood grain along a board, boards laid edge to
+edge, rope. Say so and the stage goes ahead, with the reason and the measure
+kept under `proportion` in its report:
+
+```powershell
+rac run-stage sharpen-reference --source registered\oak.png `
+  --output registered\oak-sharp.png --report registered\oak-sharp.json `
+  --detail-runs-one-way "oak grain runs along the boards"
+```
+
+What it does not catch: a slight stretch (face-on pictures stretched 1.25 times
+across stayed under the limit, apart from the CT-08.1-B stone, whose tool marks
+already run 1.42 one way), and a picture too small or too bare to measure,
+which the report says was not checked. A picture projected without going
+through `sharpen-reference` is not measured at all; `reference-patch` does not
+check it.

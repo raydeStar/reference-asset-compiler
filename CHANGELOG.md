@@ -17,6 +17,17 @@ marks now read as cut grooves instead of soft ripples, the stone's colour is
 unchanged on average, and the oak is untouched texel for texel. About 30 s and
 3 GiB of card for a picture; the patch stage takes no longer.
 
+`sharpen-reference` now stops a picture whose detail runs much finer one way
+than the other (past 1.5 times, either way) before the GPU is asked for. That
+is what a wall flattened out of a steep view of the reference looks like:
+CT-04.3-B's two walls measured 1.75 and 1.91, and on the model their stones
+were twice as wide as tall. Face-on pictures measured 0.95 to 1.13, and the
+other Frastown pictures that go ahead 0.71 to 1.44. Padding copied
+outward from an edge and a flat backdrop are not measured. A material that
+runs one way (wood grain, boards, rope) goes ahead with
+`--detail-runs-one-way "why"`, and the report keeps the reason and the
+measure. See [docs/REFERENCE_PATCH.md](docs/REFERENCE_PATCH.md).
+
 `detail-tiles` makes seamless detail maps (height, normal, roughness; 4096
 pixels a metre) from the surface profile `material-sweep` reads, for the
 classes whose fine pattern a sheet cannot hold. `scripts/run_detail_layer.py`

@@ -105,7 +105,7 @@ STAGES: dict[str, dict[str, Any]] = {
         "runner": "python",
         "script": "scripts/sharpen_reference.py",
         "arguments": ("source", "output", "report"),
-        "options": ("torch_python",),
+        "options": ("torch_python", "detail_runs_one_way"),
         "prepare": "sharpen-reference",
         "needs": ("paint-stack",),
         # A registered picture that is a crop of the reference is a few hundred
@@ -113,7 +113,10 @@ STAGES: dict[str, dict[str, Any]] = {
         # 3.5 m on a sheet with 843 a metre, and read as soft dunes at arm's
         # length. This enlarges the picture four times with the RealESRGAN
         # weights the painter already ships, in the painter's Python, and puts
-        # the picture's own tone back, because the upscaler moves colour.
+        # the picture's own tone back, because the upscaler moves colour. A
+        # picture whose detail runs much finer one way than the other (a wall
+        # flattened out of an angled view, as CT-04.3-B's were) is stopped
+        # before the GPU is asked for, unless the material runs that way.
         "output_suffix": ".png",
         "timeout": 1200,
         "summary": "Enlarge a registered picture four times before reference-patch projects it, with its own tone "
@@ -1632,7 +1635,10 @@ def prepare_sharpen_reference(options: dict[str, Any], legacy: Path) -> dict[str
     if not weights.is_file():
         raise StageError("Sharpening a picture needs RealESRGAN_x4plus.pth, which Hunyuan3D-Paint ships, "
                          "and it is not at {0}.".format(weights))
-    return {"arguments": ["--torch-python", str(Path(python).resolve()), "--weights", str(weights.resolve())]}
+    arguments = ["--torch-python", str(Path(python).resolve()), "--weights", str(weights.resolve())]
+    if options.get("detail_runs_one_way"):
+        arguments += ["--detail-runs-one-way", str(options["detail_runs_one_way"])]
+    return {"arguments": arguments}
 
 
 def prepare_label_parts(root: Path, options: dict[str, Any], blender: str) -> dict[str, Any]:

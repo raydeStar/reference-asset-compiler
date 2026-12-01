@@ -505,6 +505,9 @@ on CT-08.1-B (see [REFERENCE_PATCH.md](REFERENCE_PATCH.md) and
 rac run-stage sharpen-reference --source registered\stone.png `
   --output registered\stone-sharp.png --report registered\stone-sharp.json
 #    ...name stone-sharp.png and its hash in the patch recipe, then patch and finish as usual.
+#    It stops first when the picture's detail runs much finer one way (a wall flattened out of an
+#    angled view): redraw that wall face-on, or for wood grain, boards or rope pass
+#    --detail-runs-one-way "why".
 
 # 2. After the finish: tiles for what the sheet cannot hold, and the Unreal material that repeats them.
 rac run-stage detail-tiles --source finish\material-response.json `
