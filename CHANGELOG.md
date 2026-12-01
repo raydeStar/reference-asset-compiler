@@ -5,6 +5,27 @@ and any attached wheel.
 
 ## Unreleased
 
+Stone that looked soft at arm's length has two new answers, both proved on the
+CT-08.1-B corner return and asked for by the owner after seeing them there.
+
+`sharpen-reference` enlarges a registered picture four times before
+`reference-patch` projects it, with RealESRGAN x4 (the weights Hunyuan3D-Paint
+already ships, run in the painter's Python) and then puts the picture's own
+tone back, because the upscaler moves colour. The wall's limestone was one
+1440 pixel picture over 3.5 m on a sheet with 843 pixels a metre; its tool
+marks now read as cut grooves instead of soft ripples, the stone's colour is
+unchanged on average, and the oak is untouched texel for texel. About 30 s and
+3 GiB of card for a picture; the patch stage takes no longer.
+
+`detail-tiles` makes seamless detail maps (height, normal, roughness; 4096
+pixels a metre) from the surface profile `material-sweep` reads, for the
+classes whose fine pattern a sheet cannot hold. `scripts/run_detail_layer.py`
+builds the Unreal material that repeats them by world position on the class
+the surface mask marks, stands each model plain and detailed in a level of its
+own, and photographs both. It hashes every other level in the project before
+and after each engine run and stops if one changed. See
+[docs/DETAIL_LAYER.md](docs/DETAIL_LAYER.md).
+
 `paint-sections` takes `--skip-views`: a view is left out of a section's paint
 when it adds next to nothing to it, which is when under 1% of the section's
 area is painted from it alone and under 10% of the blend comes from it

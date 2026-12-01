@@ -182,6 +182,18 @@
       "method": "voxel_condition_to_dominant_closed_surface_then_explicit_collapse_QEM",
       "known_result": "raw longsword 977341 to 18000 triangles, closed manifold; fixed clay views match accepted 48k silhouette at 512px pending human and texture review",
       "promotion": "triangle_manifold_fixed_view_dense_texture_bake_and_runtime_gates_required"
+    },
+    {
+      "id": "realesrgan_x4plus_registered_picture",
+      "stage": "registered_picture_upscale",
+      "path": "scripts/sharpen_reference.py",
+      "weights": "${RAC_LEGACY_ROOT}/upstream/Hunyuan3D-2.1/hy3dpaint/ckpt/RealESRGAN_x4plus.pth",
+      "weights_sha256": "4FA0D38905F75AC06EB49A7951B426670021BE3018265FD191D2125DF9D682F1",
+      "selection": "run_by_rac_run_stage_sharpen_reference_before_reference_patch",
+      "runtime": "the_painters_Windows_Python_3.11_CUDA_12.4_behind_the_GPU_reservation",
+      "method": "RealESRGAN x4, tile 512, half precision, as Hunyuan3D-Paint runs it; then the registered picture's tone is restored over 1/120 of the picture's longer side, because the upscaler moves colour",
+      "known_result": "CT-08.1-B limestone: fine detail on the sheet 4.1 to 74.0, mean colour unchanged, oak untouched, 31 s and 2.9 GiB; raw upscale reproduces to the byte",
+      "promotion": "projected_by_reference_patch_then_fixed_views_and_arm_length_review_required"
     }
   ]
 }

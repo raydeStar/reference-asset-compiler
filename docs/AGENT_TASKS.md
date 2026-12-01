@@ -14,6 +14,38 @@ crash, never kill GPU processes) apply to every task below.
 
 ## No GPU needed
 
+### Close-up follow-ups (2026-11-30)
+
+From the CT-08.1-B work (`sharpen-reference`, `detail-tiles`,
+[DETAIL_LAYER.md](DETAIL_LAYER.md)). None is started.
+
+- **One relief gain for the whole sheet.** `bake-detail --relief-tilt` picks a
+  gain from the 90th-percentile slope of every texel. Sharpening the stone
+  lowered it from 3.31 to 2.36, so the oak's derived relief got 29% shallower.
+  Accept: a gain per surface class when a surface mask is given, the wall's
+  oak tilt unchanged whether or not the stone is sharpened, receipts name each
+  gain.
+- **A material boundary that follows triangles.** The oak/limestone line on
+  the window's top edge wanders 2.7 mm RMS (14 mm peak to valley) because the
+  label is per triangle and the triangles there are 20 mm; the mesh edge is
+  straight to 1.2 mm. Accept: the boundary cut per texel along the crease, the
+  colour, the response and the relief all following it, measured the way
+  `Close-Blur-20261130` measured it.
+- **Tiles for more than pitted stone.** `detail-tiles` knows `pores`. Wood
+  (`fibres`), cloth (`weave`) and metal have none. Accept: a generator per
+  pattern with the same tests (seamless, physical, seeded), judged on a model.
+- **More than one layered class.** `M_RacDetailLayer` lays one tile on one
+  class. Accept: a layer per tiled class, driven by the same mask.
+- **One picture on every face.** All four faces of that wall carry the same
+  stone picture, mirrored on two. Accept: a registered picture per face, or a
+  recorded decision that it does not matter.
+- **Half the sheet is empty.** 48% of the 8192 sheet is covered on that wall
+  (zero overlap, Smart Project at 66°). Accept: a packing that raises the
+  share without changing the density's evenness, on new models only.
+- **The response map imports twice into Unreal**, one copy flagged sRGB.
+  Accept: find why (the specular extension, most likely) and either stop it or
+  say in `UE5_VALIDATION.md` which copy a material must read.
+
 ### Frastown West Berth follow-ups (2026-11-23)
 - **Acquire, do not script.** The kit's geometry was built by script from scene measurements. The owner wants assets to
   go through the normal route: reference image, image-conditioned geometry, then cleanup and surfacing. Start with the

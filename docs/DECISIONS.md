@@ -3630,3 +3630,49 @@ A section's time is its views, and some views weigh almost nothing in the bake. 
 - **A section that keeps its views is untouched**, byte for byte. One that loses a view is painted again whole, because the views are denoised together; that is why 8 views moved 41% of the sheet's texels, by 6/255 on average.
 - **The saving is a third of what was guessed** from face normals (2 views in 6). Most views that give little are still the only view on 1-3% of their section, and the rule keeps them so that nothing a view painted is left to the fill.
 - **Not tried:** letting a view go when it alone reaches under 3%. On the shelf that is 24 of 79 views, and those faces would be filled, not painted. It needs its own A/B.
+
+## 2026-11-30 · Stone soft at arm's length on CT-08.1-B: what was measured, what failed, what was chosen
+
+The owner's close view showed soft limestone on a wall with 8K maps, and a
+checklist that suspected low texel density. Each item was measured on the
+finished model before a fix was named.
+
+| Suspected | Measured | Verdict |
+|---|---|---|
+| Texel density | 843.5 px/m median, minimum 648, no face under 512 | Not the cause |
+| The wall starved next to small parts | Stone and oak at the same density; 48% of the sheet covered | Wasteful, not the cause |
+| An engine cap | Unreal 5.8 default import: no maximum size, World group, all sizes kept | Not the cause |
+| The 8K holding no 8K detail | Stone differs from its own 4K copy by 0.41 levels; the JPEG costs 0.66 | The cause |
+| Ragged frame edge being geometry | Mesh edge straight to 1.2 mm; colour boundary 2.7 mm RMS, following 20 mm triangles | Texture |
+
+The stone was one 1440 pixel crop of the reference laid over 3.5 m on all four
+faces. What was tried, with the same camera and light each time:
+
+| Tried | Result |
+|---|---|
+| Fine sections on the stone (already painted: 36 sections) | Rejected before this work, and confirmed: small bricks and wood grain on broad stone |
+| A tiling detail layer over the shipped maps | Real grain and pits at arm's length; the soft ripples stay |
+| The stone picture upscaled four times, as it comes | Crisp tool marks; blue up 3.5 levels across the stone |
+| The same, with the picture's tone put back | Crisp marks, colour unchanged on average: chosen |
+| The upscale brought down to the sheet's density (3072 px) first | Softer on the sheet (29.8 against 74.0); not used |
+| Sharpened stone and the detail layer together | The best of the four in Unreal: chosen |
+
+The owner saw the four versions compared at the same cameras (Blender and
+Unreal 5.8 captures), accepted about a minute a model, and asked for both in
+the compiler. They are `sharpen-reference`, `detail-tiles` and
+`scripts/run_detail_layer.py`. The sharpened wall is revision 2 of the wall's
+Framewright card with revision 1 left current; its review there is the owner's
+and was still pending when this was written.
+
+Not chosen, and why: a larger sheet (the stone would be the same picture
+stretched further); a downloaded stone texture (the route's materials come
+from registered stages); a ControlNet tile upscale (the standing rule for
+texture repair).
+
+What failed on the way, so it is not repeated: a 60 s timeout on a capture
+queued behind `paint-sections` (it never started); `-ExecutePythonScript` for
+a tick-driven capture (the editor closed first); reading a GLB's bounds
+without its node transforms (the cameras would have faced the floor; the
+build's own check stopped it); and a build script that saved over the
+project's startup map when its own level failed to create, recorded in
+`HANDOFF.md` with the guards that now stand in its way.

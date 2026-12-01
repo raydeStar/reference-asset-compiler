@@ -265,7 +265,8 @@ def build_parser() -> argparse.ArgumentParser:
                             "profiles/segmentation (e.g. skiff-parts)")
     stage.add_argument("--torch-python",
                        help="Label parts: a Python with torch, transformers and segment_anything "
-                            "(default: $RAC_TORCH_PYTHON, then ComfyUI's portable Python)")
+                            "(default: $RAC_TORCH_PYTHON, then ComfyUI's portable Python). Sharpen-reference: "
+                            "the painter's Python, when it is not the studio tree's own")
     stage.add_argument("--detector", help="Label parts: the grounding-dino-base folder (default: $RAC_GROUNDING_DINO)")
     stage.add_argument("--sam", help="Label parts: sam_vit_b_01ec64.pth (default: $RAC_SAM_CHECKPOINT)")
     stage.add_argument("--parts", type=Path, help="Paint by parts: the labelling label-parts made (.npz)")
