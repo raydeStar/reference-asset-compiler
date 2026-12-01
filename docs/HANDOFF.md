@@ -9633,3 +9633,31 @@ Things to know before touching any of it:
 
 Open, in `AGENT_TASKS.md`: a relief gain per class, the label boundary cut per
 texel, tiles for other patterns, more than one layered class.
+
+## 2026-12-01 — Stretched stone on CT-04.3-B, and a guard in `sharpen-reference`
+
+The owner sent a Framewright view of the CT-04.3-B corner module with stone
+stretched in several places and asked whether quality had regressed. Measured
+(evidence: the Frastown run's `outputs/Stretch-20261201/ct-04.3-b`, summary in
+`notes.json`): not a regression. The reference shows both walls only at a
+steep angle, and the registered wall pictures are those walls flattened to
+face-on, which widened the stone 1.7 to 1.8 times at the median and up to 3.6
+times at the ends. `--skip-views`, `sharpen-reference`, the projection and the
+grid fit were each ruled out. 2.3% of the finished sheet is also still
+unpainted white (corner post, right edges).
+
+The owner chose a face-on redraw of each wall by Codex's image tool. The steps
+are the top section of the run's `FINISH_THE_RUN.md`, with a checker
+(`check_redraw.py` in the evidence folder): detail proportion, trim shift and
+tone per class. The redraws patch onto the existing `sections.glb`, so the 36
+sections are not painted again. Nothing on the card has changed yet.
+
+He then asked for the guard. `sharpen-reference` measures how much finer a
+picture's detail runs down it than across it, on the subject only, and stops
+past 1.5 either way before the GPU is asked for. `--detail-runs-one-way "why"`
+lets a material that runs one way through, with the reason in the report.
+Over 22 of Frastown's registered pictures it stops seven: CT-04.3-B's two
+walls, the CT-01.1-B and CT-01.1-C slate side pictures (smeared to the eye
+too), and the CT-08.2-B deck boards, the CT-04.3-C fascia and the CT-07.1-A
+oak, which may run one way. Those already-made models are listed in
+`AGENT_TASKS.md`; none was changed.

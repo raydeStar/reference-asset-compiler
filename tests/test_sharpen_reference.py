@@ -17,7 +17,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import sharpen_reference
-from sharpen_reference import SCALE, fine_detail, restore_tone, sharpen, tone_shift, tone_sigma
+from sharpen_reference import (ONE_WAY_LIMIT, SCALE, check_proportion, fine_detail, proportion, restore_tone,
+                               sharpen, tone_shift, tone_sigma)
 
 from reference_asset_compiler.stages import STAGES, StageError, prepare_sharpen_reference
 
@@ -194,3 +195,99 @@ def test_the_stage_is_registered_as_a_gpu_stage_that_writes_a_png():
     source = (Path(__file__).resolve().parents[1] / "src" / "reference_asset_compiler" / "stages.py").read_text(encoding="utf-8")
     line = next(text for text in source.split("gpu_stages = (", 1)[1].split(")", 1)[:1])
     assert '"sharpen-reference"' in line, "the stage must wait its turn for the workstation's one GPU"
+
+
+# A picture flattened out of an angled view: stopped before anything runs, unless the material runs one way.
+
+def grain(size=480, seed=7):
+    """Stone blocks with fine grain the same both ways: a face-on registered picture in miniature."""
+    rng = np.random.default_rng(seed)
+    fine = cv2.GaussianBlur(rng.normal(0, 1, (size, size)).astype(np.float32), (0, 0), 1.0)
+    picture = np.zeros((size, size, 3), np.float32)
+    for row in range(4):
+        for column in range(3):
+            picture[row * size // 4:(row + 1) * size // 4, column * size // 3:(column + 1) * size // 3] = rng.uniform(100, 170, 3)
+    return np.clip(picture + (fine / fine.std() * 12)[..., None], 0, 255).astype(np.uint8)
+
+
+def stretched(picture, factor, across=True):
+    """The middle of a picture stretched `factor` times, at its own size: what flattening a steep view does."""
+    height, width = picture.shape[:2]
+    if across:
+        big = cv2.resize(picture, (int(width * factor), height), interpolation=cv2.INTER_CUBIC)
+        left = (big.shape[1] - width) // 2
+        return big[:, left:left + width]
+    big = cv2.resize(picture, (width, int(height * factor)), interpolation=cv2.INTER_CUBIC)
+    top = (big.shape[0] - height) // 2
+    return big[top:top + height]
+
+
+def test_a_face_on_picture_reads_the_same_both_ways():
+    for seed in range(4):
+        measured = check_proportion(grain(seed=seed))
+        assert measured["verdict"] == "even" and 0.85 < measured["down_over_across"] < 1.15
+        assert measured["tiles"] >= 24 and measured["limit"] == ONE_WAY_LIMIT
+
+
+def test_stretching_a_picture_shows_in_the_measure_by_about_as_much():
+    picture = grain()
+    assert proportion(stretched(picture, 2.0))["down_over_across"] == pytest.approx(2.0, rel=0.15)
+    assert proportion(stretched(picture, 2.0, across=False))["down_over_across"] == pytest.approx(0.5, rel=0.15)
+    assert proportion(stretched(picture, 1.25))["down_over_across"] < ONE_WAY_LIMIT, "a slight stretch is not stopped"
+
+
+def test_edge_padding_and_a_flat_backdrop_are_not_measured():
+    picture = grain(size=720)
+    picture[:, :160] = picture[:, 160:161]           # the edge copied outward, as registered pictures are padded
+    picture[:, -160:] = picture[:, -161:-160]
+    picture[:60] = 200                               # and a flat backdrop above
+    measured = check_proportion(picture)
+    assert measured["verdict"] == "even", "streaks that are padding are not the picture's detail"
+    assert measured["share_of_picture_measured"] < 0.5
+
+
+def test_too_little_subject_is_said_and_not_stopped():
+    measured = check_proportion(blocks())
+    assert measured["down_over_across"] is None and measured["verdict"].startswith("too little subject")
+
+
+@pytest.mark.parametrize("across, says", [(True, "finer down than across"), (False, "finer across than down")])
+def test_a_flattened_picture_is_stopped_before_the_network_runs(stand_in, across, says):
+    source = stand_in["folder"] / "flattened.png"
+    cv2.imwrite(str(source), stretched(grain(), 2.0, across=across))
+    output, report = stand_in["folder"] / "f.png", stand_in["folder"] / "f.json"
+    with pytest.raises(ValueError, match=says) as stopped:
+        sharpen(source, output, report, stand_in["python"], stand_in["weights"])
+    assert "Redraw it face-on" in str(stopped.value) and "--detail-runs-one-way" in str(stopped.value)
+    assert not stand_in["calls"] and not output.exists() and not report.exists()
+
+
+def test_a_material_that_runs_one_way_goes_ahead_with_its_reason_kept(stand_in):
+    source = stand_in["folder"] / "boards.png"
+    cv2.imwrite(str(source), stretched(grain(), 2.0))
+    output, report = stand_in["folder"] / "g.png", stand_in["folder"] / "g.json"
+    result = sharpen(source, output, report, stand_in["python"], stand_in["weights"],
+                     one_way="oak grain runs along the boards")
+    kept = json.loads(report.read_text(encoding="utf-8"))["proportion"]
+    assert kept == result["proportion"] and kept["verdict"] == "runs one way; accepted"
+    assert kept["accepted_because"] == "oak grain runs along the boards" and kept["down_over_across"] > ONE_WAY_LIMIT
+    assert len(stand_in["calls"]) == 1
+
+
+def test_an_even_picture_has_its_measure_in_the_report(stand_in):
+    source = stand_in["folder"] / "even.png"
+    cv2.imwrite(str(source), grain())
+    report = stand_in["folder"] / "h.json"
+    sharpen(source, stand_in["folder"] / "h.png", report, stand_in["python"], stand_in["weights"], one_way="  ")
+    kept = json.loads(report.read_text(encoding="utf-8"))["proportion"]
+    assert kept["verdict"] == "even" and "accepted_because" not in kept, "a blank reason is no reason"
+
+
+def test_the_stage_and_the_command_line_pass_the_reason_on(tmp_path):
+    from reference_asset_compiler import cli
+    prepared = prepare_sharpen_reference({"detail_runs_one_way": "rope lay"}, studio_tree(tmp_path / "studio"))
+    assert prepared["arguments"][-2:] == ["--detail-runs-one-way", "rope lay"]
+    assert "--detail-runs-one-way" not in prepare_sharpen_reference({}, tmp_path / "studio")["arguments"]
+    assert "detail_runs_one_way" in STAGES["sharpen-reference"]["options"]
+    stage = ["run-stage", "sharpen-reference", "--source", "a.png", "--output", "b.png", "--report", "b.json"]
+    assert cli.build_parser().parse_args(stage + ["--detail-runs-one-way", "rope lay"]).detail_runs_one_way == "rope lay"

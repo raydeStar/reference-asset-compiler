@@ -3676,3 +3676,37 @@ without its node transforms (the cameras would have faced the floor; the
 build's own check stopped it); and a build script that saved over the
 project's startup map when its own level failed to create, recorded in
 `HANDOFF.md` with the guards that now stand in its way.
+
+## 2026-12-01 · Stretched stone on CT-04.3-B: an angled reference flattened, and the guard
+
+The owner saw stone stretched in several places on the CT-04.3-B corner module
+and asked whether it was a regression. It was not.
+
+| Suspected | Measured | Verdict |
+|---|---|---|
+| `--skip-views` (#47) | The streaks are already there after `reference-patch`, before any section paint | Not the cause |
+| `sharpen-reference` (#48) | Crisps the smear a little (streak energy 4.40 to 5.07 on the return wall) | Not the cause |
+| The projection | 89.8% of patched texels stretched under 1.25 times; the worst are thin bevels | Not the cause |
+| Fitting the raw mesh to the grid | Within 3.6% of uniform | Not the cause |
+| The registered pictures | Both walls flattened out of a steep view: stone 1.7 to 1.8 times wider at the median, up to 3.6 at the ends | **The cause** |
+
+- **Tried and rejected:** sharpening the reference before flattening it. The
+  chips came out crisper and the stones stayed twice as wide (about 4 levels
+  of change at the card's distance).
+- **Chosen by the owner:** Codex redraws both walls face-on with its image tool,
+  checked for proportion, trim registration and tone before use ("Codex redraws
+  them"); and a guard in `sharpen-reference` ("Go ahead and build the sharpen
+  guard").
+- **The guard's measure:** detail bandwidth down the picture over across it,
+  on tiles that lie wholly on the subject. A whole-picture measure failed:
+  edge padding (a row copied outward) reads as a perfect stretch, and put an
+  oak strip at 0.54 and a deck strip at 3.4 on padding alone. Padding is found
+  by neighbouring pixels being exactly equal, which a stretched picture is not.
+- **Also tried for the guard, and dropped:** a measure of only the finest
+  detail. It did not separate the cause from a material: oak with its grain
+  turned across read 3.51, worse than the flattened walls (2.26 and 2.35).
+  No measure of a single picture can, so a material that runs one way is let
+  through with a reason, and the report keeps it.
+- **The limit, 1.5 either way:** every face-on picture measured 0.95 to 1.13,
+  none of the ten other pictures that go ahead passed 1.44, and four face-on
+  pictures stretched twice across measured 1.58 to 2.83.

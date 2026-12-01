@@ -14,6 +14,26 @@ crash, never kill GPU processes) apply to every task below.
 
 ## No GPU needed
 
+### Pictures the stretch guard stops in models already made (2026-12-01)
+
+`sharpen-reference` now stops a picture whose detail runs much finer one way
+than the other (see [REFERENCE_PATCH.md](REFERENCE_PATCH.md#a-picture-flattened-out-of-an-angled-view)).
+Measured over the registered pictures of models already made, it stops five
+besides CT-04.3-B's walls, whose redraw is under way. None of them was changed.
+Paths are under the Frastown run's `work/pixal/<model>/hunyuan-s41/`.
+
+| Model | Picture | Down over across | Looks |
+|---|---|---|---|
+| CT-01.1-B | `slate-projection/left-donor.png` | 3.00 | slates smeared sideways |
+| CT-01.1-C | `slate-projection/right-donor.png` | 2.67 | slates smeared sideways |
+| CT-08.2-B | `registered-deck/deck-boards-board.png` | 3.12 | the same deck on CT-08.2-A measures 1.08 |
+| CT-04.3-C | `fascia-reference/views/front.png` | 2.38 | long boards; may run one way |
+| CT-07.1-A | `registered-oak/left-inner-west.png` | 0.49 | oak grain; probably runs one way |
+
+Accept: each looked at on its model at the fixed views beside the stopped
+picture, and the owner decides which are redrawn face-on. Nothing is redone
+without his word.
+
 ### Close-up follow-ups (2026-11-30)
 
 From the CT-08.1-B work (`sharpen-reference`, `detail-tiles`,
