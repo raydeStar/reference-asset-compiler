@@ -35,6 +35,7 @@ escalations are retained verbatim so nobody repeats them. Start with
 - [RAIDER_POLISH_REPLAY.md](RAIDER_POLISH_REPLAY.md) - exact Raider replay and the boundary between shared stages and artistic decisions.
 - [GAME_REVIEW.md](GAME_REVIEW.md) — the paved road from a polished character GLB to a playable, closeup-checked review in the game: one recipe, one command, Remora's fixes as defaults.
 - [REFERENCE_PATCH.md](REFERENCE_PATCH.md) — registered concept-conditioned surface repairs, UV coverage, payload cleanup and the Raider quality checkpoint.
+- [DETAIL_LAYER.md](DETAIL_LAYER.md) — detail tiles for what a sheet cannot hold, the Unreal material that repeats them, and the guards around the engine runs.
 - [CHARACTER_SHOWCASE.md](CHARACTER_SHOWCASE.md) — how the README captures and GIF are reproduced with provenance.
 - [ADAPTERS.md](ADAPTERS.md) — adapter registry policy: capabilities, not quality rankings.
 - [SKELETON-COMPATIBILITY.md](SKELETON-COMPATIBILITY.md) — measured compatibility of compiled skeletons with Epic's Manny.

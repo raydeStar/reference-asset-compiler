@@ -136,3 +136,59 @@ has been assigned.
 The [Raider replay guide](RAIDER_POLISH_REPLAY.md) records the demonstrated
 byte-identical candidate05 collar repair and distinguishes reusable RAC mapping
 from asset-specific surface restoration and weight correction.
+
+## Sharpening a registered picture first
+
+A registered picture that is a crop of the reference is a few hundred pixels
+laid over metres, and no sheet size helps: the sheet ends up holding the crop
+magnified. On CT-08.1-B the limestone of all four wall faces came from one
+1440 pixel picture over 3.5 m (about 275 pixels a metre of real detail) on a
+sheet with 843. Shrunk to 4096 and back, the 8K stone differed by 0.4 of 255
+grey levels, and at arm's length the tool marks read as soft ripples.
+
+```powershell
+rac run-stage sharpen-reference --source registered\stone.png `
+  --output registered\stone-sharp.png --report registered\stone-sharp.json
+```
+
+Then name `stone-sharp.png` (and its hash) in the patch recipe in place of the
+picture. The guides are not remade: the patch samples a picture by position,
+whatever its size. A face that took the picture mirrored takes the sharpened
+picture mirrored.
+
+What the stage does:
+
+- Enlarges the picture four times with RealESRGAN x4, the weights
+  Hunyuan3D-Paint already ships, in the painter's own Python (both are found
+  in the studio tree; the weights are checked against one hash). About 3 GiB
+  of card for a few seconds; the stage waits its turn for the GPU.
+- Puts the picture's own tone back. The upscaler moved the limestone's blue by
+  3.5 levels on its own. Everything broader than a hundred-and-twentieth of
+  the picture is taken from the original again; only what is finer is kept
+  from the upscale. On the wall the mean shift went from (+3.5, +0.5, −1.0) to
+  0.0 with all of the added detail kept.
+- Refuses a picture with transparent pixels, one already past 2048 pixels, and
+  an output that already exists.
+
+Measured on the wall, against the same wall with the picture as registered:
+
+| | As registered | Sharpened |
+|---|---|---|
+| Fine detail in the stone colour (Laplacian variance on the sheet) | 4.1 | 74.0 |
+| Lost when the 8K sheet is shrunk to 4K and back | 0.4 levels | 2.1 levels |
+| Stone colour, mean shift at 8 mm | | 0.0 |
+| Oak colour, texels changed | | 0 |
+| Stage time | | 31 s |
+| `reference-patch` time, same load | 328 s | 330 to 366 s |
+
+Use the four-times picture as it comes. Brought down to the sheet's own
+density first (3072 pixels) it landed softer on the sheet: 29.8 against 74.0.
+
+One side effect to know: `bake-detail` sets relief-from-paint by one gain for
+the whole sheet, and sharper stone lowers it (3.31 to 2.36 on the wall), so
+another material's derived relief gets shallower by the same share. It is
+listed in [AGENT_TASKS.md](AGENT_TASKS.md).
+
+What it does not fix: a material boundary that follows triangles, the softness
+of a joint that comes from the shape bake, and anything finer than the sheet's
+texels. That last is [the detail layer](DETAIL_LAYER.md)'s job.

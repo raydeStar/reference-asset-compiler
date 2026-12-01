@@ -101,6 +101,42 @@ STAGES: dict[str, dict[str, Any]] = {
         "summary": "Project registered reference repairs onto scoped material regions, preserving geometry and rig data.",
         "produces": "reference-asset-compiler.reference-patch.v1",
     },
+    "sharpen-reference": {
+        "runner": "python",
+        "script": "scripts/sharpen_reference.py",
+        "arguments": ("source", "output", "report"),
+        "options": ("torch_python",),
+        "prepare": "sharpen-reference",
+        "needs": ("paint-stack",),
+        # A registered picture that is a crop of the reference is a few hundred
+        # pixels laid over metres: CT-08.1-B's limestone was 1440 pixels over
+        # 3.5 m on a sheet with 843 a metre, and read as soft dunes at arm's
+        # length. This enlarges the picture four times with the RealESRGAN
+        # weights the painter already ships, in the painter's Python, and puts
+        # the picture's own tone back, because the upscaler moves colour.
+        "output_suffix": ".png",
+        "timeout": 1200,
+        "summary": "Enlarge a registered picture four times before reference-patch projects it, with its own tone "
+                   "put back: the same marks, cut instead of smudged. About 20 seconds and 3 GiB of card.",
+        "produces": "reference-asset-compiler.sharpened-reference.v1",
+        "estimate": {"unit": "picture", "minutes": 0.4, "free_vram_mib": 4096},
+    },
+    "detail-tiles": {
+        "runner": "python",
+        "script": "scripts/detail_tiles.py",
+        "arguments": ("source", "output", "report"),
+        "options": ("resolution", "seed"),
+        "prepare": "detail-tiles",
+        # An 8192 sheet over a wall is about a millimetre a texel, and a pore is
+        # smaller than that. The finest layer is a tile the engine repeats by
+        # world position, made here from the surface profile material-sweep
+        # reads. The source is that profile; the output is a manifest with the
+        # tiles in a folder beside it.
+        "output_suffix": ".json",
+        "summary": "Make seamless detail tiles (height, normal, roughness; 4096 pixels a metre) for the surface "
+                   "classes of a profile whose fine pattern a sheet cannot hold, for the engine's material to repeat.",
+        "produces": "reference-asset-compiler.detail-tiles.v1",
+    },
     "eye-detail": {
         "runner": "python",
         "script": "scripts/eye_detail.py",
@@ -707,6 +743,10 @@ def run_stage(
                                          resolve_legacy_root(legacy_root, required=False))
     elif prepare == "label-parts":
         context = prepare_label_parts(root, options or {}, resolve_blender(blender))
+    elif prepare == "sharpen-reference":
+        context = prepare_sharpen_reference(options or {}, resolve_legacy_root(legacy_root))
+    elif prepare == "detail-tiles":
+        context = prepare_detail_tiles(options or {})
     elif prepare == "project-reference":
         context = prepare_project_reference(options or {}, resolve_blender(blender))
     elif prepare == "paint-parts":
@@ -745,7 +785,8 @@ def run_stage(
         # Let 5.1 build its own standard path; all other configuration survives.
         environment = {key: value for key, value in os.environ.items()
                        if key.upper() != "PSMODULEPATH"}
-    gpu_stages = ("geometry", "texture", "label-parts", "paint-parts", "paint-sections", "paint-head")
+    gpu_stages = ("geometry", "texture", "label-parts", "paint-parts", "paint-sections", "paint-head",
+                  "sharpen-reference")
     if stage_name in (*gpu_stages, "pixal-geometry"):
         environment = dict(os.environ if environment is None else environment)
         wait_file = Path(str(report) + ".gpu-wait").resolve()
@@ -1560,6 +1601,38 @@ def prepare_project_reference(options: dict[str, Any], blender: str) -> dict[str
             raise StageError("--minimum-fit is an outline overlap between 0.5 and 1. Got {0}.".format(fit))
         arguments += ["--minimum-fit", repr(fit)]
     return {"arguments": arguments, "payload": {"geometry": str(geometry), "reference": str(reference)}}
+
+
+def prepare_detail_tiles(options: dict[str, Any]) -> dict[str, Any]:
+    """A tile's size and seed, refused here if the script would refuse them anyway."""
+    arguments: list[str] = []
+    size = options.get("resolution")
+    if size is not None:
+        if size not in (512, 1024, 2048, 4096):
+            raise StageError("A detail tile is 512, 1024, 2048 or 4096 pixels across (always 4096 to the metre).")
+        arguments += ["--resolution", str(size)]
+    if options.get("seed") is not None:
+        arguments += ["--seed", str(int(options["seed"]))]
+    return {"arguments": arguments}
+
+
+def prepare_sharpen_reference(options: dict[str, Any], legacy: Path) -> dict[str, Any]:
+    """What sharpening a picture insists on: the painter's Python and the upscaler it ships.
+
+    Both are found in the studio tree and nowhere else, for the reason nothing
+    here is searched for: the weights are checked against one hash by the
+    stage, and a different interpreter is a different torch.
+    """
+    python = options.get("torch_python") or (
+        legacy / ".venv-hy3d21" / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
+    weights = legacy / "upstream" / "Hunyuan3D-2.1" / "hy3dpaint" / "ckpt" / "RealESRGAN_x4plus.pth"
+    if not Path(python).is_file():
+        raise StageError("Sharpening a picture runs in the painter's Python, and there is none at {0}. "
+                         "Name one with --torch-python.".format(python))
+    if not weights.is_file():
+        raise StageError("Sharpening a picture needs RealESRGAN_x4plus.pth, which Hunyuan3D-Paint ships, "
+                         "and it is not at {0}.".format(weights))
+    return {"arguments": ["--torch-python", str(Path(python).resolve()), "--weights", str(weights.resolve())]}
 
 
 def prepare_label_parts(root: Path, options: dict[str, Any], blender: str) -> dict[str, Any]:

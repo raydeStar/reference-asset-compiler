@@ -492,6 +492,39 @@ wear needs a curvature map as large as the base colour, so leave it off on a
   painted (a 15 m hull is about 4 mm a texel). Split such a piece into
   modules at acquisition instead.
 
+### Broad surfaces from a registered picture: sharpen the picture, then layer the grain
+
+Where a broad clean surface (ashlar, a slate face, a plastered wall) takes its
+colour from a registered picture and not from the fine sections, the sheet
+holds that picture stretched. Two steps, about a minute between them, proved
+on CT-08.1-B (see [REFERENCE_PATCH.md](REFERENCE_PATCH.md) and
+[DETAIL_LAYER.md](DETAIL_LAYER.md)):
+
+```powershell
+# 1. Before reference-patch: four times the picture, its own tone put back.
+rac run-stage sharpen-reference --source registered\stone.png `
+  --output registered\stone-sharp.png --report registered\stone-sharp.json
+#    ...name stone-sharp.png and its hash in the patch recipe, then patch and finish as usual.
+
+# 2. After the finish: tiles for what the sheet cannot hold, and the Unreal material that repeats them.
+rac run-stage detail-tiles --source finish\material-response.json `
+  --output finish\detail-tiles.json --report finish\detail-tiles.report.json
+python scripts\run_detail_layer.py --project work\ue5-validate\RacValidate.uproject `
+  --content-root /Game/DetailLayer/<ID> --out work\detail-layer\<id> `
+  --model finished=finish\model.glb --mask finish\surface-ids.png `
+  --assignments finish\surface-assignments.json --tiles finish\detail-tiles.json --capture
+```
+
+Step 1 is judged in Framewright like any other revision. Step 2 cannot be
+seen there; judge it from the sheet the launcher writes or by opening
+`L_DetailLayer`.
+
+Decide where the fine sections go before painting them. On that wall all 36
+sections were painted and the 24 on stone were then set aside for the
+registered picture, because fine sections drew small bricks and wood grain on
+it: about ten and a half minutes of painting. Where a piece is plainly masonry
+with trim, `--focus-faces` on the trim from the start saves that.
+
 ### A hard-surface prop from Hunyuan3D, end to end
 
 The default for hard-surface props since 25 November 2026: on Frastown's

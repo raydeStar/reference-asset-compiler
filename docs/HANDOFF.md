@@ -9553,3 +9553,83 @@ change between models. The finish replay reproduced production bit for bit
 through `prune-payload`; `bake-shape` differed from run to run in 15 texels of
 the 8192 normal map by 1/255. Evidence, scripts and sheets: the Frastown run's
 `outputs/Skip-Views-20261130/ct-09.2` (`built/` holds the proof of the switch).
+
+## 2026-11-30 — Stone that is soft up close: a sharper registered picture, and the finest layer in the engine
+
+The owner sent a close view of the CT-08.1-B corner return from Framewright:
+8K maps, and the limestone soft at arm's length. Measured before anything was
+proposed (evidence: the Frastown run's `outputs/Close-Blur-20261130/ct-08.1-b`;
+`notes.json` there is the summary):
+
+- The sheet is even and not starved: 843.5 pixels a metre at the median on
+  stone and oak alike, no face under 512, zero overlap. 48% of it is covered.
+- The stone on it is not 8K. All four wall faces carry one 1440 pixel picture
+  cropped from the reference, mirrored on two, laid over 3.5 m: about 275
+  pixels a metre of real detail. The 8K stone differs from its own 4K copy by
+  0.41 of 255 levels, less than the JPEG costs (0.66).
+- Fine sections are not the answer on stone. They had been painted here (36
+  sections) and set aside on the stone for the registered picture, because on
+  broad stone they draw small bricks and wood grain. 24 sections, about ten
+  and a half minutes, were painted and not kept.
+- The ragged top edge of the window frame is texture, not mesh: the material
+  label is per triangle (20 mm edges there). The colour boundary wanders 2.7 mm
+  RMS; the mesh edge is straight to 1.2 mm.
+- Unreal 5.8's default import caps nothing (no maximum size, World group, all
+  four sizes kept). The wall was not in the game project; the softness was in
+  the maps.
+
+The owner asked for both fixes prototyped, saw them compared on the wall at
+the same cameras, and asked for both in the compiler. The sharpened wall is
+revision 2 of the wall's Framewright card, revision 1 left current; its review
+there was still pending.
+
+**`sharpen-reference`** (`scripts/sharpen_reference.py`) enlarges a registered
+picture four times before `reference-patch` projects it: RealESRGAN x4, the
+weights Hunyuan3D-Paint ships (hash-checked), in the painter's Python, behind
+the GPU reservation. It then restores the picture's tone, because the upscaler
+moved the limestone's blue by 3.5 levels: what the two pictures disagree about
+at scales broader than a hundred-and-twentieth of the picture is taken from
+the original, measured at the original's size. On the wall: stone detail on
+the sheet 4.1 to 74.0 (Laplacian variance), stone colour unchanged on average,
+oak colour unchanged texel for texel, 31 s for the stage, no measurable change
+in the patch stage's time. The stage's picture is within one level of the
+prototype's everywhere, the raw upscale is the same file to the byte, and the
+wall finished from it differs from the candidate the owner judged
+(Framewright revision 2 of the wall's card) by 0.01 levels on average.
+
+**`detail-tiles`** (`scripts/detail_tiles.py`) makes seamless height, normal
+and roughness tiles, 4096 pixels a metre, from the surface profile
+`material-sweep` reads, for classes whose fine pattern a sheet cannot hold
+(`pores` today). **`scripts/run_detail_layer.py`** writes the job for two
+engine scripts: `scripts/ue5/build_detail_material.py` imports the models,
+builds `M_RacDetailLayer` (the GLB's maps plus the tile laid by world position
+on the class the surface mask marks), a plain and a detailed instance of each,
+and a level of its own; `scripts/ue5/capture_close_ups.py` photographs it
+from fixed cameras in three passes. The decisions that need no engine live in
+`scripts/ue5/detail_layer_plan.py` and are tested.
+
+Things to know before touching any of it:
+
+- An early build script cleared and saved the validation project's startup map
+  (`/Game/Compiled/L_RacGallery`): `new_level` failed because a level from the
+  attempt before was still on disk, the startup map stayed open, and the script
+  cleared its actors, spawned its own and saved. No backup existed. The map was
+  rebuilt with `scripts/ue5/build_gallery_level.py` (40 placements); anything
+  placed in it by hand since its last scripted build is gone. The script now
+  refuses an existing content root, never clears or deletes, and checks the
+  open level before the first spawn and before the save; the launcher hashes
+  every other level around each engine run.
+- Each engine script needs a different launch: `-run=pythonscript` has no
+  editor world; `-ExecutePythonScript` builds and saves but closes the full
+  editor the moment the script returns; captures need `-ExecCmds="py X"` and a
+  script that quits the editor itself.
+- A compiler payload keeps its mesh a quarter-turn under its node. Camera
+  placement reads the GLB's bounds through the node transforms and stops the
+  build if the import does not stand where they say.
+- The capture queues behind a running `paint-sections` on the GPU
+  reservation. Give it time, not a short timeout.
+- `bake-detail` sets relief-from-paint by one gain for the sheet. Sharper
+  stone lowered it from 3.31 to 2.36 and the oak's derived relief with it.
+
+Open, in `AGENT_TASKS.md`: a relief gain per class, the label boundary cut per
+texel, tiles for other patterns, more than one layered class.
