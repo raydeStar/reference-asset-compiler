@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
+import meshy_geometry  # noqa: E402
 import rac_env  # noqa: E402
 from reference_asset_compiler.approvals import (  # noqa: E402
     MODELING_VIEW_NAMES,
@@ -49,9 +50,17 @@ from reference_asset_compiler.workspace import (  # noqa: E402
 OPERATOR_SCHEMA = "reference-asset-compiler.operator-run.v1"
 SUPPORTED_COMPLETE_KINDS = {"static_prop"}
 ARTICULATED_KINDS = {"humanoid", "mascot"}
+HUNYUAN_ADAPTER = "hunyuan3d_2_1"
 
 
-child_env = rac_env.child_env
+def child_env(studio_root: Path | None = None) -> dict[str, str]:
+    env = rac_env.child_env(studio_root)
+    env.pop("MESHY_API_KEY", None)
+    return env
+
+
+def geometry_adapter(args: argparse.Namespace) -> str:
+    return getattr(args, "geometry_adapter", HUNYUAN_ADAPTER)
 
 
 def load_json(path: Path) -> dict[str, Any]:
@@ -126,7 +135,8 @@ def ensure_workspace(args: argparse.Namespace) -> tuple[Path, dict[str, Any]]:
         args.kind,
         articulation,
         registry,
-        ["hunyuan3d_2_1"],
+        ([meshy_geometry.ADAPTER, HUNYUAN_ADAPTER]
+         if geometry_adapter(args) == meshy_geometry.ADAPTER else [HUNYUAN_ADAPTER]),
         backbone,
         args.skeleton_profile,
         args.maximum_vertices,
@@ -137,7 +147,10 @@ def ensure_workspace(args: argparse.Namespace) -> tuple[Path, dict[str, Any]]:
 
 
 def attempt_paths(args: argparse.Namespace, job: Path) -> tuple[str, Path, Path]:
-    attempt_name = "hy3d-single-seed{0}-attempt{1:03d}".format(args.seed, args.attempt)
+    if geometry_adapter(args) == meshy_geometry.ADAPTER:
+        attempt_name = "meshy-single-attempt{0:03d}".format(args.attempt)
+    else:
+        attempt_name = "hy3d-single-seed{0}-attempt{1:03d}".format(args.seed, args.attempt)
     output = job / "candidates" / attempt_name
     request = job / "requests" / (attempt_name + ".json")
     return attempt_name, output, request
@@ -207,6 +220,9 @@ def generation_request(
             args.asset_id, attempt_name
         ),
     }
+    if geometry_adapter(args) == meshy_geometry.ADAPTER:
+        payload["schema"] = "reference-asset-compiler.meshy-geometry-request.v1"
+        payload["parameters"] = meshy_geometry.PARAMETERS
     encoded = json.dumps(payload, indent=2) + "\n"
     request.parent.mkdir(parents=True, exist_ok=True)
     if request.exists() and request.read_text(encoding="utf-8") != encoded:
@@ -219,13 +235,23 @@ def ensure_geometry(
     args: argparse.Namespace, job: Path, request: Path, candidate: Path, receipt: Path
 ) -> None:
     state = read_json(job / "state.json")
+    use_meshy = geometry_adapter(args) == meshy_geometry.ADAPTER
     if candidate.is_file() and receipt.is_file():
-        if load_json(receipt).get("candidate_sha256") != sha256_file(candidate):
+        retained = load_json(receipt)
+        if retained.get("candidate_sha256") != sha256_file(candidate):
             raise ValueError("retained geometry candidate no longer matches its receipt")
+        if use_meshy and retained.get("request_sha256") != sha256_file(request):
+            raise ValueError("retained Meshy candidate no longer matches its request")
     elif candidate.exists() or receipt.exists() or candidate.parent.exists():
         raise ValueError(
             "geometry attempt is partial; preserve it and choose --attempt {0}".format(args.attempt + 1)
         )
+    elif use_meshy:
+        if meshy_geometry.ADAPTER not in read_json(job / "routing.json")["geometry_candidates"]:
+            raise ValueError("this workspace does not allow Meshy geometry; use a new asset id")
+        source = read_json(job / "intake.json")["source"]
+        meshy_geometry.run_candidate(job / source["path"], source["sha256"], request,
+                                     candidate, receipt)
     else:
         run_stage(
             powershell_command(
@@ -243,7 +269,9 @@ def ensure_geometry(
             job,
             "generate_candidates",
             [candidate, receipt],
-            "Hash-bound single-image Hunyuan3D candidate retained.",
+            "Hash-bound single-image {0} candidate retained.".format(
+                "Meshy" if use_meshy else "Hunyuan3D"
+            ),
             "crank_from_image.py",
         )
 
@@ -280,10 +308,12 @@ def write_static_recipe(
             "reference_authority": str((job / intake["source"]["path"]).resolve()),
             "candidate_lineage_report": str(receipt),
             "candidate_lineage_sha256": sha256_file(receipt),
-            "geometry_adapter": "hunyuan3d_2_1",
+            "geometry_adapter": geometry_adapter(args),
             "candidate_sha256": sha256_file(candidate),
             "reference_sha256": intake["source"]["sha256"],
-            "note": "Direct single-image Hunyuan geometry; texture is authored after retopology.",
+            "note": ("Single-image Meshy geometry; texture is authored after retopology."
+                     if geometry_adapter(args) == meshy_geometry.ADAPTER else
+                     "Direct single-image Hunyuan geometry; texture is authored after retopology."),
         },
         "material_textures": {},
         "normalize": {
@@ -697,6 +727,8 @@ def parse_args() -> argparse.Namespace:
                         default=Path(os.environ["RAC_LEGACY_ROOT"])
                         if os.environ.get("RAC_LEGACY_ROOT") else None)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--geometry-adapter", choices=(HUNYUAN_ADAPTER, meshy_geometry.ADAPTER),
+                        default=HUNYUAN_ADAPTER)
     parser.add_argument("--attempt", type=int, default=1)
     parser.add_argument("--uv-attempt", type=int, default=1)
     parser.add_argument("--texture-package-name", default="prod-v2")
@@ -760,7 +792,7 @@ def main() -> int:
             print("[OPERATOR] PREPARED {0}".format(request))
             print("[OPERATOR] No GPU work was launched. The spellbook remains closed.")
             return 0
-        if args.studio_root is None:
+        if args.studio_root is None and geometry_adapter(args) == HUNYUAN_ADAPTER:
             raise ValueError("set RAC_LEGACY_ROOT or pass --studio-root")
         ensure_geometry(args, job, request, candidate, candidate_receipt)
         modeling, modeling_views = ensure_modeling_review(
@@ -788,6 +820,8 @@ def main() -> int:
             print_gate("production retopology", retopo_views, "--approve-retopology-by")
             return 0
 
+        if args.studio_root is None:
+            raise ValueError("set RAC_LEGACY_ROOT or pass --studio-root for texturing")
         prod = ensure_texture(args, job, intake, retopo)
         state = read_json(job / "state.json")
         if state["stages"]["texture_approval"]["status"] != "passed":

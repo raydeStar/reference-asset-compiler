@@ -2,7 +2,7 @@
 
 *Type: reference*
 
-Last updated: 2026-11-29. This file holds the current state only and is
+Last updated: 2026-12-07. This file holds the current state only and is
 rewritten in place. History is in [HANDOFF.md](HANDOFF.md) (append-only,
 dated); failures and retained lessons are in [DECISIONS.md](DECISIONS.md);
 scoped open work is in [AGENT_TASKS.md](AGENT_TASKS.md). The stage names below
@@ -12,6 +12,13 @@ Every `work/`, `out/` and `output/` path here is on the development workstation
 and ignored by Git. Nothing in this repository is production-ready; the
 checked-in cohort snapshot (`docs/evidence/v1-cohort-audit-current.json`)
 truthfully reports 0 of 7 assets ready.
+
+### Optional Meshy geometry acquisition
+
+`crank_from_image.py --geometry-adapter meshy` acquires an untextured
+single-image candidate through Meshy API v2. Local Hunyuan3D remains the
+default. The candidate still needs fixed-view modeling approval; no asset
+authority, texturing, or rigging route changed.
 
 ### Section paint reuse on revisions
 

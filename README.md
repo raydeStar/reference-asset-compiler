@@ -128,6 +128,12 @@ rerun with `--approve-modeling-by`, `--approve-retopology-by` or
 GPU-to-UE run); humanoids and mascots stop after modeling review because generic
 retopology, hand landmarks, rig export and motion proof are not yet safe to automate.
 
+To try Meshy instead of local Hunyuan3D for geometry, set `MESHY_API_KEY` in
+your environment and add `--geometry-adapter meshy` to the command above.
+This sends the approved reference image to the Meshy API and uses API credits.
+It produces an untextured candidate for the same modeling review; later stages
+still use the existing local tools. See the [geometry playbook](docs/WORKFLOW_PLAYBOOK.md#optional-meshy-single-image-geometry).
+
 ### Try it on a mesh you already have (no AI, no GPU)
 
 The static-prop route needs a mesh (FBX, GLB/glTF or OBJ) and a base color.

@@ -59,6 +59,25 @@ failure. A successful run emits `candidate.glb`, the upstream generation
 report, an attempt receipt, and a ledger-compatible candidate receipt. That is
 still only an AI geometry candidate; stop for fixed-view modeling review.
 
+### Optional: Meshy single-image geometry
+
+With `MESHY_API_KEY` set in the environment, pass `--geometry-adapter meshy`
+to `scripts/crank_from_image.py` for a new asset ID and keep that flag when
+resuming. This uploads the immutable intake image (PNG, JPEG, or WebP, up to
+20 MB) to [Meshy API v2](https://docs.meshy.ai/api/v2/image-to-3d). The request
+uses `latest` for a mesh-only GLB and consumes API credits. The local Hunyuan
+generation flags (`--seed`, `--steps`, `--octree-resolution`, `--chunks`)
+do not apply. `--prepare-only` writes the request without uploading the image
+or using credits.
+
+The attempt retains `candidate.glb` and `candidate-receipt.json` under
+`work/<asset>/candidates/meshy-single-attempt001/`. The receipt binds the
+image, request, GLB and remote task ID. A retained candidate can be reused
+without another API call. Failed or interrupted attempts are not retried
+automatically; check the reported task ID before choosing a new `--attempt`.
+No local GPU is required for Meshy acquisition. The fixed-view modeling gate
+and local texturing and rigging routes are unchanged.
+
 ### Historical ComfyUI path
 
 Import `workflows/geometry/comfyui/hy3d_final_cut.json`. It is the original
