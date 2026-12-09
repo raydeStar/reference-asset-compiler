@@ -7,6 +7,10 @@
 ![engine](https://img.shields.io/badge/Unreal%20Engine-5.8-black.svg)
 ![blender](https://img.shields.io/badge/Blender-5.2%20LTS-orange.svg)
 
+**[Walk through Stillwater in your browser](https://markbhall.dev/stillwater/)** · **[Build the sample crate in Blender](examples/crate/README.md)** · **[Set up the full Windows workstation](docs/GETTING_STARTED.md)**
+
+The browser showcase opens without an install. The crate exercises the mesh, bake and packaging steps with no AI model. The full workstation path adds image generation and engine import. [v0.5.0 release and wheel](https://github.com/raydeStar/reference-asset-compiler/releases/tag/v0.5.0) · [Changes on main since v0.5.0](https://github.com/raydeStar/reference-asset-compiler/compare/v0.5.0...main)
+
 ## At a glance
 
 - **What it does:** turns one concept image into a rigged, textured, animation-ready Unreal Engine 5 character. AI proposes candidates (Hunyuan3D for geometry and PBR), and numeric gates, deformation tests and engine checks decide what gets promoted.
@@ -135,7 +139,7 @@ The static-prop route needs a mesh (FBX, GLB/glTF or OBJ) and a base color.
 
 ```powershell
 python scripts\compile_prop.py examples\crate\crate.json     # join, scale, rename
-python scripts\build_production.py example-crate              # heal, unwrap, bake, gate
+python scripts\build_production.py example-crate --no-sweep --strategy passthrough --resolution 256 --samples 4 --skip-render
 python scripts\promote_production.py example-crate            # publish out\example-crate-production\
 ```
 
@@ -321,3 +325,5 @@ Contributions: [CONTRIBUTING.md](CONTRIBUTING.md); reports: [SECURITY.md](SECURI
 
 MIT. Third-party models, tools, add-ons, artwork, and Unreal Engine retain
 their own licenses.
+
+[From Emberworks](https://github.com/raydeStar)
