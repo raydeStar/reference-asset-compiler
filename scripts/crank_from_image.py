@@ -177,13 +177,15 @@ def require_ledgered_attempt(args: argparse.Namespace, job: Path) -> None:
     recorded = [row.get("path") for row in stage.get("evidence", [])]
     if display in recorded:
         return
+    seed = (" (seed {0})".format(args.seed)
+            if geometry_adapter(args) == HUNYUAN_ADAPTER else "")
     raise ValueError(
-        "generate_candidates already passed for this asset with {0}; --attempt {1} "
-        "(seed {2}) can never be ledgered here. Use a new asset id to generate "
+        "generate_candidates already passed for this asset with {0}; --attempt {1}{2} "
+        "can never be ledgered here. Use a new asset id to generate "
         "another candidate.".format(
             ", ".join(path for path in recorded if path and path.endswith(".glb")) or
             "a retained candidate",
-            args.attempt, args.seed))
+            args.attempt, seed))
 
 
 def generation_request(
@@ -222,7 +224,10 @@ def generation_request(
     }
     if geometry_adapter(args) == meshy_geometry.ADAPTER:
         payload["schema"] = "reference-asset-compiler.meshy-geometry-request.v1"
-        payload["parameters"] = meshy_geometry.PARAMETERS
+        payload["parameters"] = {
+            **meshy_geometry.PARAMETERS,
+            "ai_model": args.meshy_model,
+        }
     encoded = json.dumps(payload, indent=2) + "\n"
     request.parent.mkdir(parents=True, exist_ok=True)
     if request.exists() and request.read_text(encoding="utf-8") != encoded:
@@ -242,16 +247,16 @@ def ensure_geometry(
             raise ValueError("retained geometry candidate no longer matches its receipt")
         if use_meshy and retained.get("request_sha256") != sha256_file(request):
             raise ValueError("retained Meshy candidate no longer matches its request")
-    elif candidate.exists() or receipt.exists() or candidate.parent.exists():
-        raise ValueError(
-            "geometry attempt is partial; preserve it and choose --attempt {0}".format(args.attempt + 1)
-        )
     elif use_meshy:
         if meshy_geometry.ADAPTER not in read_json(job / "routing.json")["geometry_candidates"]:
             raise ValueError("this workspace does not allow Meshy geometry; use a new asset id")
         source = read_json(job / "intake.json")["source"]
         meshy_geometry.run_candidate(job / source["path"], source["sha256"], request,
                                      candidate, receipt)
+    elif candidate.exists() or receipt.exists() or candidate.parent.exists():
+        raise ValueError(
+            "geometry attempt is partial; preserve it and choose --attempt {0}".format(args.attempt + 1)
+        )
     else:
         run_stage(
             powershell_command(
@@ -290,6 +295,7 @@ def write_static_recipe(
     description: dict[str, Any],
 ) -> Path:
     recipe = job / "operator" / "static-prop-recipe.json"
+    adapter = load_json(receipt)["adapter"]
     materials = description.get("materials") or []
     renames = {
         name: "M_{0}_{1}".format(
@@ -308,11 +314,11 @@ def write_static_recipe(
             "reference_authority": str((job / intake["source"]["path"]).resolve()),
             "candidate_lineage_report": str(receipt),
             "candidate_lineage_sha256": sha256_file(receipt),
-            "geometry_adapter": geometry_adapter(args),
+            "geometry_adapter": adapter,
             "candidate_sha256": sha256_file(candidate),
             "reference_sha256": intake["source"]["sha256"],
             "note": ("Single-image Meshy geometry; texture is authored after retopology."
-                     if geometry_adapter(args) == meshy_geometry.ADAPTER else
+                     if adapter == meshy_geometry.ADAPTER else
                      "Direct single-image Hunyuan geometry; texture is authored after retopology."),
         },
         "material_textures": {},
@@ -729,6 +735,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--geometry-adapter", choices=(HUNYUAN_ADAPTER, meshy_geometry.ADAPTER),
                         default=HUNYUAN_ADAPTER)
+    parser.add_argument("--meshy-model", default=meshy_geometry.PARAMETERS["ai_model"],
+                        help="Meshy geometry model (default: %(default)s)")
     parser.add_argument("--attempt", type=int, default=1)
     parser.add_argument("--uv-attempt", type=int, default=1)
     parser.add_argument("--texture-package-name", default="prod-v2")

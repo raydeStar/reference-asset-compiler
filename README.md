@@ -131,6 +131,11 @@ retopology, hand landmarks, rig export and motion proof are not yet safe to auto
 To try Meshy instead of local Hunyuan3D for geometry, set `MESHY_API_KEY` in
 your environment and add `--geometry-adapter meshy` to the command above.
 This sends the approved reference image to the Meshy API and uses API credits.
+Under the [Meshy terms](https://www.meshy.ai/terms-of-use), paid plans generally
+own private outputs; Free outputs are licensed under CC BY 4.0. Meshy may use
+anonymized non-Enterprise data (including API uploads) for training; Enterprise
+data is excluded. Download API outputs within
+[3 days](https://docs.meshy.ai/en/api/v2/asset-retention) unless your plan retains them longer.
 It produces an untextured candidate for the same modeling review; later stages
 still use the existing local tools. See the [geometry playbook](docs/WORKFLOW_PLAYBOOK.md#optional-meshy-single-image-geometry).
 

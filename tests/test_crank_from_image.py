@@ -7,7 +7,9 @@ import struct
 import tempfile
 import unittest
 from argparse import Namespace
+from http.client import RemoteDisconnected
 from pathlib import Path
+from urllib.error import HTTPError
 from unittest.mock import patch
 
 from scripts import crank_from_image as crank
@@ -85,6 +87,7 @@ class MeshyGeometryTests(unittest.TestCase):
         self.args = Namespace(
             asset_id="lantern", image=image, kind="static_prop", skeleton_profile=None,
             maximum_vertices=15000, maximum_triangles=20000, geometry_adapter="meshy",
+            meshy_model=crank.meshy_geometry.PARAMETERS["ai_model"],
             seed=42, attempt=1, steps=40, octree_resolution=512, chunks=20000,
         )
         with patch.object(crank, "ROOT", root):
@@ -92,6 +95,7 @@ class MeshyGeometryTests(unittest.TestCase):
         self.request, self.candidate, self.receipt = crank.generation_request(
             self.args, self.job, self.intake
         )
+        self.attempt = self.candidate.parent / "attempt.json"
         environment = patch.dict("os.environ", {"MESHY_API_KEY": "dummy-key"})
         environment.start()
         self.addCleanup(environment.stop)
@@ -105,17 +109,27 @@ class MeshyGeometryTests(unittest.TestCase):
     def run_geometry(self):
         crank.ensure_geometry(self.args, self.job, self.request, self.candidate, self.receipt)
 
-    def test_meshy_promotes_hash_bound_geometry_and_resumes_offline(self):
+    def glb(self):
         chunk = b'{"asset":{"version":"2.0"}} '
-        glb = struct.pack("<4sIII4s", b"glTF", 2, 20 + len(chunk), len(chunk), b"JSON") + chunk
+        return struct.pack("<4sIII4s", b"glTF", 2, 20 + len(chunk), len(chunk), b"JSON") + chunk
+
+    def test_meshy_promotes_hash_bound_geometry_and_resumes_offline(self):
+        glb = self.glb()
         download = "https://example.invalid/candidate.glb?signature=test"
+        responses = iter([
+            self.response({"id": "task-id", "status": "PENDING"}, {"Retry-After": "3"}),
+            self.response({"id": "task-id", "status": "SUCCEEDED", "consumed_credits": 20,
+                           "output": {"model_urls": {"glb": download}}}),
+            self.response(glb),
+        ])
+        snapshots = []
+
+        def urlopen(*_args, **_kwargs):
+            snapshots.append(read_json(self.attempt))
+            return next(responses)
+
         with patch.object(crank.meshy_geometry.time, "sleep") as sleep, \
-                patch.object(crank.meshy_geometry, "urlopen", side_effect=[
-                    self.response({"id": "task-id", "status": "PENDING"}, {"Retry-After": "3"}),
-                    self.response({"id": "task-id", "status": "SUCCEEDED",
-                                   "output": {"model_urls": {"glb": download}}}),
-                    self.response(glb),
-                ]) as http:
+                patch.object(crank.meshy_geometry, "urlopen", side_effect=urlopen) as http:
             self.run_geometry()
             self.run_geometry()
         sleep.assert_called_once_with(3)
@@ -124,7 +138,7 @@ class MeshyGeometryTests(unittest.TestCase):
         self.assertEqual("POST", submit.get_method())
         self.assertEqual("Bearer dummy-key", submit.get_header("Authorization"))
         payload = json.loads(submit.data)
-        self.assertEqual("latest", payload["ai_model"])
+        self.assertEqual("meshy-7.5", payload["ai_model"])
         self.assertIs(payload["should_texture"], False)
         self.assertNotIn("texture_model", payload)
         self.assertEqual(["glb"], payload["target_formats"])
@@ -144,6 +158,14 @@ class MeshyGeometryTests(unittest.TestCase):
         self.assertEqual(sha256_file(self.request), receipt["request_sha256"])
         self.assertEqual("task-id", receipt["task_id"])
         self.assertNotIn("signature=test", self.receipt.read_text(encoding="utf-8"))
+        self.assertEqual("running", snapshots[0]["status"])
+        self.assertNotIn("task_id", snapshots[0])
+        self.assertEqual("running", snapshots[1]["status"])
+        self.assertEqual("task-id", snapshots[1]["task_id"])
+        attempt = read_json(self.attempt)
+        self.assertEqual("succeeded", attempt["status"])
+        self.assertEqual(20, attempt["consumed_credits"])
+        self.assertEqual(receipt["request_sha256"], attempt["request_sha256"])
         self.assertTrue(crank.audit_workspace(self.job)["ok"])
         state = read_json(self.job / "state.json")["stages"]
         self.assertEqual("passed", state["generate_candidates"]["status"])
@@ -155,17 +177,117 @@ class MeshyGeometryTests(unittest.TestCase):
 
     def test_failed_task_preserves_attempt_without_resubmitting(self):
         with patch.object(crank.meshy_geometry, "urlopen", return_value=self.response(
-            {"id": "failed-id", "status": "FAILED"}
+            {"id": "failed-id", "status": "FAILED",
+             "task_error": {"message": "Reference could not be processed"}, "consumed_credits": 0}
         )) as http:
             with self.assertRaisesRegex(RuntimeError, "failed-id ended with FAILED"):
                 self.run_geometry()
             with self.assertRaisesRegex(ValueError, "attempt is partial"):
                 self.run_geometry()
         http.assert_called_once()
+        attempt = read_json(self.attempt)
+        self.assertEqual("failed", attempt["status"])
+        self.assertEqual("failed-id", attempt["task_id"])
+        self.assertEqual("Reference could not be processed", attempt["task_error"]["message"])
+        self.assertEqual(0, attempt["consumed_credits"])
         self.assertFalse(self.candidate.exists())
         self.assertFalse(self.receipt.exists())
         self.assertEqual("pending", read_json(self.job / "state.json")["stages"][
             "generate_candidates"]["status"])
+
+    def test_rejected_submit_is_recorded_and_can_be_corrected(self):
+        rejected = HTTPError("https://example.invalid", 401, "Unauthorized", {}, None)
+        with patch.object(crank.meshy_geometry, "urlopen", side_effect=[
+            rejected, self.response({"id": "accepted-id", "status": "FAILED"}),
+        ]) as http:
+            with self.assertRaisesRegex(RuntimeError, "HTTP 401"):
+                self.run_geometry()
+            attempt = read_json(self.attempt)
+            self.assertEqual("failed", attempt["status"])
+            self.assertIn("HTTP 401", attempt["failure"])
+            self.assertNotIn("task_id", attempt)
+            with self.assertRaisesRegex(RuntimeError, "accepted-id ended with FAILED"):
+                self.run_geometry()
+        self.assertEqual(["POST", "POST"], [call.args[0].get_method()
+                                           for call in http.call_args_list])
+
+    def test_ambiguous_submit_is_not_repeated(self):
+        with patch.object(crank.meshy_geometry, "urlopen", side_effect=RemoteDisconnected) as http:
+            with self.assertRaisesRegex(RuntimeError, "connection failed"):
+                self.run_geometry()
+            with self.assertRaisesRegex(ValueError, "cannot be resumed"):
+                self.run_geometry()
+        http.assert_called_once()
+        self.assertEqual("failed", read_json(self.attempt)["status"])
+
+    def test_interrupted_download_resumes_the_saved_task(self):
+        result = {"id": "task-id", "status": "SUCCEEDED", "consumed_credits": 20,
+                  "output": {"model_urls": {"glb": "https://example.invalid/model"}}}
+        with patch.object(crank.meshy_geometry, "urlopen", side_effect=[
+            self.response(result), RemoteDisconnected(), self.response(result), self.response(self.glb()),
+        ]) as http:
+            with self.assertRaisesRegex(RuntimeError, "download failed"):
+                self.run_geometry()
+            attempt = read_json(self.attempt)
+            self.assertEqual("failed", attempt["status"])
+            self.assertEqual("task-id", attempt["task_id"])
+            self.assertEqual(20, attempt["consumed_credits"])
+            self.run_geometry()
+        requests = [call.args[0] for call in http.call_args_list]
+        self.assertEqual(["POST", "GET", "GET", "GET"], [r.get_method() for r in requests])
+        self.assertTrue(requests[2].full_url.endswith("/tasks/task-id"))
+        self.assertEqual("succeeded", read_json(self.attempt)["status"])
+
+    def test_poll_recovers_from_rate_limit_server_and_connection_errors(self):
+        with patch.object(crank.meshy_geometry.time, "sleep") as sleep, \
+                patch.object(crank.meshy_geometry, "urlopen", side_effect=[
+                    self.response({"id": "task-id", "status": "PENDING"}),
+                    HTTPError("https://example.invalid", 429, "Too Many Requests",
+                              {"Retry-After": "11"}, None),
+                    HTTPError("https://example.invalid", 503, "Unavailable", {}, None),
+                    RemoteDisconnected(),
+                    self.response({"id": "task-id", "status": "FAILED"}),
+                ]) as http:
+            with self.assertRaisesRegex(RuntimeError, "task-id ended with FAILED"):
+                self.run_geometry()
+        self.assertEqual([5, 11, 4, 8], [call.args[0] for call in sleep.call_args_list])
+        self.assertEqual(["POST", "GET", "GET", "GET", "GET"],
+                         [call.args[0].get_method() for call in http.call_args_list])
+
+    def test_cli_model_changes_request_and_submission(self):
+        with patch("sys.argv", ["crank", "lantern", str(self.args.image)]):
+            self.assertEqual("meshy-7.5", crank.parse_args().meshy_model)
+        with patch("sys.argv", ["crank", "lantern", str(self.args.image),
+                                "--meshy-model", "meshy-7.1"]):
+            self.args.meshy_model = crank.parse_args().meshy_model
+        original_hash = sha256_file(self.request)
+        with self.assertRaisesRegex(ValueError, "different settings"):
+            crank.generation_request(self.args, self.job, self.intake)
+        self.request.unlink()
+        crank.generation_request(self.args, self.job, self.intake)
+        self.assertNotEqual(original_hash, sha256_file(self.request))
+        with patch.object(crank.meshy_geometry, "urlopen", side_effect=[
+            self.response({"id": "task-id", "status": "SUCCEEDED",
+                           "output": {"model_urls": {"glb": "https://example.invalid/model"}}}),
+            self.response(self.glb()),
+        ]) as http:
+            self.run_geometry()
+        self.assertEqual("meshy-7.1", json.loads(http.call_args_list[0].args[0].data)["ai_model"])
+        self.assertEqual("meshy-7.1", read_json(self.receipt)["parameters"]["ai_model"])
+
+    def test_recipe_describes_the_receipt_adapter_not_the_requested_adapter(self):
+        self.args.height = 0.55
+        self.args.height_reason = "Measured"
+        self.args.geometry_adapter = crank.HUNYUAN_ADAPTER
+        self.candidate.parent.mkdir(parents=True)
+        self.candidate.write_bytes(self.glb())
+        self.receipt.write_text('{"adapter":"meshy"}', encoding="utf-8")
+        recipe = crank.write_static_recipe(
+            self.args, self.job, self.intake, self.candidate, self.receipt, {}
+        )
+        source = read_json(recipe)["source"]
+        self.assertEqual("meshy", source["geometry_adapter"])
+        self.assertIn("Meshy", source["note"])
 
     def test_changed_workspace_image_is_never_uploaded(self):
         (self.job / self.intake["source"]["path"]).write_bytes(b"not-approved")
@@ -185,6 +307,18 @@ class MeshyGeometryTests(unittest.TestCase):
                 self.run_geometry()
         self.assertFalse(self.candidate.exists())
         self.assertFalse(self.receipt.exists())
+
+    def test_oversized_glb_without_content_length_is_not_retained(self):
+        glb = self.glb()
+        with patch.object(crank.meshy_geometry, "MAX_GLB_BYTES", len(glb) - 1), \
+                patch.object(crank.meshy_geometry, "urlopen", side_effect=[
+                    self.response({"id": "task-id", "status": "SUCCEEDED",
+                                   "output": {"model_urls": {"glb": "https://example.invalid/model"}}}),
+                    self.response(glb),
+                ]):
+            with self.assertRaisesRegex(RuntimeError, "exceeds the size limit"):
+                self.run_geometry()
+        self.assertEqual([self.attempt], list(self.candidate.parent.iterdir()))
 
 
 if __name__ == "__main__":

@@ -9668,3 +9668,10 @@ oak, which may run one way. Those already-made models are listed in
 image to Meshy API v2 for an untextured GLB and records the task ID and
 hash-bound receipt. Hunyuan3D remains the default. The new route stops at the
 same human modeling gate; no production authority or downstream route changed.
+
+## 2026-12-10 — Resume Meshy geometry retrieval
+
+Meshy geometry defaults to `meshy-7.5`; `--meshy-model` is bound into the
+request hash. `attempt.json` records the task ID before polling so interrupted
+retrieval can resume without new inference. Polling retries transient errors,
+and downloads are capped at 256 MiB before promotion.

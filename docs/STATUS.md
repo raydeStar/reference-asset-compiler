@@ -17,7 +17,9 @@ truthfully reports 0 of 7 assets ready.
 
 `crank_from_image.py --geometry-adapter meshy` acquires an untextured
 single-image candidate through Meshy API v2. Local Hunyuan3D remains the
-default. The candidate still needs fixed-view modeling approval; no asset
+default. Meshy pins `meshy-7.5` unless overridden and records the remote
+task ID in `attempt.json` so interrupted retrieval can resume. The candidate
+still needs fixed-view modeling approval; no asset
 authority, texturing, or rigging route changed.
 
 ### Section paint reuse on revisions

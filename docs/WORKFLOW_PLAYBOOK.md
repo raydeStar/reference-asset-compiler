@@ -65,16 +65,30 @@ With `MESHY_API_KEY` set in the environment, pass `--geometry-adapter meshy`
 to `scripts/crank_from_image.py` for a new asset ID and keep that flag when
 resuming. This uploads the immutable intake image (PNG, JPEG, or WebP, up to
 20 MB) to [Meshy API v2](https://docs.meshy.ai/api/v2/image-to-3d). The request
-uses `latest` for a mesh-only GLB and consumes API credits. The local Hunyuan
+uses `meshy-7.5` by default for a mesh-only GLB and consumes API credits. To
+choose another model, pass `--meshy-model`; keep the same model when resuming
+an attempt. The local Hunyuan
 generation flags (`--seed`, `--steps`, `--octree-resolution`, `--chunks`)
 do not apply. `--prepare-only` writes the request without uploading the image
 or using credits.
 
-The attempt retains `candidate.glb` and `candidate-receipt.json` under
+Under the [Meshy terms](https://www.meshy.ai/terms-of-use), paid plans generally
+own private outputs, subject to the rights to the reference image; Free plan
+outputs are licensed under CC BY 4.0. Meshy may use anonymized non-Enterprise
+data (including API uploads) for training; Enterprise data is excluded.
+Download API outputs within [3 days](https://docs.meshy.ai/en/api/v2/asset-retention)
+unless your plan retains them longer.
+
+The attempt retains `attempt.json`, and on success, `candidate.glb` and
+`candidate-receipt.json` under
 `work/<asset>/candidates/meshy-single-attempt001/`. The receipt binds the
 image, request, GLB and remote task ID. A retained candidate can be reused
-without another API call. Failed or interrupted attempts are not retried
-automatically; check the reported task ID before choosing a new `--attempt`.
+without another API call. If polling or downloading stops, rerun the same
+attempt to retrieve the saved task rather than submit a new one. If Meshy
+explicitly rejects the request (for example, a bad API key), correct the
+problem and rerun. If the submit outcome is unclear and no task ID was saved,
+check your Meshy tasks before choosing a new `--attempt`. Failed inference is
+never retried automatically.
 No local GPU is required for Meshy acquisition. The fixed-view modeling gate
 and local texturing and rigging routes are unchanged.
 

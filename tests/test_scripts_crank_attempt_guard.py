@@ -53,6 +53,13 @@ class AttemptGuardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             crank.require_ledgered_attempt(self.args, self.job)
 
+    def test_meshy_attempt_guard_does_not_mention_a_seed(self):
+        self.ledger("passed", [CANDIDATE])
+        self.args.geometry_adapter = "meshy"
+        self.args.attempt = 2
+        with self.assertRaisesRegex(ValueError, "--attempt 2 can never be ledgered"):
+            crank.require_ledgered_attempt(self.args, self.job)
+
     def test_main_exits_two_on_the_guard(self):
         self.ledger("passed", [CANDIDATE])
         image = self.job / "primary.png"
