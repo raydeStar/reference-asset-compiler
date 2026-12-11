@@ -70,6 +70,15 @@
       "policy": "candidate_only_until_fixed_view_approval"
     },
     {
+      "id": "meshy",
+      "role": "geometry",
+      "supports_asset_kinds": ["static_prop", "humanoid", "mascot"],
+      "outputs": ["high_resolution_mesh"],
+      "runtime": "external",
+      "official_source": "https://docs.meshy.ai/api/v2/image-to-3d",
+      "policy": "candidate_only_until_fixed_view_modeling_approval"
+    },
+    {
       "id": "anigen",
       "role": "articulation",
       "supports_asset_kinds": [

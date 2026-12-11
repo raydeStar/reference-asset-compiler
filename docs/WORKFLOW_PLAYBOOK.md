@@ -59,6 +59,42 @@ failure. A successful run emits `candidate.glb`, the upstream generation
 report, an attempt receipt, and a ledger-compatible candidate receipt. That is
 still only an AI geometry candidate; stop for fixed-view modeling review.
 
+### Optional: Meshy single-image geometry
+
+With `MESHY_API_KEY` set in the environment, pass `--geometry-adapter meshy`
+to `scripts/crank_from_image.py` for a new asset ID and keep that flag when
+resuming. This uploads the immutable intake image (PNG, JPEG, or WebP, up to
+20 MB) to [Meshy API v2](https://docs.meshy.ai/api/v2/image-to-3d). The request
+uses `meshy-7.5` by default for a mesh-only GLB and consumes API credits. To
+choose another pinned model, pass `--meshy-model` (floating aliases such as
+`latest` and `*-latest` are rejected so receipts stay reproducible); keep the
+same model when resuming an attempt. The local Hunyuan
+generation flags (`--seed`, `--steps`, `--octree-resolution`, `--chunks`)
+do not apply. `--prepare-only` writes the request without uploading the image
+or using credits.
+
+Under the [Meshy terms](https://www.meshy.ai/terms-of-use), paid plans generally
+own private outputs, subject to the rights to the reference image; Free plan
+outputs are licensed under CC BY 4.0. Meshy may use inputs and outputs from
+non-Enterprise customers, including API uploads, to train and improve its
+services unless an Enterprise order says otherwise; you can opt out by emailing
+`support@meshy.ai`.
+Download API outputs within [3 days](https://docs.meshy.ai/en/api/v2/asset-retention)
+unless your plan retains them longer.
+
+The attempt retains `attempt.json`, and on success, `candidate.glb` and
+`candidate-receipt.json` under
+`work/<asset>/candidates/meshy-single-attempt001/`. The receipt binds the
+image, request, GLB and remote task ID. A retained candidate can be reused
+without another API call. If polling or downloading stops, rerun the same
+attempt to retrieve the saved task rather than submit a new one. If Meshy
+explicitly rejects the request (for example, a bad API key), correct the
+problem and rerun. If the submit outcome is unclear and no task ID was saved,
+check your Meshy tasks before choosing a new `--attempt`. Failed inference is
+never retried automatically.
+No local GPU is required for Meshy acquisition. The fixed-view modeling gate
+and local texturing and rigging routes are unchanged.
+
 ### Historical ComfyUI path
 
 Import `workflows/geometry/comfyui/hy3d_final_cut.json`. It is the original

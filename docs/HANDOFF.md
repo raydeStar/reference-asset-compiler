@@ -9661,3 +9661,17 @@ walls, the CT-01.1-B and CT-01.1-C slate side pictures (smeared to the eye
 too), and the CT-08.2-B deck boards, the CT-04.3-C fascia and the CT-07.1-A
 oak, which may run one way. Those already-made models are listed in
 `AGENT_TASKS.md`; none was changed.
+
+## 2026-12-07 — Optional Meshy image-to-geometry candidate
+
+`crank_from_image.py --geometry-adapter meshy` submits the immutable intake
+image to Meshy API v2 for an untextured GLB and records the task ID and
+hash-bound receipt. Hunyuan3D remains the default. The new route stops at the
+same human modeling gate; no production authority or downstream route changed.
+
+## 2026-12-10 — Resume Meshy geometry retrieval
+
+Meshy geometry defaults to `meshy-7.5`; `--meshy-model` is bound into the
+request hash. `attempt.json` records the task ID before polling so interrupted
+retrieval can resume without new inference. Polling retries transient errors,
+and downloads are capped at 256 MiB before promotion.
