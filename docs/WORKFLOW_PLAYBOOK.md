@@ -66,16 +66,19 @@ to `scripts/crank_from_image.py` for a new asset ID and keep that flag when
 resuming. This uploads the immutable intake image (PNG, JPEG, or WebP, up to
 20 MB) to [Meshy API v2](https://docs.meshy.ai/api/v2/image-to-3d). The request
 uses `meshy-7.5` by default for a mesh-only GLB and consumes API credits. To
-choose another model, pass `--meshy-model`; keep the same model when resuming
-an attempt. The local Hunyuan
+choose another pinned model, pass `--meshy-model` (floating aliases such as
+`latest` and `*-latest` are rejected so receipts stay reproducible); keep the
+same model when resuming an attempt. The local Hunyuan
 generation flags (`--seed`, `--steps`, `--octree-resolution`, `--chunks`)
 do not apply. `--prepare-only` writes the request without uploading the image
 or using credits.
 
 Under the [Meshy terms](https://www.meshy.ai/terms-of-use), paid plans generally
 own private outputs, subject to the rights to the reference image; Free plan
-outputs are licensed under CC BY 4.0. Meshy may use anonymized non-Enterprise
-data (including API uploads) for training; Enterprise data is excluded.
+outputs are licensed under CC BY 4.0. Meshy may use inputs and outputs from
+non-Enterprise customers, including API uploads, to train and improve its
+services unless an Enterprise order says otherwise; you can opt out by emailing
+`support@meshy.ai`.
 Download API outputs within [3 days](https://docs.meshy.ai/en/api/v2/asset-retention)
 unless your plan retains them longer.
 

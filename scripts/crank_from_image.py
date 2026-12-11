@@ -226,7 +226,7 @@ def generation_request(
         payload["schema"] = "reference-asset-compiler.meshy-geometry-request.v1"
         payload["parameters"] = {
             **meshy_geometry.PARAMETERS,
-            "ai_model": args.meshy_model,
+            "ai_model": meshy_geometry.validate_model(args.meshy_model),
         }
     encoded = json.dumps(payload, indent=2) + "\n"
     request.parent.mkdir(parents=True, exist_ok=True)

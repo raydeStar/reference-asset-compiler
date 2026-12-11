@@ -208,6 +208,10 @@ class MeshyGeometryTests(unittest.TestCase):
             self.assertNotIn("task_id", attempt)
             with self.assertRaisesRegex(RuntimeError, "accepted-id ended with FAILED"):
                 self.run_geometry()
+            attempt = read_json(self.attempt)
+            self.assertEqual(1, len(attempt["prior_rejections"]))
+            self.assertIn("HTTP 401", attempt["prior_rejections"][0]["failure"])
+            self.assertIn("accepted-id ended with FAILED", attempt["failure"])
         self.assertEqual(["POST", "POST"], [call.args[0].get_method()
                                            for call in http.call_args_list])
 
@@ -274,6 +278,12 @@ class MeshyGeometryTests(unittest.TestCase):
             self.run_geometry()
         self.assertEqual("meshy-7.1", json.loads(http.call_args_list[0].args[0].data)["ai_model"])
         self.assertEqual("meshy-7.1", read_json(self.receipt)["parameters"]["ai_model"])
+
+    def test_cli_model_rejects_floating_latest_aliases(self):
+        for alias in ("latest", "meshy-7-latest", " "):
+            self.args.meshy_model = alias
+            with self.assertRaisesRegex(ValueError, "pinned version"):
+                crank.generation_request(self.args, self.job, self.intake)
 
     def test_recipe_describes_the_receipt_adapter_not_the_requested_adapter(self):
         self.args.height = 0.55

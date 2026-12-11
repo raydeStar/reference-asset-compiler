@@ -48,6 +48,15 @@ class RejectedAPIRequest(RuntimeError):
     pass
 
 
+def validate_model(model: str) -> str:
+    cleaned = model.strip() if isinstance(model, str) else ""
+    if not cleaned or cleaned == "latest" or cleaned.endswith("-latest"):
+        raise ValueError(
+            "Meshy model must be a pinned version, not an alias like 'latest'"
+        )
+    return cleaned
+
+
 def retry_after_seconds(value: str) -> int | None:
     return max(1, int(value)) if value.isascii() and value.isdecimal() else None
 
@@ -169,7 +178,14 @@ def run_candidate(
     if not key:
         raise ValueError("set MESHY_API_KEY to use Meshy geometry")
     if not task_id:
+        validate_model(parameters.get("ai_model", ""))
         payload = {**parameters, "image_url": image_data(source, source_hash)}
+        prior_rejections = list(attempt.get("prior_rejections", []))
+        if attempt.get("submit_rejected") is True and attempt.get("failure"):
+            prior_rejections.append({
+                "failed_at": attempt.get("completed_at"),
+                "failure": attempt["failure"],
+            })
         if not attempt:
             candidate.parent.mkdir(parents=True, exist_ok=False)
         attempt = {
@@ -177,6 +193,8 @@ def run_candidate(
             "started_at": datetime.now(timezone.utc).isoformat(),
             "request_sha256": request_hash,
         }
+        if prior_rejections:
+            attempt["prior_rejections"] = prior_rejections
     attempt.pop("completed_at", None)
     attempt.pop("failure", None)
     attempt.pop("submit_rejected", None)
