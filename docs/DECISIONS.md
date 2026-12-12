@@ -3778,3 +3778,16 @@ view showed cabinet paint on the underside of the braided loaf, already
 present in the original. The optional measured display bounds recover
 missed returns only inside the clear shelf footprint and report their
 count separately. Keep the original labels for comparison.
+
+The bread shelf and the side rail have different pitches. Extending the
+shelf plane into the end wood turned vertical grain sideways in the middle
+of the panel. For inset boards use measured depth and the actual underside
+of the raised rail. Follow each member in stock coordinates, shared by
+colour, roughness and normal detail. Check both ends and the cut lip under
+raking light. Replaying from the source avoids a second JPEG generation.
+
+The lower counter panel showed two narrow horizontal lines in both
+the source paint and the hybrid finish. There was no matching step in
+geometry, normal or occlusion. Repair the affected colour before layering
+grain, using clean samples along the same vertical fibres. Check for real
+crosspieces before selecting a panel. Keep the source and a matched view.

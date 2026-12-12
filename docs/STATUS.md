@@ -25,8 +25,10 @@ Human visual acceptance remains separate.
 [`hybrid-finish`](HYBRID_FINISH.md) layers measured wear on existing opaque
 props. Trials cover grain and grip wear, canvas dye, enamel on cast iron
 and a labelled bakery display sharing one paint atlas. They retain the
-geometry and occlusion. Visual acceptance and
-in-engine performance remain open.
+geometry and occlusion. Optional `end_joinery` settings separate the inset
+staves, sloped rails and cut lip from the bakery shelf. Measured
+`stave_panels_m` can repair transverse paint streaks on upright wood.
+Visual acceptance and in-engine performance remain open.
 
 ### Optional Meshy geometry acquisition
 

@@ -101,6 +101,46 @@ where it rises from the wood. Measure both offsets as positive distances.
 {"slope":0.235,"deck_m":0.846,"half_width_m":0.892,"back_m":0.32,"bottom_rail_m":0.204,"lintel_m":0.634,"lip_m":0.784,"back_height_m":1.082,"mark_m":0.501,"strap_m":[0.341,0.352,0.369]}
 ```
 
+For an inset end panel with a sloped rail, put this optional member under
+`settings`. Omit it to replay a previous shelf-based finish.
+
+```json
+{"end_joinery":{"inner_m":0.926,"outer_m":0.951,"toe_m":0.277,"front_m":0.388,"bend_m":-0.064,"heel_m":0.923,"pitch":0.36,"round_m":0.026,"rail_rgb":[151,89,34],"post_m":0.857,"cap_m":1.026}}
+```
+
+Measure the absolute X interval enclosing the recessed staves (`inner_m`
+to `outer_m`) on both ends. At `bend_m` along Y the rail underside turns
+from its flat height `heel_m` to a fall of `pitch` metres per metre. Fit
+`round_m` to the transition. Measure `toe_m` and `front_m` at the back
+and front of the projecting lip. `post_m` is the absolute X at the inner
+edge of a rear upright. `cap_m` is where that upright meets the cap in Z.
+Sample dry trim for `rail_rgb` (0–255).
+Check both ends straight on and the lip obliquely. Look for a single
+direction in colour, roughness and relief through the bend, vertical fibres
+up to the shadow under the rail, and curved growth rings on the cut lip.
+
+If a horizontal line crosses several upright staves, compare the base colour,
+normal, occlusion and mesh at that height. For a mark in the original paint
+only, an `ironbound-counter` recipe can restrict the repair to measured
+panels using this optional setting.
+
+```json
+{"stave_panels_m":[["x",-0.94,-0.307,0.277,0.226,0.438]]}
+```
+
+Each row gives the depth axis, signed depth, horizontal limits on the other
+axis and Z limits in local metres. The depth tolerance is 3 mm. Keep the
+rectangles separate and clear of lettering, trim and real horizontal joints.
+Use flat panels at least 24 mm in both directions with area up to 1.5 m².
+The stage detects narrow changes shared across 26 mm of wood. It borrows
+colour along each vertical fibre before applying fresh grain and relief.
+If closely spaced lines cover the available neighbours, it uses the local
+average along the same fibre.
+It excludes the labelled second material and cool hardware. Check
+`repaired_stave_texels` in recipe order and compare the same close views
+for remaining lines, lost vertical joints and new blur. Omit this setting
+for unstreaked stock or when a mark first appears in another channel.
+
 Add this example as the top-level `part` member in that recipe. The two
 paths are relative to the recipe. Use the actual source GLB from labelling
 and its archive. Enter the SHA-256 of the reference picture used then.

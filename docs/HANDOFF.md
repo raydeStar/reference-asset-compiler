@@ -9720,3 +9720,14 @@ count and maximum corner error. Check the shelf under the loaves and the
 iron-to-wood boundary in close-up. The two profiles share one material.
 At shelf height check for missing crust on the low sides of the bread.
 When extending from the measured shelf, inspect the additional face count.
+
+### 2026-12-12 · Grain at counter ends
+
+Use the optional `end_joinery` settings in [hybrid-finish](HYBRID_FINISH.md)
+for the two inset sides. Measure at both ends before reusing a recipe on
+another counter. Compare from the same low side cameras and a close view
+across the lip. The earlier recipe remains reproducible for comparison.
+Optional `stave_panels_m` addresses original paint streaks on measured
+upright wood only. Check the lower boards from both ends and the rear
+inset against the original under the same light. The stage records the
+number of changed colour texels per panel before procedural shading.

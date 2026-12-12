@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image
 
 from compress_textures import read_glb, write_glb
-from hybrid_bakery import baked_goods, bread_returns, ironbound_counter
+from hybrid_bakery import baked_goods, bread_returns, ironbound_counter, repair_panels
 from hybrid_surfaces import PROFILES as STOCK_PROFILES, Fields
 from prune_glb_payload import prune
 from surface_atlas import raster, read_image, triangles, unit
@@ -195,6 +195,13 @@ def shade(doc, binary, blob, index, cfg, fields, selected_faces):
     count = int(np.count_nonzero(hit >= 0))
     if not count or chart.sum() * size * size / 2 > count * 1.015 + 8:
         raise ValueError("Check for empty or overlapping UV charts before finishing")
+    repairs = []
+    if "stave_panels_m" in cfg["settings"]:
+        if cfg["profile"] != "ironbound-counter":
+            raise ValueError("Stave repair requires the ironbound counter profile")
+        repairs = repair_panels(
+            rgb, hit, bary, pos, selected_faces, cfg["settings"]["stave_panels_m"]
+        )
     rm = np.zeros_like(rgb)
     height = np.zeros(hit.shape, "f")
     shader = PROFILES[cfg["profile"]]
@@ -258,6 +265,7 @@ def shade(doc, binary, blob, index, cfg, fields, selected_faces):
         triangles=len(pos),
         covered_texels=count,
         extra_part_faces=added,
+        repaired_stave_texels=repairs,
     )
 
 

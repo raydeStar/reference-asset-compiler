@@ -1,5 +1,6 @@
 """A dry market counter. Geometry and flour-dusted stock share one acquired atlas."""
 
+import cv2
 import numpy as np
 
 from hybrid_surfaces import ramp, tint
@@ -31,6 +32,120 @@ def wheat_mark(x, z, surface):
     lines *= ramp(0.125, 0.141, X) * ramp(0.32, 0.272, X)
     lozenge = ramp(1.1, 0.9, abs(X - 0.332) / 0.016 + abs(Z) / 0.012)
     return np.maximum(np.maximum(ear, stamp), np.maximum(lines, lozenge))
+
+
+def clean_staves(colors, across, up, width, height):
+    """Find transverse paint streaks in stock space. Borrow only along the grain."""
+    # Half-millimetre cells keep separate boards separate even across UV cuts.
+    w, h = int(np.ceil(width * 2000)), int(np.ceil(height * 2000))
+    if min(w, h) < 48 or w * h > 6000000:
+        raise ValueError("Use at least 24 mm per side and at most 1.5 square metres per panel")
+    row = np.clip((up * 2000).astype(int), 0, h - 1)
+    col = np.clip((across * 2000).astype(int), 0, w - 1)
+    field = np.zeros((h, w, 4), "f")
+    np.add.at(field, (row, col), np.column_stack((colors, np.ones(len(row), "f"))))
+    # Look for an abrupt change shared across 26 mm. A vertical joint has
+    # no such change. Weight by coverage so gaps in an island don't read black.
+    band = cv2.boxFilter(field, -1, (53, 1), normalize=False, borderType=cv2.BORDER_CONSTANT)
+    trend = cv2.GaussianBlur(band, (1, 33), 1, sigmaY=5)
+
+    def value(sums):
+        return sums[:, :, :3].mean(axis=2) / np.maximum(sums[:, :, 3], 1e-6)
+
+    signal = abs(value(band) - value(trend))
+    stripe = ramp(1.8, 5.0, signal) * (band[:, :, 3] >= 8)
+    stripe = cv2.dilate(stripe, np.ones((7, 5), "u1"))
+    stripe = cv2.GaussianBlur(stripe, (7, 5), 1)
+    # The original pixels are still available here. Reject the line and
+    # its bright rim as donors. Never average colour across board joints.
+    donor = field * (1 - stripe[:, :, None]) ** 2
+    along = cv2.GaussianBlur(donor, (1, 65), 1, sigmaY=11, borderType=cv2.BORDER_CONSTANT)
+    sample = along[row, col]
+    confidence = ramp(0.008, 0.060, sample[:, 3])
+    guide = sample[:, :3] / np.maximum(sample[:, 3:], 1e-6)
+    # Closely spaced streaks can leave no clean neighbour in the window.
+    # In that case use the low-frequency colour of the same fibre.
+    low = cv2.GaussianBlur(field, (1, 65), 1, sigmaY=11, borderType=cv2.BORDER_CONSTANT)[row, col]
+    average = low[:, :3] / np.maximum(low[:, 3:], 1e-6)
+    return tint(colors, tint(average, guide, confidence), stripe[row, col])
+
+
+def repair_panels(rgb, hit, bary, pos, selected, panels):
+    """Limit source-paint repair to measured upright wood before adding relief."""
+    changed = []
+    for axis, depth, start, stop, low, high in panels:
+        if axis not in ("x", "y") or not np.isfinite([depth, start, stop, low, high]).all():
+            raise ValueError("Supply x or y and finite panel bounds in metres")
+        a = 0 if axis == "x" else 1
+        lower = np.array([depth - 0.003, start, low])
+        upper = np.array([depth + 0.003, stop, high])
+        ordered = pos[:, :, [a, 1 - a, 2]]
+        candidate = ((ordered.min(1) <= upper) & (ordered.max(1) >= lower)).all(1)
+        if selected is not None:
+            candidate &= ~selected
+        yy, xx = np.nonzero(np.r_[candidate, False][hit])
+        b = bary[yy, xx]
+        xyz = np.einsum("ij,ijk->ik", np.c_[1 - b.sum(1), b], ordered[hit[yy, xx]])
+        valid = ((xyz >= lower) & (xyz < upper)).all(1)
+        yy, xx, xyz = yy[valid], xx[valid], xyz[valid]
+        color = rgb[yy, xx].astype("f")
+        wood = color[:, 0] - color[:, 2] > 0.73 * color[:, 0]
+        if not wood.any():
+            raise ValueError("No upright wood sampled within panel bounds")
+        result = clean_staves(
+            color[wood], xyz[wood, 1] - start, xyz[wood, 2] - low, stop - start, high - low
+        )
+        result = np.rint(result).clip(0, 255).astype("u1")
+        changed.append(int(np.count_nonzero((result != color[wood]).any(1))))
+        rgb[yy[wood], xx[wood]] = result
+    return changed
+
+
+def end_joinery(point, source, iron, u, v, s):
+    """Follow the panel, raised rail and cut end of the lip in stock space."""
+    x, y, z = point
+    j = s["end_joinery"]
+    # The shelf takes the loaves, not the measure of the joiner's saw.
+    side = (abs(x) > s["half_width_m"]) & (z > s["lintel_m"]) & (iron < 0.5)
+    d = y - j["bend_m"]
+    drop = j["pitch"] * 0.5 * (d + np.hypot(d, j["round_m"]))
+    underside = j["heel_m"] - drop
+    inset = (
+        side
+        & (abs(x) >= j["inner_m"])
+        & (abs(x) < j["outer_m"])
+        & (y > -s["back_m"])
+        & (y < j["toe_m"])
+        & (z < underside + 0.010)
+    )
+    u[inset] = z[inset]
+    v[inset] = y[inset] + 0.34 * x[inset]
+
+    # Carry the front board around its bevel. The ring arcs on a cut end
+    # meet the long grain tangentially, without a face-normal switch.
+    cap = side & (y >= j["toe_m"]) & (z <= s["lip_m"] + 0.009) & (z > s["lip_m"] - 0.078)
+    along = np.minimum(y[cap] - j["front_m"], 0)
+    u[cap] = x[cap] + np.sign(x[cap]) * along
+    v[cap] = (
+        s["lintel_m"]
+        + np.hypot(along, z[cap] - s["lintel_m"])
+        + 0.27 * np.maximum(y[cap], j["front_m"])
+    )
+    rail = side & ~inset & ~cap & (y > -s["back_m"]) & (y < j["front_m"]) & (z >= underside - 0.015)
+    u[rail] = y[rail]
+    v[rail] = z[rail] + drop[rail] + 0.34 * x[rail]
+    # Subdue the first paint's transverse lines on the curved moulding only.
+    stock = source.copy()
+    stock[rail] = 0.26 * source[rail] + 0.74 * np.asarray(j["rail_rgb"], "f")
+    # The rear upright spans the nominal boundary between end and back.
+    # Stop the vertical grain at the projecting cap, not midway up the post.
+    post = (
+        (abs(x) >= j["post_m"]) & (y < -s["back_m"]) & (z > 0.756) & (z < j["cap_m"]) & (iron < 0.5)
+    )
+    u[post] = z[post]
+    v[post] = x[post] + 0.27 * y[post]
+    stock[post] = 0.45 * source[post] + 0.55 * np.asarray(j["rail_rgb"], "f")
+    return u, v, stock
 
 
 def ironbound_counter(noise, point, direction, source, s):
@@ -65,6 +180,9 @@ def ironbound_counter(noise, point, direction, source, s):
     u = np.where(upright, z, across)
     v = np.where(upright, across, np.where(top > 0.3, y * 1.034, z))
     v = v + np.where(end, x * 0.34, y * 0.27)
+    stock = source
+    if "end_joinery" in s:
+        u, v, stock = end_joinery(point, source, iron, u, v, s)
     wash = noise(5 * u, 14 * v)
     grain = v + 0.005 * wash + 0.0011 * noise(16 * u, 23 * v)
     curl = noise(5 * u, 121 * grain)
@@ -81,7 +199,7 @@ def ironbound_counter(noise, point, direction, source, s):
         - 0.102 * ring
         - 0.31 * vessel
     )
-    wood = source * np.asarray([0.97, 0.94, 1.1], "f") * tone[:, None]
+    wood = stock * np.asarray([0.97, 0.94, 1.1], "f") * tone[:, None]
     wood += np.asarray([6, 4, 3], "f")
     grain_height = 0.056 * curl + 0.064 * fibre - 0.062 * ring - 0.085 * vessel + 0.021 * pits
     # Flour settles on the horizontal shelf. A clear patch is swept out toward the customer.
