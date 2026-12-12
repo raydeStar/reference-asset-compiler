@@ -3759,3 +3759,16 @@ On Windows, OpenCV 5 returned a single value for distant tile offsets
 even with wrap enabled. Fold outlying coordinates into the tile before
 sampling. The regression compares the same detailed field thousands of
 texels apart, including a negative offset.
+
+The bakery display packs the bread and the counter into a single material.
+Use saved triangle labels for that boundary. Some exporters split vertices
+at hard edges. Verify the original label archive against its own mesh, then
+compare every ordered triangle corner to the target, with exact UVs and a
+one-micrometre tolerance on each position coordinate. Reject reordered faces.
+A strip with no seeded loaf must skip the empty OpenCV lookup.
+
+Color alone misclassified warm areas on the display strap and cool contact
+edges on the wooden shelf. The counter profile also tests the measured raised
+strap and shelf plane. Check both regions against the unmodified source under
+the same light. Use a softer, two-scale distribution for powder on boards.
+Isolated bright flecks at this scale read as coarse salt.

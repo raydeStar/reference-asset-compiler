@@ -9702,7 +9702,7 @@ The owner decides whether to accept the appearance in Framewright.
 ## 2026-12-12 — CPU material variants for painted props
 
 The optional [hybrid-finish stage](HYBRID_FINISH.md) uses measured stock
-and seeded fields for three finish studies. The input consists of a
+and seeded fields for four finish studies. The input consists of a
 painted GLB and a recipe bound to its digest. The existing normals receive
 fine slopes, while the original occlusion maps remain available even when
 shared with roughness. Inputs, variants and reopened Blender review copies
@@ -9713,3 +9713,8 @@ maps, distant sampling and the strip boundary. The first timber study had
 an inner-face grain break and the first enamel study had diagonal
 streaks. Check both details in matched views before accepting any new
 variant. Human review and runtime testing are separate.
+
+On the counter, keep the original label-parts archive with the GLB that
+was labelled. Verify the reference digest and inspect the recorded face
+count and maximum corner error. Check the shelf under the loaves and the
+iron-to-wood boundary in close-up. The two profiles share one material.

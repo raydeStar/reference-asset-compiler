@@ -23,8 +23,9 @@ Human visual acceptance remains separate.
 ### Optional CPU material variants
 
 [`hybrid-finish`](HYBRID_FINISH.md) layers measured wear on existing opaque
-props. Three trials cover grain and grip wear, canvas dye, and enamel on
-cast iron. They retain the geometry and occlusion. Visual acceptance and
+props. Trials cover grain and grip wear, canvas dye, enamel on cast iron
+and a labelled bakery display sharing one paint atlas. They retain the
+geometry and occlusion. Visual acceptance and
 in-engine performance remain open.
 
 ### Optional Meshy geometry acquisition

@@ -13,9 +13,10 @@ from test_material_sweep import swatch
 pytest.importorskip("cv2")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from compress_textures import read_glb, write_glb  # noqa: E402
-from hybrid_finish import encoded_channel, finish, halo  # noqa: E402
-from hybrid_surfaces import Fields, PROFILES  # noqa: E402
-from surface_atlas import read_image  # noqa: E402
+from hybrid_finish import PROFILES, encoded_channel, finish, halo, part_faces  # noqa: E402
+from hybrid_surfaces import Fields  # noqa: E402
+from label_parts import mesh_from_glb, mesh_sha256  # noqa: E402
+from surface_atlas import accessor, read_image  # noqa: E402
 
 
 WOOD = dict(
@@ -78,6 +79,119 @@ def painted(tmp_path):
         materials={"0": "Hand-painted"},
     )
     return source, cfg
+
+
+COUNTER = {
+    "slope": 0.235,
+    "deck_m": 0.846,
+    "half_width_m": 0.892,
+    "back_m": 0.32,
+    "bottom_rail_m": 0.204,
+    "lintel_m": 0.634,
+    "lip_m": 0.784,
+    "back_height_m": 1.082,
+    "mark_m": 0.501,
+    "strap_m": [0.341, 0.352, 0.369],
+}
+BREAD = {
+    "slope": 0.235,
+    "deck_m": 0.846,
+    "dividers_m": [-0.459, 0.017, 0.489],
+    "boule_m": [-0.677, 0.095],
+    "seeded_m": [0.27, 0.106],
+}
+
+
+def test_warm_strap_and_cool_shelf_have_the_right_metal_response():
+    # Same brown across the proud front and rear straps and a recessed stave.
+    # The cool glint under a loaf should remain wood.
+    p = np.array(
+        [[0.21, 0.362, 0.341], [0.21, -0.379, 0.342], [0.21, 0.348, 0.341], [0.21, 0.10, 0.824]],
+        "f",
+    ).T
+    n = np.array([[0, 1, 0], [0, -1, 0], [0, 1, 0], [0, 0, 1]], "f").T
+    source = np.asarray([[111, 64, 21]] * 3 + [[85, 71, 63]], "f")
+    _, _, metal, _ = PROFILES["ironbound-counter"](Fields(52), p, n, source, COUNTER)
+    assert (metal[:2] > 0.7).all()
+    np.testing.assert_array_equal(metal[2:], 0)
+
+
+def labelled(tmp_path):
+    source, cfg = painted(tmp_path)
+    doc, binary = read_glb(source.read_bytes())
+    doc["materials"] = doc["materials"][:1]
+    prims = doc["meshes"][0]["primitives"]
+    prims.pop()
+    raw = write_glb(doc, binary)
+    source.write_bytes(raw)
+    label_file = tmp_path / "part.npz"
+    np.savez(
+        label_file,
+        faces=np.array([0, 1], dtype="u1"),
+        names=np.array(["trim", "display bread"]),
+        reference_sha256="a" * 64,
+        mesh_sha256=mesh_sha256(*mesh_from_glb(doc, binary)),
+    )
+    cfg.update(
+        source_sha256=hashlib.sha256(raw).hexdigest(), profile="ironbound-counter", settings=COUNTER
+    )
+    cfg["part"] = dict(
+        name="display bread",
+        profile="baked-goods",
+        settings=BREAD,
+        labels=label_file.name,
+        labels_sha256=hashlib.sha256(label_file.read_bytes()).hexdigest(),
+        source=source.name,
+        source_sha256=cfg["source_sha256"],
+        reference_sha256="a" * 64,
+    )
+    return source, cfg
+
+
+def test_one_paint_slot_two_finishes_and_no_seeded_crown_in_strip(tmp_path):
+    source, cfg = labelled(tmp_path)
+    recipe = tmp_path / "recipe.json"
+    recipe.write_text(json.dumps(cfg))
+    output = tmp_path / "mix.glb"
+    proof = finish(source, output, tmp_path / "mix.json", recipe)
+    assert proof["part"]["faces"] == 1 and proof["part"]["max_position_error_m"] == 0
+    assert proof["part"]["ordered_uv_exact"]
+
+    def roughness(path):
+        doc, binary = read_glb(path.read_bytes())
+        slot = doc["materials"][0]["pbrMetallicRoughness"]["metallicRoughnessTexture"]
+        return np.asarray(read_image(doc, binary, slot))[:, :, 1].astype("f")
+
+    del cfg["part"]
+    recipe.write_text(json.dumps(cfg))
+    control = tmp_path / "wood.glb"
+    finish(source, control, tmp_path / "wood.json", recipe)
+    delta = roughness(output) - roughness(control)
+    # UVs run from bottom left to top right. Stay clear of JPEG blocks on that diagonal.
+    assert np.max(abs(delta[-16:, -16:])) == 0
+    assert np.mean(delta[:16, :16]) > 10
+
+
+@pytest.mark.parametrize(
+    "field,expected",
+    [
+        ("reference_sha256", "another reference"),
+        ("labels_sha256", "have changed"),
+        ("POSITION", "one micrometre"),
+        ("TEXCOORD_0", "UV corners"),
+    ],
+)
+def test_refuse_unrelated_label_map(tmp_path, field, expected):
+    source, cfg = labelled(tmp_path)
+    doc, binary = read_glb(source.read_bytes())
+    binary = bytearray(binary)
+    attrs = doc["meshes"][0]["primitives"][0]["attributes"]
+    if field in attrs:
+        accessor(doc, binary, attrs[field])[1, 0] += 0.0001
+    else:
+        cfg["part"][field] = "b" * 64
+    with pytest.raises(ValueError, match=expected):
+        part_faces(doc, binary, cfg, tmp_path)
 
 
 def test_replay_and_shared_resources(tmp_path):
@@ -147,11 +261,26 @@ def test_fail_closed(tmp_path, change):
 
 
 @pytest.mark.parametrize(
-    "name,values", [("handled-wood", WOOD), ("cap-enamel", IRON), ("dyed-canvas", CLOTH)]
+    "name,values",
+    [
+        ("handled-wood", WOOD),
+        ("cap-enamel", IRON),
+        ("dyed-canvas", CLOTH),
+        ("ironbound-counter", COUNTER),
+        ("baked-goods", BREAD),
+    ],
 )
 def test_sampling_is_chunk_independent(name, values):
     p = np.random.default_rng(2).uniform(-0.15, 0.15, (3, 1021)).astype("f")
-    p[2] += {"handled-wood": 0.018, "cap-enamel": 0.24, "dyed-canvas": 2.45}[name]
+    p[2] += {
+        "handled-wood": 0.018,
+        "cap-enamel": 0.24,
+        "dyed-canvas": 2.45,
+        "ironbound-counter": 0.50,
+        "baked-goods": 0.96,
+    }[name]
+    if name == "baked-goods":
+        p[0] = np.linspace(-0.8, 0.8, len(p[0]))
     normal = np.zeros_like(p)
     normal[2] = 1
 

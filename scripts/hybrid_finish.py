@@ -13,9 +13,12 @@ import numpy as np
 from PIL import Image
 
 from compress_textures import read_glb, write_glb
-from hybrid_surfaces import PROFILES, Fields
+from hybrid_bakery import baked_goods, ironbound_counter
+from hybrid_surfaces import PROFILES as STOCK_PROFILES, Fields
 from prune_glb_payload import prune
 from surface_atlas import raster, read_image, triangles, unit
+
+PROFILES = {**STOCK_PROFILES, "baked-goods": baked_goods, "ironbound-counter": ironbound_counter}
 
 
 def sha(data):
@@ -90,7 +93,60 @@ def relief(rgb, metal_rough, normal, height, hit, mm_per_texel, scale):
         flat[gap] = flat[donor]
 
 
-def shade(doc, binary, blob, index, cfg, fields):
+def part_faces(doc, binary, cfg, directory):
+    """Carry labels over a vertex split only when all ordered triangle corners still agree."""
+    from label_parts import mesh_from_glb, mesh_sha256
+
+    part = cfg.get("part")
+    if part is None:
+        return None, None
+    if len(doc["materials"]) != 1 or len(doc["meshes"][0]["primitives"]) != 1:
+        raise ValueError("A part override requires a single painted primitive")
+    if part["profile"] not in PROFILES or not isinstance(part["settings"], dict):
+        raise ValueError("Unknown part finish or missing settings")
+    raw = (directory / part["source"]).read_bytes()
+    archive = (directory / part["labels"]).read_bytes()
+    if sha(raw) != part["source_sha256"] or sha(archive) != part["labels_sha256"]:
+        raise ValueError("Part source or labels have changed")
+    old_p, old_uv, old_i = mesh_from_glb(*read_glb(raw))
+    p, uv, indices = mesh_from_glb(doc, binary)
+    with np.load(io.BytesIO(archive), allow_pickle=False) as labels:
+        if str(labels["mesh_sha256"]) != mesh_sha256(old_p, old_uv, old_i):
+            raise ValueError("Labels do not belong to the declared mesh")
+        if str(labels["reference_sha256"]) != part["reference_sha256"]:
+            raise ValueError("Labels were drawn from another reference")
+        names = labels["names"].tolist()
+        ids = labels["faces"]
+    if (
+        ids.shape != (len(indices),)
+        or ids.dtype.kind not in "iu"
+        or np.any(ids >= len(names))
+        or np.any(ids < 0)
+        or names.count(part["name"]) != 1
+    ):
+        raise ValueError("Expected one named region and a valid part ID on each face")
+    if not np.array_equal(old_uv[old_i], uv[indices]):
+        raise ValueError("Ordered UV corners have changed")
+    error = float(np.max(abs(old_p[old_i] - p[indices])))
+    if not np.isfinite(error) or error > 1e-6:
+        raise ValueError("Ordered positions differ by more than one micrometre")
+    selected = ids == names.index(part["name"])
+    if selected.all() or not selected.any():
+        raise ValueError("Part override must select a proper subset of faces")
+    proof = dict(
+        name=part["name"],
+        profile=part["profile"],
+        faces=int(selected.sum()),
+        source_sha256=part["source_sha256"],
+        labels_sha256=part["labels_sha256"],
+        reference_sha256=part["reference_sha256"],
+        ordered_uv_exact=True,
+        max_position_error_m=error,
+    )
+    return selected, proof
+
+
+def shade(doc, binary, blob, index, cfg, fields, selected_faces):
     mat = doc["materials"][index]
     pbr = mat["pbrMetallicRoughness"]
     base = pbr["baseColorTexture"]
@@ -139,9 +195,26 @@ def shade(doc, binary, blob, index, cfg, fields):
         weights = np.c_[1 - b.sum(axis=1), b]
         location = np.einsum("ij,ijk->ik", weights, pos[tri])
         direction = unit(np.einsum("ij,ijk->ik", weights, normals[tri]))
-        color, roughness, metal, rise = shader(
-            fields, location.T, direction.T, rgb[yy, xx].astype("f"), cfg["settings"]
-        )
+        source_color = rgb[yy, xx].astype("f")
+        if selected_faces is None:
+            color, roughness, metal, rise = shader(
+                fields, location.T, direction.T, source_color, cfg["settings"]
+            )
+        else:
+            # Evaluate each material only on its assigned faces. A loaf need never learn carpentry.
+            color = np.empty_like(source_color)
+            roughness, metal, rise = np.empty((3, len(tri)), dtype="f")
+            choose = selected_faces[tri]
+            for active, spec in ((~choose, cfg), (choose, cfg["part"])):
+                if active.any():
+                    result = PROFILES[spec["profile"]](
+                        fields,
+                        location[active].T,
+                        direction[active].T,
+                        source_color[active],
+                        spec["settings"],
+                    )
+                    color[active], roughness[active], metal[active], rise[active] = result
         if not all(np.isfinite(v).all() for v in (color, roughness, metal, rise)):
             raise ValueError("Nonfinite material response")
         rgb[yy, xx] = np.rint(color).clip(0, 255).astype("u1")
@@ -204,7 +277,8 @@ def finish(source, output, report, recipe):
         raise ValueError("Bind every edited material by index and name")
     fields = Fields(cfg["seed"])
     blob = bytearray(binary)
-    rows = [shade(doc, binary, blob, int(i), cfg, fields) for i in selected]
+    selected_faces, part_proof = part_faces(doc, binary, cfg, recipe.parent)
+    rows = [shade(doc, binary, blob, int(i), cfg, fields, selected_faces) for i in selected]
     doc["buffers"][0]["byteLength"] = len(blob)
     compact, stored, packing = prune(doc, bytes(blob))
     if packing["materials_before_after"][0] != len(compact["materials"]):
@@ -222,6 +296,7 @@ def finish(source, output, report, recipe):
         profile=cfg["profile"],
         seed=cfg["seed"],
         materials=rows,
+        part=part_proof,
         packing=packing,
         jpeg_quality=quality,
         embedded_image_bytes=sum(
