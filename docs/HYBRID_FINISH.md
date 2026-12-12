@@ -117,7 +117,8 @@ and its archive. Enter the SHA-256 of the reference picture used then.
   "settings": {
     "slope": 0.235, "deck_m": 0.846,
     "dividers_m": [-0.459, 0.017, 0.489],
-    "boule_m": [-0.677, 0.095], "seeded_m": [0.27, 0.106]
+    "boule_m": [-0.677, 0.095], "seeded_m": [0.27, 0.106],
+    "display_bounds_m": [0.890, -0.170, 0.333, 0.018]
   }
 }
 ```
@@ -130,6 +131,15 @@ so the stage compares every ordered triangle corner with the labelling input.
 UVs must match exactly and each position coordinate within one micrometre.
 A remesh, reordering or new unwrap requires fresh labels. No segmentation
 model runs when reusing existing labels.
+
+Only use the optional `display_bounds_m` when the loaves are the sole
+objects over that area of the shelf. The values are the clear half-width,
+rear Y, front Y and minimum clearance above the measured inclined plane.
+The stage extends the region at triangle centres inside these limits. Low
+undersides can qualify at 52% clearance if their average normal has a local
+Z component below 0.32. The receipt keeps `part.faces` for the original
+labels and records `extra_part_faces` on the material. Inspect from shelf
+height at both ends. The source archive is never changed.
 
 ## Review
 

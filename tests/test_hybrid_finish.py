@@ -13,6 +13,7 @@ from test_material_sweep import swatch
 pytest.importorskip("cv2")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from compress_textures import read_glb, write_glb  # noqa: E402
+from hybrid_bakery import bread_returns  # noqa: E402
 from hybrid_finish import PROFILES, encoded_channel, finish, halo, part_faces  # noqa: E402
 from hybrid_surfaces import Fields  # noqa: E402
 from label_parts import mesh_from_glb, mesh_sha256  # noqa: E402
@@ -99,7 +100,31 @@ BREAD = {
     "dividers_m": [-0.459, 0.017, 0.489],
     "boule_m": [-0.677, 0.095],
     "seeded_m": [0.27, 0.106],
+    "display_bounds_m": [0.89, -0.17, 0.333, 0.018],
 }
+
+
+def test_display_bounds_preserve_upturned_shelf_and_rails():
+    # Two equal heights, one crust underside and one upturned shelf.
+    p = np.array(
+        [
+            [0.52, 0, 0.858],
+            [0.52, 0, 0.858],
+            [0.52, 0.2, 0.83],
+            [0.92, 0, 0.95],
+            [0.12, -0.22, 1],
+            [0, 0.38, 0.79],
+            [0.54, 0, 0.849],
+        ],
+        "f",
+    )
+    n = np.zeros_like(p)
+    n[:, 2] = [-1, 1, 1, -1, 1, 1, -1]
+    np.testing.assert_array_equal(
+        bread_returns(p, n, BREAD), [True, False, True, False, False, False, False]
+    )
+    with pytest.raises(ValueError, match="positive shelf clearance"):
+        bread_returns(p, n, dict(BREAD, display_bounds_m=[0.89, -0.17, 0.333, -0.001]))
 
 
 def test_warm_strap_and_cool_shelf_have_the_right_metal_response():
@@ -156,6 +181,7 @@ def test_one_paint_slot_two_finishes_and_no_seeded_crown_in_strip(tmp_path):
     proof = finish(source, output, tmp_path / "mix.json", recipe)
     assert proof["part"]["faces"] == 1 and proof["part"]["max_position_error_m"] == 0
     assert proof["part"]["ordered_uv_exact"]
+    assert proof["materials"][0]["extra_part_faces"] == 0
 
     def roughness(path):
         doc, binary = read_glb(path.read_bytes())

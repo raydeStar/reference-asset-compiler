@@ -3772,3 +3772,9 @@ edges on the wooden shelf. The counter profile also tests the measured raised
 strap and shelf plane. Check both regions against the unmodified source under
 the same light. Use a softer, two-scale distribution for powder on boards.
 Isolated bright flecks at this scale read as coarse salt.
+
+A correct archive hash cannot prove semantic coverage. A low-angle
+view showed cabinet paint on the underside of the braided loaf, already
+present in the original. The optional measured display bounds recover
+missed returns only inside the clear shelf footprint and report their
+count separately. Keep the original labels for comparison.

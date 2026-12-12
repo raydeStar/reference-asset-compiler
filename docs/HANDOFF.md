@@ -9718,3 +9718,5 @@ On the counter, keep the original label-parts archive with the GLB that
 was labelled. Verify the reference digest and inspect the recorded face
 count and maximum corner error. Check the shelf under the loaves and the
 iron-to-wood boundary in close-up. The two profiles share one material.
+At shelf height check for missing crust on the low sides of the bread.
+When extending from the measured shelf, inspect the additional face count.

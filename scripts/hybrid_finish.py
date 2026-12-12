@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image
 
 from compress_textures import read_glb, write_glb
-from hybrid_bakery import baked_goods, ironbound_counter
+from hybrid_bakery import baked_goods, bread_returns, ironbound_counter
 from hybrid_surfaces import PROFILES as STOCK_PROFILES, Fields
 from prune_glb_payload import prune
 from surface_atlas import raster, read_image, triangles, unit
@@ -174,6 +174,19 @@ def shade(doc, binary, blob, index, cfg, fields, selected_faces):
         raise ValueError("A finite, local origin in metres is required")
     pos = (pos - origin) @ matrix.T
     normals = normals @ matrix.T
+    added = 0
+    if selected_faces is not None:
+        if selected_faces.shape != (len(pos),):
+            raise ValueError("Require one labelled triangle per local face")
+        part = cfg["part"]
+        if part["profile"] == "baked-goods" and "display_bounds_m" in part["settings"]:
+            missing = (
+                bread_returns(pos.mean(1), normals.mean(1), part["settings"]) & ~selected_faces
+            )
+            added = int(missing.sum())
+            selected_faces = selected_faces | missing
+            if selected_faces.all():
+                raise ValueError("Display bounds swallow the entire base material")
     area = np.linalg.norm(np.cross(pos[:, 1] - pos[:, 0], pos[:, 2] - pos[:, 0]), axis=1)
     du, dv = uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]
     chart = abs(du[:, 0] * dv[:, 1] - du[:, 1] * dv[:, 0])
@@ -238,7 +251,14 @@ def shade(doc, binary, blob, index, cfg, fields, selected_faces):
     mat["normalTexture"].update(
         encoded_channel(doc, blob, mat["normalTexture"], "Hybrid relief", normal, quality)
     )
-    return dict(index=index, name=mat["name"], size=size, triangles=len(pos), covered_texels=count)
+    return dict(
+        index=index,
+        name=mat["name"],
+        size=size,
+        triangles=len(pos),
+        covered_texels=count,
+        extra_part_faces=added,
+    )
 
 
 def finish(source, output, report, recipe):

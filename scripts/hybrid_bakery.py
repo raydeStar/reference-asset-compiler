@@ -150,6 +150,19 @@ def oat_flakes(noise, u, v):
     return body, groove
 
 
+def bread_returns(centres, normals, s):
+    """Recover missed undersides inside a measured, otherwise empty display pocket."""
+    x, y, z = centres.T
+    half, rear, lip, clearance = s["display_bounds_m"]
+    if not (half > 0 and rear < lip and clearance > 0):
+        raise ValueError("Measure the display footprint and positive shelf clearance")
+    interior = (abs(x) < half) & (y > rear) & (y < lip)
+    rise = z + s["slope"] * y - s["deck_m"]
+    # Roll under the crust near its foot, but stay off the upward-facing shelf.
+    under = (normals[:, 2] < 0.32) & (rise > 0.52 * clearance)
+    return interior & ((rise > clearance) | under)
+
+
 def baked_goods(noise, point, direction, source, s):
     """Follow original scores and flour, with differently toasted and seeded crusts."""
     x, y, z = point
@@ -179,6 +192,11 @@ def baked_goods(noise, point, direction, source, s):
     caramel = ramp(0.36, 0.9, nz[braid]) * crown[braid]
     amber *= (1 - 0.17 * caramel + 0.08 * cracks[braid])[:, None]
     color[braid] = tint(color[braid], amber, 0.36 + 0.26 * caramel)
+    if "display_bounds_m" in s:
+        # Some returns inherited dark cabinet paint. Let the original toasted
+        # detail take over smoothly where the first paint resolved the crust.
+        heel = ramp(0.112, 0.048, rise) * ramp(147, 85, red)
+        color = tint(color, np.asarray([156, 76, 21], "f") * toast[:, None], 0.82 * heel)
     flour = original_flour * np.take(np.array([0.78, 0.64, 0.13, 0.085], "f"), which)
     proofed = which == 0
     dx = (x[proofed] - s["boule_m"][0]) * 1.04
