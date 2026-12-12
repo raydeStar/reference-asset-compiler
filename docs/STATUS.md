@@ -2,7 +2,7 @@
 
 *Type: reference*
 
-Last updated: 2026-12-07. This file holds the current state only and is
+Last updated: 2026-12-12. This file holds the current state only and is
 rewritten in place. History is in [HANDOFF.md](HANDOFF.md) (append-only,
 dated); failures and retained lessons are in [DECISIONS.md](DECISIONS.md);
 scoped open work is in [AGENT_TASKS.md](AGENT_TASKS.md). The stage names below
@@ -12,6 +12,13 @@ Every `work/`, `out/` and `output/` path here is on the development workstation
 and ignored by Git. Nothing in this repository is production-ready; the
 checked-in cohort snapshot (`docs/evidence/v1-cohort-audit-current.json`)
 truthfully reports 0 of 7 assets ready.
+
+### Registered texture checks
+
+`sharpen-reference` accepts repeated [named detail regions](REFERENCE_PATCH.md#local-detail-and-joinery).
+Use them for local stretch on composite donors. The close-view workflow also
+checks matched joints, material boundaries, and all sides of the packed asset.
+Human visual acceptance remains separate.
 
 ### Optional Meshy geometry acquisition
 

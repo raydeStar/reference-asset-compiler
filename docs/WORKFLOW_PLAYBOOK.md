@@ -530,6 +530,11 @@ wear needs a curvature map as large as the base colour, so leave it off on a
 
 ### Broad surfaces from a registered picture: sharpen the picture, then layer the grain
 
+Before sharpening a composite, [check each at-risk area](REFERENCE_PATCH.md#local-detail-and-joinery)
+on the actual input. Repeat `--detail-region NAME X0 Y0 X1 Y1` for the pier,
+surrounds and other non-directional areas. Review both sides of every join
+on the packed asset. A whole-wall score can miss a damaged strip.
+
 Where a broad clean surface (ashlar, a slate face, a plastered wall) takes its
 colour from a registered picture and not from the fine sections, the sheet
 holds that picture stretched. Two steps, about a minute between them, proved
