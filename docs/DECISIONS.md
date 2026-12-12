@@ -3710,3 +3710,17 @@ and asked whether it was a regression. It was not.
 - **The limit, 1.5 either way:** every face-on picture measured 0.95 to 1.13,
   none of the ten other pictures that go ahead passed 1.44, and four face-on
   pictures stretched twice across measured 1.58 to 2.83.
+
+### 2026-12-12 — Trace board joints and check the light at the bevel
+
+A repair bench with 8192 px maps still looked printed. All the sampled
+worktop roughness values were 159/255 and the specular levels were 181/255.
+Projecting the same plank picture from five angles let joints bend with
+the viewing weights and put lengthwise grain on the crosscuts.
+
+For this type of straight worktop, register the unfolded face and its two
+cuts in one mesh-local frame. Use measured joint correspondences at each
+end. Derive slope and roughness from local detail on the same reference,
+keeping broad stains out of the height signal. A turned edge, a shallow
+light angle and a crosscut are part of close review. Leave unrelated camera
+recipes and hardware outside the repair alone.

@@ -9675,3 +9675,16 @@ Meshy geometry defaults to `meshy-7.5`; `--meshy-model` is bound into the
 request hash. `attempt.json` records the task ID before polling so interrupted
 retrieval can resume without new inference. Polling retries transient errors,
 and downloads are capped at 256 MiB before promotion.
+
+## 2026-12-12 — Registered timber on a repair bench
+
+The optional `reference-patch` timber wrap accepts separate hash-bound
+lengthwise and end-grain pictures in a measured local frame. The first
+bench pass paired four joints on five boards and kept the existing 9,000
+triangles. The 2,059 px end reference already covers the cut faces at
+native resolution. Its fourfold enlargement would exceed 8192 px.
+
+Run `tests/test_registered_timber.py` with `tests/test_reference_patch.py`.
+The playbook covers registration, grain response and the moving-light
+check. The original model, native source and images stay in the project.
+The owner decides whether to accept the appearance in Framewright.

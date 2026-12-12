@@ -2,7 +2,7 @@
 
 *Type: reference*
 
-Last updated: 2026-12-07. This file holds the current state only and is
+Last updated: 2026-12-12. This file holds the current state only and is
 rewritten in place. History is in [HANDOFF.md](HANDOFF.md) (append-only,
 dated); failures and retained lessons are in [DECISIONS.md](DECISIONS.md);
 scoped open work is in [AGENT_TASKS.md](AGENT_TASKS.md). The stage names below
@@ -21,6 +21,13 @@ default. Meshy pins `meshy-7.5` unless overridden and records the remote
 task ID in `attempt.json` so interrupted retrieval can resume. The candidate
 still needs fixed-view modeling approval; no asset
 authority, texturing, or rigging route changed.
+
+### Timber on existing geometry
+
+`reference-patch` accepts an optional [bounded timber wrap](REFERENCE_PATCH.md#a-timber-face-with-exposed-ends).
+The two hash-bound images supply the face, both long edges and both cuts.
+Use fixed close-ups and moving light to judge seam continuity and the
+response of pores. Existing camera recipes keep their previous behavior.
 
 ### Section paint reuse on revisions
 
