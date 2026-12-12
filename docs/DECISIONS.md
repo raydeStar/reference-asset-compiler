@@ -3710,3 +3710,12 @@ and asked whether it was a regression. It was not.
 - **The limit, 1.5 either way:** every face-on picture measured 0.95 to 1.13,
   none of the ten other pictures that go ahead passed 1.44, and four face-on
   pictures stretched twice across measured 1.58 to 2.83.
+
+### 2026-12-12 — Measure the retained parts of a redraw
+
+The CT-04.3-B composite measured 1.33 and 1.29 across its two full images.
+Its retained corner strips measured 3.00 and 2.50 in 64 px tiles. Eight
+joints also need eight mates, which a frequency measurement cannot establish.
+Keep the default whole-image threshold and measure named areas independently.
+Review course alignment on the mesh. Raising sharpness alone preserves both
+the distortion and the mismatch.

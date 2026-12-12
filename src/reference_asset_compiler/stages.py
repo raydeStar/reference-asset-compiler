@@ -105,7 +105,7 @@ STAGES: dict[str, dict[str, Any]] = {
         "runner": "python",
         "script": "scripts/sharpen_reference.py",
         "arguments": ("source", "output", "report"),
-        "options": ("torch_python", "detail_runs_one_way"),
+        "options": ("torch_python", "detail_runs_one_way", "detail_region"),
         "prepare": "sharpen-reference",
         "needs": ("paint-stack",),
         # A registered picture that is a crop of the reference is a few hundred
@@ -1638,6 +1638,10 @@ def prepare_sharpen_reference(options: dict[str, Any], legacy: Path) -> dict[str
     arguments = ["--torch-python", str(Path(python).resolve()), "--weights", str(weights.resolve())]
     if options.get("detail_runs_one_way"):
         arguments += ["--detail-runs-one-way", str(options["detail_runs_one_way"])]
+    for region in options.get("detail_region") or ():
+        if not isinstance(region, (list, tuple)) or len(region) != 5:
+            raise StageError("Each --detail-region needs NAME X0 Y0 X1 Y1")
+        arguments += ["--detail-region", *map(str, region)]
     return {"arguments": arguments}
 
 

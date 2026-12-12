@@ -272,6 +272,9 @@ def build_parser() -> argparse.ArgumentParser:
                             "than the other because the material does (e.g. 'oak grain runs along the boards'). "
                             "Without it such a picture is stopped: it is what a wall flattened out of an angled "
                             "view looks like")
+    stage.add_argument("--detail-region", action="append", nargs=5, metavar=("NAME", "X0", "Y0", "X1", "Y1"),
+                       help="Sharpen-reference: check one non-directional area independently in source "
+                            "pixels (right and bottom excluded). Repeat for multiple areas.")
     stage.add_argument("--detector", help="Label parts: the grounding-dino-base folder (default: $RAC_GROUNDING_DINO)")
     stage.add_argument("--sam", help="Label parts: sam_vit_b_01ec64.pth (default: $RAC_SAM_CHECKPOINT)")
     stage.add_argument("--parts", type=Path, help="Paint by parts: the labelling label-parts made (.npz)")
@@ -584,6 +587,7 @@ def main(argv: list[str] | None = None) -> int:
                     "vocab": args.vocab,
                     "torch_python": args.torch_python,
                     "detail_runs_one_way": args.detail_runs_one_way,
+                    "detail_region": args.detail_region,
                     "detector": args.detector,
                     "sam": args.sam,
                     "parts": args.parts,
