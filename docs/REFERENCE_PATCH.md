@@ -100,6 +100,69 @@ unknown extensions, external buffers and non-core embedded image formats rather
 than guessing their references. It is payload cleanup, not mesh reduction or
 texture compression.
 
+## A timber face with exposed ends
+
+Use `timber_wrap` in place of `views` on a **bounded** board or slab. This
+option maps two registered pictures onto the existing UVs. The first picture
+contains the long grain and the material for both long edges. The second
+shows the two crosscuts stacked vertically. The upper row belongs at the
+start of the length and the lower row at the far end. Both have the same
+left-to-right order in local space. Use an orthographic guide to measure
+the worktop, its clearances and the hardware first.
+
+```json
+{
+  "material": "Worktop",
+  "size": 8192,
+  "bounds": [[-0.005, -0.005, -0.005], [1.805, 0.785, 0.104]],
+  "feather_m": 0.004,
+  "retain_normal": 0.16,
+  "timber_wrap": {
+    "face": "length.png",
+    "face_sha256": "<SHA-256 of length.png>",
+    "ends": "crosscuts.png",
+    "ends_sha256": "<SHA-256 of crosscuts.png>",
+    "origin": [0, 0, 0],
+    "along": [1, 0, 0],
+    "across": [0, 1, 0],
+    "size_m": [1.8, 0.78, 0.1],
+    "margin_m": 0.115,
+    "joints": [[0.244, 0.2], [0.411, 0.4], [0.587, 0.6], [0.756, 0.8]],
+    "roughness": [0.565, 0.91],
+    "specular": 0.37,
+    "relief_m": 0.00114
+  }
+}
+```
+
+* Put the origin at the first corner of the working face. Choose orthogonal
+  unit vectors along the grain and across the boards. Their cross product
+  points **into** the slab. Give the length, width and thickness in metres.
+* The face picture spans the full length horizontally and the width plus two
+  margins vertically. Allow at least a board thickness for each margin. Put
+  each joint in the central face. Enter its measured fractional row in the
+  face image followed by its fractional column in the end image. Both lists
+  increase together. A single board takes an empty list.
+* Use the tightest bounds that include the timber and exclude the hardware.
+  The frame registers the photographs. The bounds control which texels
+  change, including any hidden surface in the box. Split the work into
+  camera patches instead if other materials cross the box. This mapping
+  assumes a straight slab. It does not register an independent underside.
+* Check the overhang in a side and end view **with lighting off**. Look at
+  the narrow strip just below the lower bevel. Shadow can hide spilled
+  colour here. Compare that strip with the last clean source. If it carries
+  wood onto metal, measure where the underside meets its support in the
+  depth guide. End the feather inside the timber, restore the clean base and
+  repeat the same-camera check. Shrinking a new patch alone will leave any
+  spill already baked into the previous candidate.
+* Check that the long grain folds around each long edge, that growth rings
+  appear on the short cuts and that each joint meets its mate. Inspect the
+  packed result at hand distance under a moving key. Light should break up
+  at pores and cuts while broad stain stays flat. The amount of relief is
+  an image-derived slope scale. It does not measure a groove depth or move
+  geometry. The receipt counts scoped texels, end texels and joint pairs.
+  A count alone cannot establish seam alignment or owner approval.
+
 ## Raider exercise, November 5–6, 2026
 
 The current work is under `work/raider-polish-20261105/`. The original Field Pouch

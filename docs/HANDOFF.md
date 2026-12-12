@@ -9685,3 +9685,16 @@ their corner regions failed. The same regions on the newly registered
 1.5 guide pixels. The [review procedure](REFERENCE_PATCH.md#local-detail-and-joinery)
 includes window registration, hidden returns, streak diagnosis and response
 maps. No painter, default thresholds or approval state changed.
+
+## 2026-12-12 — Registered timber on a repair bench
+
+The optional `reference-patch` timber wrap accepts separate hash-bound
+lengthwise and end-grain pictures in a measured local frame. The first
+bench pass paired four joints on five boards and kept the existing 9,000
+triangles. The 2,059 px end reference already covers the cut faces at
+native resolution. Its fourfold enlargement would exceed 8192 px.
+
+Run `tests/test_registered_timber.py` with `tests/test_reference_patch.py`.
+The playbook covers registration, grain response and the moving-light
+check. The original model, native source and images stay in the project.
+The owner decides whether to accept the appearance in Framewright.

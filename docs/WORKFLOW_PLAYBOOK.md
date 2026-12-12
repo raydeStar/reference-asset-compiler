@@ -569,6 +569,20 @@ registered picture, because fine sections drew small bricks and wood grain on
 it: about ten and a half minutes of painting. Where a piece is plainly masonry
 with trim, `--focus-faces` on the trim from the start saves that.
 
+### Hand-distance timber
+
+Inspect a long edge, a crosscut and the broad face at the same player scale.
+Trace one joint around the bevel. If a uniform highlight erases the grain,
+check the normal tilt and roughness variation on the **occupied wood** in
+the packed model. A large atlas alone says little about the finish.
+
+For a straight slab with exposed cuts, use the [registered timber recipe](REFERENCE_PATCH.md#a-timber-face-with-exposed-ends).
+Fit separate face and end images to the local frame, retain the hardware
+and contact map, and check the relief under grazing and moving light. Use
+the native source when it already covers the texel density. Compare fixed
+views with the previous revision, then check the exact delivered file in
+the target viewer before presenting it for human review.
+
 ### A hard-surface prop from Hunyuan3D, end to end
 
 The default for hard-surface props since 25 November 2026: on Frastown's

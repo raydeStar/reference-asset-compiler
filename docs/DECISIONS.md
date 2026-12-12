@@ -3719,3 +3719,23 @@ joints also need eight mates, which a frequency measurement cannot establish.
 Keep the default whole-image threshold and measure named areas independently.
 Review course alignment on the mesh. Raising sharpness alone preserves both
 the distortion and the mismatch.
+
+### 2026-12-12 — Trace board joints and check the light at the bevel
+
+A repair bench with 8192 px maps still looked printed. All the sampled
+worktop roughness values were 159/255 and the specular levels were 181/255.
+Projecting the same plank picture from five angles let joints bend with
+the viewing weights and put lengthwise grain on the crosscuts.
+
+For this type of straight worktop, register the unfolded face and its two
+cuts in one mesh-local frame. Use measured joint correspondences at each
+end. Derive slope and roughness from local detail on the same reference,
+keeping broad stains out of the height signal. A turned edge, a shallow
+light angle and a crosscut are part of close review. Leave unrelated camera
+recipes and hardware outside the repair alone.
+
+The first trial inherited a region that included the iron return underneath
+the top. The unlit end view exposed streaking that looked like contact
+shadow under studio light. Measure the break in depth, feather inward and
+start from the last source with clean iron when the old spill lies outside
+the new scope.
