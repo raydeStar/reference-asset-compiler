@@ -25,7 +25,7 @@ def directional_response(difference, surface):
     return np.sqrt(blur(horizontal**2, 8, 8)), np.sqrt(blur(vertical**2, 8, 8))
 
 
-def streak_candidates(base, sections, surface):
+def streak_candidates(base, sections, surface, axis="horizontal"):
     """Return candidate pixels, given registered 8-bit RGB images and a surface mask."""
     if base.ndim != 3 or base.shape[2] != 3 or sections.shape != base.shape:
         raise ValueError("Use matching height, width and RGB channels for both views")
@@ -35,7 +35,11 @@ def streak_candidates(base, sections, surface):
         raise ValueError("Supply a nonempty boolean surface mask at the view resolution")
     difference = (sections.astype(np.float32) - base).mean(axis=2)
     horizontal, vertical = directional_response(difference, surface)
-    return surface & (horizontal > 1.55) & (horizontal > 1.55 * vertical)
+    rows = surface & (horizontal > 1.55) & (horizontal > 1.55 * vertical)
+    columns = surface & (vertical > 1.55) & (vertical > 1.55 * horizontal)
+    if axis not in ("horizontal", "vertical", "both"):
+        raise ValueError("Choose horizontal, vertical or both")
+    return {"horizontal": rows, "vertical": columns, "both": rows | columns}[axis]
 
 
 def main():
@@ -44,13 +48,14 @@ def main():
     parser.add_argument("sections", type=Path, help="Unlit section output from the same camera")
     parser.add_argument("surface", type=Path, help="White on the surface being checked, black elsewhere")
     parser.add_argument("output", type=Path, help="New PNG with candidate regions in white")
+    parser.add_argument("--axis", choices=("horizontal", "vertical", "both"), default="horizontal")
     args = parser.parse_args()
     try:
         with Image.open(args.base) as first, Image.open(args.sections) as second:
             with Image.open(args.surface) as mask:
                 marked = streak_candidates(
                     np.asarray(first.convert("RGB")), np.asarray(second.convert("RGB")),
-                    np.asarray(mask.convert("L")) > 127,
+                    np.asarray(mask.convert("L")) > 127, args.axis,
                 )
         with args.output.open("xb") as stream:
             Image.fromarray(marked).save(stream, format="PNG")

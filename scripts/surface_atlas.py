@@ -3,7 +3,6 @@
 import io
 
 import numpy as np
-from PIL import Image
 
 
 def unit(v):
@@ -32,6 +31,9 @@ def accessor(doc, binary, index):
 
 
 def read_image(doc, binary, slot):
+    # Blender also uses the UV rasterizer, without Pillow in its interpreter.
+    from PIL import Image
+
     texture = doc["textures"][slot["index"]]
     if slot.get("texCoord", 0) != 0 or slot.get("extensions") or texture.get("extensions"):
         raise ValueError("This baker requires untransformed TEXCOORD_0 and a core texture")

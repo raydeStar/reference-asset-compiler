@@ -70,8 +70,8 @@ STAGES: dict[str, dict[str, Any]] = {
     },
     "inspect-surface": {
         "runner": "python", "script": "scripts/inspect_surface.py",
-        "arguments": ("source", "output", "report"), "options": (), "output_suffix": ".json",
-        "summary": "Inspect boundaries, UV density and material response without modifying the acquired mesh.",
+        "arguments": ("source", "output", "report"), "options": ("textures",), "output_suffix": ".json",
+        "summary": "Inspect UVs and boundaries. With --textures, check named close-ups for material and projection faults.",
         "produces": "reference-asset-compiler.surface-inspection.v1",
     },
     "repair-bounds": {
@@ -226,10 +226,10 @@ STAGES: dict[str, dict[str, Any]] = {
         "script": "scripts/blender/bake_derived_maps.py",
         "arguments": ("source", "output", "report"),
         "options": ("resolution", "samples", "distance", "edge_wear", "relief_from_paint", "relief_tilt",
-                    "no_occlusion"),
+                    "no_occlusion", "textures"),
         "prepare": "bake-detail",
         "needs": ("blender",),
-        "summary": "Bake the occlusion and curvature a model's own geometry already implies.",
+        "summary": "Bake occlusion and curvature. With --textures and --relief-tilt, calibrate each surface class separately.",
         "produces": "reference-asset-compiler.derived-maps.v1",
     },
     "bake-shape": {
@@ -881,6 +881,8 @@ def run_stage(
         payload["ok"] = False
         payload["error"] = "The stage exited cleanly but wrote no report."
         payload["stdout_tail"] = tail(finished.stdout)
+        # Blender can print a Python exception to stderr and still exit zero.
+        payload["stderr_tail"] = tail(finished.stderr)
         return payload
     try:
         payload["receipt"] = json.loads(report_path.read_text(encoding="utf-8-sig"))

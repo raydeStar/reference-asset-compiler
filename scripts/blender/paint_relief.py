@@ -199,3 +199,79 @@ def normal_from_paint(albedo, strength, coverage=None, radius=6, target_tilt=Non
             stats["tilt_degrees"] = {"p50": round(float(p50), 2), "p90": round(float(p90), 2),
                                      "p99": round(float(p99), 2)}
     return np.dstack([encoded, np.ones_like(relief)]), local
+
+
+def _inside_gradient(values, valid, axis):
+    """Use both neighbours where possible and the inward difference at a cut."""
+    left = np.roll(valid, 1, axis)
+    right = np.roll(valid, -1, axis)
+    left.swapaxes(0, axis)[0] = False
+    right.swapaxes(0, axis)[-1] = False
+    lo = np.where(left, np.roll(values, 1, axis), values)
+    hi = np.where(right, np.roll(values, -1, axis), values)
+    return (hi - lo) * np.where(left & right, np.float32(.5), np.float32(1))
+
+
+def class_relief(albedo, coverage, labels, names, target, overrides=None, radius=6):
+    """Calibrate local slope per material. The limestone gets no vote in the oak."""
+    overrides = {} if overrides is None else overrides
+    if not isinstance(overrides, dict) or set(overrides) - set(names.values()):
+        raise ValueError("Relief overrides must name declared classes")
+    for angle in [target, *overrides.values()]:
+        if type(angle) not in (int, float) or not 0.5 <= angle <= 30:
+            raise ValueError("Relief targets must be 0.5 to 30 degrees")
+    lum = luminance_of(albedo)
+    if lum.ndim != 2 or min(lum.shape) < 2 or lum.shape[0] != lum.shape[1]:
+        raise ValueError("Class relief needs a square colour atlas")
+    size = len(lum)
+    if (labels.ndim != 2 or not len(labels) or labels.shape[0] != labels.shape[1]
+            or labels.dtype != np.uint8 or not names or any(
+                type(k) is not int or not 1 <= k <= 255 or not isinstance(v, str) or not v.strip()
+                for k, v in names.items())):
+        raise ValueError("Use a square 8-bit mask with named class IDs 1..255")
+    if set(np.unique(labels)) - {0, *names}:
+        raise ValueError("Undeclared ID in relief mask")
+    if coverage.shape != labels.shape or np.any(coverage & (labels == 0)):
+        raise ValueError("Every occupied mask texel needs a material ID")
+    # Blender's pixels and the label array both start at the bottom left.
+    def nearest(a):
+        row = ((2 * np.arange(size) + 1) * len(a)) // (2 * size)
+        return a[np.ix_(row, row)]
+
+    labels = nearest(labels)
+    reached = nearest(coverage.astype(bool))
+    known = (labels > 0) & reached
+    if not known.any():
+        raise ValueError("No class reaches the bake")
+    result = np.empty((size, size, 4), np.float32)
+    result[:] = (.5, .5, 1, 1)
+    radius = max(1, round(radius * size / REFERENCE_SIZE))
+    stats = {"classes": {}, "coverage": "UV0 at mask resolution, excluding bake padding"}
+    total = 0.0
+    for name in sorted(set(names.values())):
+        ids = [k for k, v in names.items() if v == name]
+        mask = known & np.isin(labels, ids)
+        count = int(mask.sum())
+        if not count:
+            raise ValueError(f"No occupied texels for {name}")
+        # Normalized convolution excludes both gutters and foreign colours.
+        # The box sums accumulate in double, or even a flat 8K swatch ripples.
+        support = blur(mask.astype('d'), radius)
+        mean = blur(np.where(mask, lum, 0).astype('d'), radius)
+        local = lum - (mean / np.maximum(support, 1e-15)).astype('f')
+        del mean, support
+        total += float(np.abs(local[mask]).sum(dtype='d'))
+        x, y = (_inside_gradient(local, mask, axis)[mask] for axis in (1, 0))
+        slope = np.hypot(x, y)
+        angle = overrides.get(name, target)
+        mark = float(np.percentile(slope, 90))
+        # Never amplify a rounding error into a surface.
+        gain = float(np.tan(np.radians(angle))) / mark if mark > 1e-7 else 0.0
+        x *= gain
+        y *= gain
+        z = 1 / np.sqrt(1 + x*x + y*y)
+        result[mask, :3] = np.column_stack((-x*z, -y*z, z)) * .5 + .5
+        tilts = np.percentile(np.degrees(np.arctan(slope * gain)), [50, 90, 99])
+        stats["classes"][name] = dict(ids=ids, texels=count, target_tilt_degrees=angle,
+            gain=round(gain, 6), tilt_degrees=dict(zip(("p50", "p90", "p99"), tilts.round(3).tolist())))
+    return result, total / int(known.sum()), stats

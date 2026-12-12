@@ -25,6 +25,10 @@ def main(operation):
     args.report.parent.mkdir(parents=True, exist_ok=True)
     if operation == 'inspect-surface':
         receipt = inspect_surface(args.source)
+        if args.textures:
+            from close_inspection import review
+            receipt['close_inspection'] = review(args.source, args.textures,
+                                                  args.output.with_suffix('.views'))
         data = (json.dumps(receipt, indent=2)+'\n').encode()
     elif operation == 'repair-bounds':
         data, receipt = repair_bounds(args.source)
