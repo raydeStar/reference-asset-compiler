@@ -20,6 +20,7 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 
 from compress_textures import read_glb, write_glb
+import registered_timber
 from surface_atlas import frames, raster, read_image, triangles, unit
 
 
@@ -171,9 +172,25 @@ def project_patch(source, output, report, recipe_path):
         size = int(patch["size"])
         if size < 16 or size > 8192:
             raise ValueError("Atlas size must be between 16 and 8192")
-        if not patch.get("views"):
+        if "timber_wrap" in patch:
+            permitted = {"material", "size", "bounds", "feather_m", "retain_normal", "timber_wrap"}
+            if patch.keys() - permitted or patch.get("bounds") is None:
+                raise ValueError("Timber needs separate bounds and cannot mix with camera controls")
+            bounds = np.asarray(patch["bounds"], "f")
+            feather = float(patch.get("feather_m", 0.01))
+            if (bounds.shape != (2, 3) or not np.isfinite(bounds).all()
+                    or not np.isfinite(feather) or feather < 0
+                    or not 0 <= float(patch.get("retain_normal", 0.25)) <= 1):
+                raise ValueError("Invalid timber bounds, feather or retained normal")
+            wrap = patch["timber_wrap"]
+            prepared = registered_timber.prepare(
+                wrap, checked_file(recipe_path.parent, wrap, "face"),
+                checked_file(recipe_path.parent, wrap, "ends"),
+            )
+        elif not patch.get("views"):
             raise ValueError("A patch must have a registered view")
-        prepared = [prepare_view(recipe_path.parent, view) for view in patch["views"]]
+        else:
+            prepared = [prepare_view(recipe_path.parent, view) for view in patch["views"]]
         jobs.setdefault(names.index(name), []).append((patch, prepared))
 
     def embed(pixels, label):
@@ -262,7 +279,16 @@ def project_patch(source, output, report, recipe_path):
         normals[:, :2] *= material.get("normalTexture", {}).get("scale", 1)
         normals = unit(normals)
         touched = np.zeros(len(pos), bool)
+        timber_stats = []
         for patch, views in patches:
+            if "timber_wrap" in patch:
+                blend = scope_weight(pos, patch)
+                timber_stats.append(registered_timber.apply(
+                    views, pos, tangent, bitangent, blend, float(patch.get("retain_normal", 0.25)),
+                    color, normals, response, sample,
+                ))
+                touched |= blend > 0.5
+                continue
             point, normal = pos.copy(), outward.copy()
             sign = patch.get("mirror_x")
             if sign is not None:
@@ -359,6 +385,7 @@ def project_patch(source, output, report, recipe_path):
                 size=size,
                 occupied_texels=len(pos),
                 changed_texels=int(touched.sum()),
+                **({"timber_wrap": timber_stats} if timber_stats else {}),
             )
         )
     for key in ("meshes", "nodes", "skins", "animations", "accessors", "scenes"):
