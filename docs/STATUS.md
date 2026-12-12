@@ -13,6 +13,13 @@ and ignored by Git. Nothing in this repository is production-ready; the
 checked-in cohort snapshot (`docs/evidence/v1-cohort-audit-current.json`)
 truthfully reports 0 of 7 assets ready.
 
+### Registered texture checks
+
+`sharpen-reference` accepts repeated [named detail regions](REFERENCE_PATCH.md#local-detail-and-joinery).
+Use them for local stretch on composite donors. The close-view workflow also
+checks matched joints, material boundaries, and all sides of the packed asset.
+Human visual acceptance remains separate.
+
 ### Optional Meshy geometry acquisition
 
 `crank_from_image.py --geometry-adapter meshy` acquires an untextured

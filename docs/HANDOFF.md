@@ -9676,6 +9676,16 @@ request hash. `attempt.json` records the task ID before polling so interrupted
 retrieval can resume without new inference. Polling retries transient errors,
 and downloads are capped at 256 MiB before promotion.
 
+## 2026-12-12 — Surface review at player distance
+
+Added repeatable `--detail-region` checks to `sharpen-reference`. The
+CT-04.3-B street and return donors both passed the full-image check while
+their corner regions failed. The same regions on the newly registered
+1024 px guides measured 1.24 and 1.25, with all eight mortar joints within
+1.5 guide pixels. The [review procedure](REFERENCE_PATCH.md#local-detail-and-joinery)
+includes window registration, hidden returns, streak diagnosis and response
+maps. No painter, default thresholds or approval state changed.
+
 ## 2026-12-12 — Registered timber on a repair bench
 
 The optional `reference-patch` timber wrap accepts separate hash-bound

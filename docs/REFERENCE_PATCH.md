@@ -302,3 +302,59 @@ already run 1.42 one way), and a picture too small or too bare to measure,
 which the report says was not checked. A picture projected without going
 through `sharpen-reference` is not measured at all; `reference-patch` does not
 check it.
+
+## Local detail and joinery
+
+For a close-view repair, compare the current material to the **same camera**
+in clay, unlit colour and the lit, packed model. Treat nominal map size as a
+storage measurement. Look for the detail a player can resolve at their nearest
+viewing distance.
+
+* For each face of a corner, start from its own orthographic guide. Preserve
+  the acquired geometry, UVs, scale and connection points. Register against
+  the clay silhouette, window crossbars, beam ends, fasteners and sill.
+  A distorted old colour map makes a poor guide. Recheck retained strips
+  and transitions even when only the field was redrawn.
+* For composites, run a separate check on each vulnerable area of nominally
+  even detail. Use original input pixels, top left origin, right and bottom
+  exclusive. The example below is for a 1254-square image. Pick the rectangles
+  again for every different layout. Keep them off padding and unrelated trim.
+
+```powershell
+rac run-stage sharpen-reference --source registered\street.png `
+  --output registered\street-sharp.png --report registered\street-sharp.json `
+  --detail-region corner 1078 361 1200 911 `
+  --detail-region surround 127 459 890 732
+```
+
+Each named rectangle is measured independently before the upscaler runs.
+The existing 1.5 limit applies in both directions. Local analysis uses 64 px
+tiles with 32 px steps and requires at least 24 usable tiles. A narrow strip
+100 px wide by 449 px high can supply 26. A named patch with insufficient
+detail stops the stage. Get a larger sample of that surface, or acquire a
+closer face-on view. The receipt records names, bounds, sample counts and
+ratios under `detail_regions`. Existing calls without rectangles retain the
+whole-picture check and receipt. A reason for directional grain on the whole
+picture cannot exempt a named rectangle. Use regions for stone or mixed
+surrounds and inspect intentional wood grain, weave and rope lay separately.
+
+* Count the courses on **both** faces and match every shared bed joint in
+  physical height before projecting. Look down each seam in an oblique
+  view, including the coping, foot and cut ends. Exclude edge-on hits from
+  the other wall. Check underside, returns and back for stray projections,
+  missed surfaces and copied borders. Inspect the final GLB in the consumer.
+  A passing ratio cannot detect a misplaced joint, mirrored pattern or
+  duplicate hinge.
+* For streaks, compare the source, pre-section and post-section views in
+  both directions. Preserve real joints and grain. Replace a bad source
+  before repainting. If only the section pass introduced the lines, retain
+  the clean input for those faces and check the transition under moving light.
+* Align material IDs to the new relief and colour. Check that metal stops at
+  each hinge, ring and rivet. Look for individual cloth threads, stitch shadows,
+  correctly oriented wood and clean end grain. Check normal and occlusion
+  maps, intentional glass exceptions and duplicated specular multipliers.
+  A painted eyelet still has no opening. Record geometry limitations explicitly.
+* Keep the revision on the original review card, retain its references and
+  compare the downloaded file with the reviewed candidate. Record the visual
+  decision separately. Carry accepted, reusable corrections into the playbook
+  with a regression case before merging them into the production route.

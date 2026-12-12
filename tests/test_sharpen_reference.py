@@ -291,3 +291,60 @@ def test_the_stage_and_the_command_line_pass_the_reason_on(tmp_path):
     assert "detail_runs_one_way" in STAGES["sharpen-reference"]["options"]
     stage = ["run-stage", "sharpen-reference", "--source", "a.png", "--output", "b.png", "--report", "b.json"]
     assert cli.build_parser().parse_args(stage + ["--detail-runs-one-way", "rope lay"]).detail_runs_one_way == "rope lay"
+
+
+@pytest.mark.parametrize("across", [True, False])
+def test_local_stretch_cannot_hide_in_good_stone_or_borrow_an_oak_exception(stand_in, across):
+    source = stand_in["source"]
+    picture = grain(size=640)
+    picture[:, 500:620] = stretched(grain(size=640, seed=6), 3, across=across)[:, 500:620]
+    assert check_proportion(picture)["verdict"] == "even"
+    cv2.imwrite(str(source), picture)
+    with pytest.raises(ValueError, match="corner.*face-on"):
+        sharpen(source, source.with_name("sharp.png"), source.with_name("result.json"),
+                stand_in["python"], stand_in["weights"], one_way="oak boards",
+                regions=[["wall", 20, 10, 460, 630], ["corner", 510, 60, 610, 580]])
+    assert not stand_in["calls"]
+    assert not source.with_name("sharp.png").exists()
+
+
+@pytest.mark.parametrize("bounds", [
+    ["", 0, 0, 160, 160], ["cap", -1, 0, 100, 100], ["cap", 0, 0, 100, 321],
+    ["cap", 0, 0, 321, 100], ["cap", 30, 10, 0, 200], ["cap", 0, 20, 120, 20],
+    ["cap", 0.5, 0, 120, 120], ["cap", "a", 20, 100, 200], ["missing", 1, 2],
+])
+def test_a_bad_detail_rectangle_is_not_silently_clipped(bounds):
+    with pytest.raises(ValueError, match="region"):
+        sharpen_reference.check_regions(grain(size=320), [bounds])
+
+
+def test_named_regions_must_be_measurable_and_unique():
+    area = ["pier", 0, 0, 320, 320]
+    with pytest.raises(ValueError, match="pier.*too little"):
+        sharpen_reference.check_regions(np.full((320, 320), 130), [area])
+    with pytest.raises(ValueError, match="unique"):
+        sharpen_reference.check_regions(grain(size=320), [area, area])
+
+
+def test_multiple_regions_reach_the_stage_and_survive_in_its_receipt(stand_in, tmp_path):
+    from reference_asset_compiler import cli
+    flags = ["--detail-region", "corner", "0", "0", "192", "320",
+             "--detail-region", "sill", "96", "64", "384", "384"]
+    args = cli.build_parser().parse_args(["run-stage", "sharpen-reference", "--source", "a.png",
+                                          "--output", "b.png", "--report", "b.json", *flags])
+    studio = studio_tree(tmp_path / "studio")
+    assert "detail_region" in STAGES["sharpen-reference"]["options"]
+    options = {"detail_region": args.detail_region}
+    assert prepare_sharpen_reference(options, studio)["arguments"][-len(flags):] == flags
+    assert "--detail-region" not in prepare_sharpen_reference({}, studio)["arguments"]
+    with pytest.raises(StageError, match="NAME"):
+        prepare_sharpen_reference({"detail_region": ["wrong"]}, studio)
+    cv2.imwrite(str(stand_in["source"]), grain(size=384))
+    output, report = tmp_path / "sharp.png", tmp_path / "result.json"
+    sharpen(stand_in["source"], output, report, stand_in["python"], stand_in["weights"],
+            regions=args.detail_region)
+    checks = json.loads(report.read_text())["detail_regions"]
+    assert [c["name"] for c in checks] == ["corner", "sill"]
+    assert checks[1]["bounds_px"] == [96, 64, 384, 384]
+    assert all(c["tile_px"] == 64 and c["verdict"] == "even" for c in checks)
+    assert len(stand_in["calls"]) == 1
