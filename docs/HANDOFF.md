@@ -9698,3 +9698,23 @@ Run `tests/test_registered_timber.py` with `tests/test_reference_patch.py`.
 The playbook covers registration, grain response and the moving-light
 check. The original model, native source and images stay in the project.
 The owner decides whether to accept the appearance in Framewright.
+
+## 2026-12-12 — Inspect hero finishes and protect mixed atlases
+
+See [close inspection](CLOSE_INSPECTION.md). Use the optional texture
+manifest on `inspect-surface`, `player_views` on `polish-review`, class
+assignments on `bake-detail` and `class_scope` on registered patches.
+The stages never promote an asset. The standard painters are unchanged.
+
+The Frastown bench v3 worktop flagged uniform roughness at four scales.
+At 35 cm the 90th percentile normal tilt measured 0.963° on v3 and
+9.706° on v4. Both packed review copies reopened with 14 renders each.
+An 8K wall bake produced separate stone and oak gains of 2.268924 and
+2.939674 at a shared 3.8° target. The ordinary 1K awning comparison gave
+identical GLBs. Deliberately removing the spatial bounds let a cloth
+projection spill onto 55,369 labelled hardware and leather texels.
+Protecting the cut preserved all of them and matched every canvas sample.
+
+The freight hall pier measured 0.793° in a 35 cm crop despite visible
+detail in the colour. Inspect the relief under moving light before deciding
+on a change. No project assets were published or revised by these tests.

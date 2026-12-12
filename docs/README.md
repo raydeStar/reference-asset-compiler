@@ -34,6 +34,7 @@ escalations are retained verbatim so nobody repeats them. Start with
 - [EYE_DETAIL.md](EYE_DETAIL.md) - lid-margin lashes (pronounced/subtle/none presets) and eye occlusion that follow face morphs; append-only.
 - [RAIDER_POLISH_REPLAY.md](RAIDER_POLISH_REPLAY.md) - exact Raider replay and the boundary between shared stages and artistic decisions.
 - [GAME_REVIEW.md](GAME_REVIEW.md) — the paved road from a polished character GLB to a playable, closeup-checked review in the game: one recipe, one command, Remora's fixes as defaults.
+- [CLOSE_INSPECTION.md](CLOSE_INSPECTION.md) — close material checks, distance renders, class relief and protected repairs.
 - [REFERENCE_PATCH.md](REFERENCE_PATCH.md) — registered concept-conditioned surface repairs, UV coverage, payload cleanup and the Raider quality checkpoint.
 - [DETAIL_LAYER.md](DETAIL_LAYER.md) — detail tiles for what a sheet cannot hold, the Unreal material that repeats them, and the guards around the engine runs.
 - [CHARACTER_SHOWCASE.md](CHARACTER_SHOWCASE.md) — how the README captures and GIF are reproduced with provenance.

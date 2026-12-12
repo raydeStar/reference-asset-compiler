@@ -3739,3 +3739,18 @@ the top. The unlit end view exposed streaking that looked like contact
 shadow under studio light. Measure the break in depth, feather inward and
 start from the last source with clean iron when the old spill lies outside
 the new scope.
+
+### 2026-12-12 — Calibrate and check a material within its own footprint
+
+On a mixed 512 px crop of CT-08.1-B, substituting the earlier stone while
+holding the oak colour fixed changed all 71,256 oak normal samples under
+whole-sheet tilt calibration. The independent bake changed zero. Separate
+gain alone is insufficient. Both the blur and the finite differences need
+to exclude the other class.
+
+An early check refused the wall because the Cycles coverage pass includes
+eight pixels of padding. Instead rasterize UV0 at the resolution of the
+reviewed labels. All 8,087,046 occupied mask texels had an ID. Likewise,
+measure a claimed finish inside that class when a far view includes other
+materials. An early test expected a single roughness on a two-finish view.
+Selecting the intended class fixed the test without moving a threshold.

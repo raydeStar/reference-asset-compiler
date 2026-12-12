@@ -5,6 +5,9 @@
 For the complete operating sequence and review checklist, start with the
 [canonical character surface workflow](CHARACTER_SURFACE_WORKFLOW.md).
 
+On a mixed finish, use [class protection and close inspection](CLOSE_INSPECTION.md)
+to keep the repair inside the selected material and review the light across the join.
+
 `reference-patch` maps reviewed, image-conditioned repairs onto an acquired GLB.
 `prune-payload` then removes abandoned embedded images and materials without
 re-encoding the images still in use. Both are CPU stages in `rac run-stage`.

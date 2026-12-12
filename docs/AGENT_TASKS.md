@@ -37,18 +37,17 @@ without his word.
 ### Close-up follow-ups (2026-11-30)
 
 From the CT-08.1-B work (`sharpen-reference`, `detail-tiles`,
-[DETAIL_LAYER.md](DETAIL_LAYER.md)). None is started.
+[DETAIL_LAYER.md](DETAIL_LAYER.md)). See also [close inspection](CLOSE_INSPECTION.md).
 
-- **One relief gain for the whole sheet.** `bake-detail --relief-tilt` picks a
-  gain from the 90th-percentile slope of every texel. Sharpening the stone
-  lowered it from 3.31 to 2.36, so the oak's derived relief got 29% shallower.
-  Accept: a gain per surface class when a surface mask is given, the wall's
-  oak tilt unchanged whether or not the stone is sharpened, receipts name each
-  gain.
+- **Class relief follow-up.** The masked bake now separates the two gains.
+  Check the resulting normal map under a moving light on more mixed
+  surfaces, particularly narrow trim and small islands.
 - **A material boundary that follows triangles.** The oak/limestone line on
   the window's top edge wanders 2.7 mm RMS (14 mm peak to valley) because the
   label is per triangle and the triangles there are 20 mm; the mesh edge is
-  straight to 1.2 mm. Accept: the boundary cut per texel along the crease, the
+  straight to 1.2 mm. Projection and relief can now respect a reviewed
+  per-texel cut. Finding the actual crease automatically is still open.
+  Accept: the boundary cut per texel along the crease, the
   colour, the response and the relief all following it, measured the way
   `Close-Blur-20261130` measured it.
 - **Tiles for more than pitted stone.** `detail-tiles` knows `pores`. Wood

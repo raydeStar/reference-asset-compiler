@@ -15,6 +15,12 @@ truthfully reports 0 of 7 assets ready.
 
 ### Registered texture checks
 
+[Close surface inspection](CLOSE_INSPECTION.md) adds optional, named
+material checks to `inspect-surface` and perspective distance shots to
+`polish-review`. Mixed-atlas `bake-detail` can calibrate relief independently
+for each class. `reference-patch` can protect adjacent class IDs. These
+features are opt-in. The existing whole-model painter is unchanged.
+
 `sharpen-reference` accepts repeated [named detail regions](REFERENCE_PATCH.md#local-detail-and-joinery).
 Use them for local stretch on composite donors. The close-view workflow also
 checks matched joints, material boundaries, and all sides of the packed asset.
