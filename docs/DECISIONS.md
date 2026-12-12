@@ -3754,3 +3754,10 @@ reviewed labels. All 8,087,046 occupied mask texels had an ID. Likewise,
 measure a claimed finish inside that class when a far view includes other
 materials. An early test expected a single roughness on a two-finish view.
 Selecting the intended class fixed the test without moving a threshold.
+
+Aim the 35 cm diagnostic key at the selected point in camera space. The
+usual quarter-view studio key was on the far side of the CT-12.1-A pier.
+Left and right frames differed by only 0.22 levels on average. With a
+camera-relative sweep and the studio fill and rim muted during those
+three frames they differed by 60.35. This verifies a meaningful lighting
+change. The stone's apparent depth remains a human judgement.

@@ -81,7 +81,9 @@ rac run-stage polish-review --source $source --textures lights.json --output lit
 ```
 
 Inspect `lit/Review.html`. Blender renders a real 50° perspective camera at
-each distance and moves the key left, centre and right at 35 cm. Check
+each distance. At 35 cm it turns off the fill and rim and moves one area
+light around the selected point (65° left, centre and 65° right, relative
+to the camera). The ordinary studio and quarter shots stay unchanged. Check
 the work surface, a join and a return. Compare shadows that stay fixed
 in the unlit colour against the clay and moving light. Inspect the packed
 result in the target viewer. A headset still needs its own check.

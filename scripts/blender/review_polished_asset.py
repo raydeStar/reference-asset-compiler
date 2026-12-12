@@ -155,8 +155,31 @@ def main(argv):
             lights[0].location = center + Vector((x, -1.8, 1.3))*span
             lights[0].rotation_euler = (center-lights[0].location).to_track_quat('-Z', 'Y').to_euler()
             render(views[1], 'light-'+n+'-')
+        if studies:
+            # The studio key can be behind a wall. Illuminate the side the
+            # player sees and sweep about that target at constant distance.
+            key = lights[0]
+            power, width = key.data.energy, key.data.size
+            for light in lights[1:]:
+                light.hide_render = True
+            reach = 1.2
+            key.data.energy, key.data.size = 24 * reach**2, .30 * reach
             for detail in studies:
-                render(detail, 'light-'+n+'-')
+                target = z_up(detail['center'])
+                basis = (-z_up(detail['axis'])).to_track_quat('-Z', 'Y')
+                for label, degrees in [('left', -65), ('center', 0), ('right', 65)]:
+                    angle = math.radians(degrees)
+                    direction = basis @ Vector((math.sin(angle), .08, math.cos(angle))).normalized()
+                    key.location = target + direction * reach
+                    key.rotation_euler = (-direction).to_track_quat('-Z', 'Y').to_euler()
+                    render(detail, 'light-'+label+'-')
+                    records[-1]['inspection_light'] = dict(
+                        camera_relative_degrees=degrees, distance_m=reach,
+                        blender_position_m=list(key.location), energy_w=key.data.energy,
+                        area_width_m=key.data.size)
+            key.data.energy, key.data.size = power, width
+            for light in lights[1:]:
+                light.hide_render = False
         lights[0].location = original
         lights[0].rotation_euler = (center-original).to_track_quat('-Z', 'Y').to_euler()
     # Save the held review state before diagnostic rotations; native authority stays untouched.
