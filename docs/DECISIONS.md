@@ -3739,3 +3739,55 @@ the top. The unlit end view exposed streaking that looked like contact
 shadow under studio light. Measure the break in depth, feather inward and
 start from the last source with clean iron when the old spill lies outside
 the new scope.
+
+## 2026-12-12 — Material variants on existing props
+
+Both portable Material Maker 1.8 and 1.7 Windows exports exited with
+`0xC0000005` before writing a field. Neither supplied a usable map. The
+CPU variation stage therefore uses the existing NumPy, OpenCV and Pillow
+stack. A single skewed projection stretched enamel wear diagonally around
+the shaft. Sample between noise slices in object space instead. Measure
+the inner faces of the tray stock, since even a few millimetres of error
+can turn the grain midway through a handle.
+
+Count embedded image bytes separately from total GLB size. A protected
+material can still refer to a shared original map. Give each targeted slot
+its own new maps, clear unused space before padding, and leave every
+existing AO binding intact.
+
+On Windows, OpenCV 5 returned a single value for distant tile offsets
+even with wrap enabled. Fold outlying coordinates into the tile before
+sampling. The regression compares the same detailed field thousands of
+texels apart, including a negative offset.
+
+The bakery display packs the bread and the counter into a single material.
+Use saved triangle labels for that boundary. Some exporters split vertices
+at hard edges. Verify the original label archive against its own mesh, then
+compare every ordered triangle corner to the target, with exact UVs and a
+one-micrometre tolerance on each position coordinate. Reject reordered faces.
+A strip with no seeded loaf must skip the empty OpenCV lookup.
+
+Color alone misclassified warm areas on the display strap and cool contact
+edges on the wooden shelf. The counter profile also tests the measured raised
+strap and shelf plane. Check both regions against the unmodified source under
+the same light. Use a softer, two-scale distribution for powder on boards.
+Isolated bright flecks at this scale read as coarse salt.
+
+A correct archive hash cannot prove semantic coverage. A low-angle
+view showed cabinet paint on the underside of the braided loaf, already
+present in the original. The optional measured display bounds recover
+missed returns only inside the clear shelf footprint and report their
+count separately. Keep the original labels for comparison.
+
+The bread shelf and the side rail have different pitches. Extending the
+shelf plane into the end wood turned vertical grain sideways in the middle
+of the panel. For inset boards use measured depth and the actual underside
+of the raised rail. Follow each member in stock coordinates, shared by
+colour, roughness and normal detail. Check both ends and the cut lip under
+raking light. Replaying from the source avoids a second JPEG generation.
+
+The lower counter panel showed two narrow horizontal lines in both
+the source paint and the hybrid finish. There was no matching step in
+geometry, normal or occlusion. Repair the affected colour before layering
+grain, using clean samples along the same vertical fibres. Check for real
+crosspieces before selecting a panel. Keep the source and a matched view.
