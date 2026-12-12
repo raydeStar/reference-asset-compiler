@@ -1,0 +1,183 @@
+"""End-to-end GLB tests for the optional, CPU-only rest-space material pass."""
+
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from test_material_sweep import swatch
+
+pytest.importorskip("cv2")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from compress_textures import read_glb, write_glb  # noqa: E402
+from hybrid_finish import encoded_channel, finish, halo  # noqa: E402
+from hybrid_surfaces import Fields, PROFILES  # noqa: E402
+from surface_atlas import read_image  # noqa: E402
+
+
+WOOD = dict(
+    half_span_m=[0.325, 0.2],
+    end_thickness_m=0.027,
+    rail_thickness_m=0.028,
+    bed_m=0.018,
+    grip_half_m=0.07,
+    grip_z_m=0.056,
+    end_height_m=0.099,
+    rail_height_m=0.067,
+    stain_rgb=[106, 62, 34],
+    knots_m=[[0.0, 0.02, 0.01]],
+)
+CLOTH = dict(
+    ridge_m=3.25, eave_m=2.2, pitch_m=0.0031, stripe_m=1.27, half_width_m=1, ink_rgb=[15, 45, 55]
+)
+IRON = dict(
+    cap_z_m=0.19,
+    cap_radius_m=0.19,
+    contact_z_m=0.12,
+    foot_z_m=-0.22,
+    band_z_m=0.05,
+    enamel_rgb=[21, 61, 72],
+    mark_rgb=[201, 144, 62],
+)
+
+
+def painted(tmp_path):
+    source, _ = swatch(tmp_path)
+    doc, binary = read_glb(source.read_bytes())
+    blob = bytearray(binary)
+    doc.update(images=[], textures=[])
+    mat = doc["materials"][0]
+    maps = []
+    for name, value in [
+        ("oak", [134, 80, 47]),
+        ("normal", [128, 128, 255]),
+        ("shared", [142, 132, 111]),
+    ]:
+        pixels = np.full((64, 64, 3), value, dtype="u1")
+        maps.append(encoded_channel(doc, blob, None, name, pixels))
+    mat["pbrMetallicRoughness"] = dict(baseColorTexture=maps[0], metallicRoughnessTexture=maps[2])
+    mat.update(normalTexture=maps[1], occlusionTexture=maps[2])
+    # A second slot still uses the original base color. Repacking must keep it.
+    doc["materials"][1]["pbrMetallicRoughness"] = dict(baseColorTexture=maps[0])
+    prims = doc["meshes"][0]["primitives"]
+    prims.append(dict(prims[0], material=1))
+    doc["buffers"][0]["byteLength"] = len(blob)
+    raw = write_glb(doc, bytes(blob))
+    source.write_bytes(raw)
+    cfg = dict(
+        schema="rac.hybrid-recipe.v1",
+        source_sha256=hashlib.sha256(raw).hexdigest(),
+        seed=7,
+        profile="handled-wood",
+        settings=WOOD,
+        axes=[1, 2, -3],
+        origin_m=[0, 0, 0],
+        materials={"0": "Hand-painted"},
+    )
+    return source, cfg
+
+
+def test_replay_and_shared_resources(tmp_path):
+    source, cfg = painted(tmp_path)
+    recipe = tmp_path / "finish.json"
+    recipe.write_text(json.dumps(cfg))
+    first = tmp_path / "a.glb"
+    second = tmp_path / "b.glb"
+    a = finish(source, first, tmp_path / "a.json", recipe)
+    b = finish(source, second, tmp_path / "b.json", recipe)
+    assert a["output_sha256"] == b["output_sha256"] != a["source_sha256"]
+    assert a["materials"][0]["covered_texels"] == 4096
+    assert a["visual_acceptance"] == "pending" and not a["production_ready"]
+    before, old = read_glb(source.read_bytes())
+    after, new = read_glb(first.read_bytes())
+    assert before["meshes"] == after["meshes"] and before["nodes"] == after["nodes"]
+    for entry in before["accessors"]:
+        view = before["bufferViews"][entry["bufferView"]]
+        start = view["byteOffset"]
+        assert old[start : start + view["byteLength"]] == new[start : start + view["byteLength"]]
+    for slot in ("occlusionTexture", "baseColorTexture"):
+
+        def retained(doc, blob):
+            key = (
+                doc["materials"][0]
+                if slot == "occlusionTexture"
+                else doc["materials"][1]["pbrMetallicRoughness"]
+            )
+            image = doc["images"][doc["textures"][key[slot]["index"]]["source"]]
+            bv = doc["bufferViews"][image["bufferView"]]
+            offset = bv["byteOffset"]
+            return blob[offset : offset + bv["byteLength"]]
+
+        assert retained(before, old) == retained(after, new)
+    mat = after["materials"][0]
+    assert (
+        mat["occlusionTexture"]["index"]
+        != mat["pbrMetallicRoughness"]["metallicRoughnessTexture"]["index"]
+    )
+    for slot in (
+        mat["normalTexture"],
+        mat["pbrMetallicRoughness"]["baseColorTexture"],
+        mat["pbrMetallicRoughness"]["metallicRoughnessTexture"],
+    ):
+        assert np.std(np.asarray(read_image(after, new, slot))[:, :, 1]) > 1
+    with pytest.raises(ValueError, match="distinct"):
+        finish(source, first, tmp_path / "fresh.json", recipe)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        dict(axes=[1, 1, 3]),
+        dict(materials={"1": "Hand-painted"}),
+        dict(source_sha256="0" * 64),
+        dict(origin_m=[0, 0]),
+        dict(jpeg_quality=56),
+    ],
+)
+def test_fail_closed(tmp_path, change):
+    source, cfg = painted(tmp_path)
+    recipe = tmp_path / "finish.json"
+    recipe.write_text(json.dumps({**cfg, **change}))
+    with pytest.raises(ValueError):
+        finish(source, tmp_path / "derivative.glb", tmp_path / "attempt.json", recipe)
+    assert not (tmp_path / "derivative.glb").exists()
+
+
+@pytest.mark.parametrize(
+    "name,values", [("handled-wood", WOOD), ("cap-enamel", IRON), ("dyed-canvas", CLOTH)]
+)
+def test_sampling_is_chunk_independent(name, values):
+    p = np.random.default_rng(2).uniform(-0.15, 0.15, (3, 1021)).astype("f")
+    p[2] += {"handled-wood": 0.018, "cap-enamel": 0.24, "dyed-canvas": 2.45}[name]
+    normal = np.zeros_like(p)
+    normal[2] = 1
+
+    def sample(a, b):
+        color = np.full((b - a, 3), [145, 90, 26], dtype="f")
+        return PROFILES[name](Fields(10), p[:, a:b], normal[:, a:b], color, values)
+
+    for full, left, right in zip(sample(0, 1021), sample(0, 311), sample(311, 1021)):
+        assert np.isfinite(full).all()
+        np.testing.assert_allclose(full, np.concatenate([left, right]), atol=0.0001)
+
+
+def test_volume_offsets_keep_the_same_detail_across_distant_tile_wraps():
+    noise = Fields(47)
+    x = np.arange(1024, dtype="f") / 8 + 0.5
+    y = x[::-1] * 0.25
+    expected = noise(x, y)
+    actual = noise(x + 8192, y - 16384)
+    assert np.std(actual) > 0.25
+    np.testing.assert_allclose(expected, actual, atol=0.0001)
+
+
+def test_gutter_matching_across_strips():
+    hit = np.full((520, 20), -1, dtype=np.int32)
+    hit[[254, 261, 510], [10, 4, 12]] = 0
+    donors = {int(dst): int(src) for outer, inner in halo(hit) for dst, src in zip(outer, inner)}
+    assert donors[257 * 20 + 10] == 254 * 20 + 10
+    assert donors[512 * 20 + 12] == 510 * 20 + 12
+    assert 10 not in donors

@@ -9698,3 +9698,18 @@ Run `tests/test_registered_timber.py` with `tests/test_reference_patch.py`.
 The playbook covers registration, grain response and the moving-light
 check. The original model, native source and images stay in the project.
 The owner decides whether to accept the appearance in Framewright.
+
+## 2026-12-12 — CPU material variants for painted props
+
+The optional [hybrid-finish stage](HYBRID_FINISH.md) uses measured stock
+and seeded fields for three finish studies. The input consists of a
+painted GLB and a recipe bound to its digest. The existing normals receive
+fine slopes, while the original occlusion maps remain available even when
+shared with roughness. Inputs, variants and reopened Blender review copies
+stay in the project. No change to inference or production defaults.
+
+Use `tests/test_hybrid_finish.py` to check deterministic replay, shared
+maps, distant sampling and the strip boundary. The first timber study had
+an inner-face grain break and the first enamel study had diagonal
+streaks. Check both details in matched views before accepting any new
+variant. Human review and runtime testing are separate.

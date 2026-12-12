@@ -20,6 +20,13 @@ Use them for local stretch on composite donors. The close-view workflow also
 checks matched joints, material boundaries, and all sides of the packed asset.
 Human visual acceptance remains separate.
 
+### Optional CPU material variants
+
+[`hybrid-finish`](HYBRID_FINISH.md) layers measured wear on existing opaque
+props. Three trials cover grain and grip wear, canvas dye, and enamel on
+cast iron. They retain the geometry and occlusion. Visual acceptance and
+in-engine performance remain open.
+
 ### Optional Meshy geometry acquisition
 
 `crank_from_image.py --geometry-adapter meshy` acquires an untextured

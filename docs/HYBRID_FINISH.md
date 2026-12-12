@@ -1,0 +1,98 @@
+# Hybrid finishes for acquired props
+
+Use `hybrid-finish` to try a material variation on an existing, reference-conditioned
+GLB. It reuses the source paint, dense normal and occlusion. It maps the finish in
+local metres, adds fine slopes to the existing tangent normal and updates color,
+metalness and roughness together. It runs on CPU with the project's `tools`
+extra. No external editor, model service or new weights are required.
+
+These are three **specialized examples**. They depend on the dimensions and
+orientation of the actual stock. They cannot identify parts or correct the
+wrong silhouette. Use material-sweep for class assignments and reference-patch
+where an existing mark or exact donor should be reproduced.
+
+## Run
+
+Work from the source checkout. Use one acquired, unskinned prop mesh in metres
+with distinct, non-overlapping UV0 charts per material, baked AO, opaque base
+color with a white factor, and an equal-size tangent normal (square, up to
+8192 px). The mapping is in local vertex space, before any node transform.
+Measure the stock there. Never scale the model to fit a recipe.
+
+Example `finish.json` for a pitched roof:
+
+```json
+{
+  "schema": "rac.hybrid-recipe.v1",
+  "source_sha256": "replace with the lowercase SHA-256 of the original GLB",
+  "profile": "dyed-canvas",
+  "materials": {"0": "Material.001"},
+  "axes": [1, 2, -3],
+  "origin_m": [0, 0, 0],
+  "seed": 7816,
+  "jpeg_quality": 91,
+  "settings": {
+    "ridge_m": 3.274, "eave_m": 2.2, "pitch_m": 0.0031,
+    "stripe_m": 1.274, "half_width_m": 1.0, "ink_rgb": [15, 45, 55]
+  }
+}
+```
+
+```powershell
+(Get-FileHash .\source.glb -Algorithm SHA256).Hash.ToLowerInvariant()
+rac run-stage hybrid-finish --source source.glb --output variant\model.glb --textures finish.json --report variant\finish.json > variant-stage.log
+```
+
+Bind each target by material index and exact name. Leave other slots out to
+retain their maps. The signed, one-based axes select the stock's length,
+width and up after subtracting the local origin. Here local negative Z is up.
+The seed anchors continuous variation across UV cuts. RGB settings use
+8-bit display values. The stored base map is sRGB and the two data maps
+are linear. Quality 88–98 controls JPEG encoding with full chroma resolution.
+Check `embedded_image_bytes` against the destination before import. Keep the
+original and use fresh output paths for every attempt.
+
+## Fitting the other two examples
+
+Substitute the profile and settings into the same recipe and rebind the
+source, target materials, seed and axes. These examples have a different
+topology and origin from the canopy.
+
+* `handled-wood` expects a rectangular tray with through-grips at both ends.
+  Place the origin at the bottom center. Measure the returns at the inner
+  faces. The 3.5 mm proud band assumes the outermost points are fastenings.
+  The knot list contains along-grain position, cross-grain position and
+  radius in the projected board frame. Inspect both grips and all four
+  inside corners. A high rail on a narrow piece can easily fool the eye.
+
+```json
+{"half_span_m":[0.325,0.2],"end_thickness_m":0.0269,"rail_thickness_m":0.028,"bed_m":0.018,"grip_half_m":0.07,"grip_z_m":0.056,"end_height_m":0.099,"rail_height_m":0.067,"stain_rgb":[106,62,34],"knots_m":[[-0.106,0.053,0.01],[0.174,-0.095,0.006],[0.278,0.116,0.01],[-0.466,-0.117,0.0045],[0.46,0.176,0.0055]]}
+```
+
+* `cap-enamel` expects a round cap centered on the local vertical, a neck
+  and a bolted foot. All heights are relative to the chosen origin. The
+  example has a separate brushed steel material. Omit it from the targets
+  to protect it. Inspect the marking from above and at grazing incidence.
+
+```json
+{"cap_radius_m":0.19,"cap_z_m":0.19,"contact_z_m":0.121,"foot_z_m":-0.219,"band_z_m":0.056,"enamel_rgb":[20,62,75],"mark_rgb":[201,144,62]}
+```
+
+For `dyed-canvas`, align X with the ridge. The stripe position is measured
+down a roughly 45-degree slope. A red-to-blue difference separates ochre canvas
+from pale patches. Check repairs and end returns on both sides. Review for
+aliasing in the actual target renderer before using a fine weave in VR.
+
+## Review
+
+Start each variation from the acquired source. Keep the same cameras, lighting
+and sample count for comparisons with `polish-review`. Include the closest
+reachable surface and test it under a moving light. Open the packed copy and
+check AO, gloss at edges, seam crossings and the original reference.
+The UV area check is a gross overlap check only. Prefer clean unique charts
+and inspect padding and mip behavior at distance. Save the JSON recipe with
+the GLB and the stage log. A successful pass still requires visual acceptance.
+
+Report time for this stage separately from Blender review and from the original
+acquisition and paint. A finish on an existing model is a much smaller job
+than making a new one. No default painting or acquisition settings change.

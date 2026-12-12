@@ -3739,3 +3739,23 @@ the top. The unlit end view exposed streaking that looked like contact
 shadow under studio light. Measure the break in depth, feather inward and
 start from the last source with clean iron when the old spill lies outside
 the new scope.
+
+## 2026-12-12 — Material variants on existing props
+
+Both portable Material Maker 1.8 and 1.7 Windows exports exited with
+`0xC0000005` before writing a field. Neither supplied a usable map. The
+CPU variation stage therefore uses the existing NumPy, OpenCV and Pillow
+stack. A single skewed projection stretched enamel wear diagonally around
+the shaft. Sample between noise slices in object space instead. Measure
+the inner faces of the tray stock, since even a few millimetres of error
+can turn the grain midway through a handle.
+
+Count embedded image bytes separately from total GLB size. A protected
+material can still refer to a shared original map. Give each targeted slot
+its own new maps, clear unused space before padding, and leave every
+existing AO binding intact.
+
+On Windows, OpenCV 5 returned a single value for distant tile offsets
+even with wrap enabled. Fold outlying coordinates into the tile before
+sampling. The regression compares the same detailed field thousands of
+texels apart, including a negative offset.
