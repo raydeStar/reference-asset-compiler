@@ -128,3 +128,38 @@ def test_hash_and_scope_required(tmp_path):
     with pytest.raises(ValueError, match="separate bounds"):
         project_patch(source, tmp_path / "out.glb", tmp_path / "out.json", recipe)
     assert not (tmp_path / "out.glb").exists()
+
+
+def test_long_edge_overhang_does_not_repaint_recessed_support(tmp_path):
+    from project_reference_patch import sample, scope_weight
+
+    _, _, t, a, b = fixture(tmp_path)
+    job = timber.prepare(t, a, b)
+    # Two cut ends, a point in the fade and a metal lip below each end.
+    pos = np.array(
+        [
+            [0, 0.006, 0.001],
+            [0.012, 0.006, 0.001],
+            [0, 0.006, 0.0019],
+            [0.0003, 0.006, 0.0021],
+            [0.0117, 0.006, 0.0021],
+        ],
+        "f",
+    )
+    bounds = [[-0.001, -0.001, -0.001], [0.013, 0.013, 0.002]]
+    blend = scope_weight(pos, {"bounds": bounds, "feather_m": 0.0002})
+    np.testing.assert_allclose(blend, [1, 1, 0.5, 0, 0], atol=1e-5)
+    color, normal, response = [
+        np.tile(np.array(v, "f"), (len(pos), 1))
+        for v in ([40, 50, 60, 255], [0, 0, 1], [172, 83, 240, 211])
+    ]
+    protected = [arr[3:].copy() for arr in (color, normal, response)]
+    along, down = np.tile([0.0, 1.0, 0.0], (5, 1)), np.tile([0.0, 0.0, 1.0], (5, 1))
+    stats = timber.apply(job, pos, along, down, blend, 0.2, color, normal, response, sample)
+    # The third point is still a cut-end sample. Its scope weight governs
+    # transfer strength, while the two recessed supports are outside scope.
+    assert stats == {"texels": 3, "end_texels": 3, "registered_joints": 1}
+    np.testing.assert_allclose(response[:, 2], [0, 0, 120, 240, 240], atol=0.01)
+    assert np.all(response[:, 0] == 172)
+    for old, new in zip(protected, (color, normal, response)):
+        np.testing.assert_array_equal(old, new[3:])

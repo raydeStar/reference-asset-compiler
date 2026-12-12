@@ -3724,3 +3724,9 @@ end. Derive slope and roughness from local detail on the same reference,
 keeping broad stains out of the height signal. A turned edge, a shallow
 light angle and a crosscut are part of close review. Leave unrelated camera
 recipes and hardware outside the repair alone.
+
+The first trial inherited a region that included the iron return underneath
+the top. The unlit end view exposed streaking that looked like contact
+shadow under studio light. Measure the break in depth, feather inward and
+start from the last source with clean iron when the old spill lies outside
+the new scope.

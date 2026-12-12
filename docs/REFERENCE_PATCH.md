@@ -148,6 +148,13 @@ the worktop, its clearances and the hardware first.
   change, including any hidden surface in the box. Split the work into
   camera patches instead if other materials cross the box. This mapping
   assumes a straight slab. It does not register an independent underside.
+* Check the overhang in a side and end view **with lighting off**. Look at
+  the narrow strip just below the lower bevel. Shadow can hide spilled
+  colour here. Compare that strip with the last clean source. If it carries
+  wood onto metal, measure where the underside meets its support in the
+  depth guide. End the feather inside the timber, restore the clean base and
+  repeat the same-camera check. Shrinking a new patch alone will leave any
+  spill already baked into the previous candidate.
 * Check that the long grain folds around each long edge, that growth rings
   appear on the short cuts and that each joint meets its mate. Inspect the
   packed result at hand distance under a moving key. Light should break up
