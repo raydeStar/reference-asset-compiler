@@ -60,6 +60,7 @@ is started by either command.
 | `reference-patch` | Projects saved registered images into scoped material regions, with visibility guidance and declared normal relief/response. See [reference mapping](REFERENCE_PATCH.md). |
 | `material-sweep` | Applies explicit material classes and optional masks to metallic, roughness, specular and normal response. Unselected materials remain marked `keep`. See [material sweep](MATERIAL_SWEEP.md). |
 | `eye-detail` | Appends lid-margin lash cards (`pronounced`/`subtle`/`none`) and an eye-occlusion shell that follow the head morphs. Append-only. See [eye detail](EYE_DETAIL.md). |
+| `hair-detail` | Bakes grain, normal, roughness/specular and anisotropy maps on existing static portrait hair and traces sparse flyaways. Requires the [hair dependencies and setup](HAIR_DETAIL.md). |
 | `prune-payload` | Removes unreachable replaced payload without re-encoding retained images or geometry. |
 | `polish-review` | Renders front/quarter/side/back, three key-light positions, optional closeups and explicit bone-rotation cases. Saves and reopens a packed GLB-import review `.blend`. |
 

@@ -40,6 +40,8 @@ the bundle. The summary:
   and registered concept-conditioned AI references. The canonical operating
   standard is [docs/CHARACTER_SURFACE_WORKFLOW.md](docs/CHARACTER_SURFACE_WORKFLOW.md);
   it includes exposed-surface checks after geometry removal and consumer replay.
+  For existing sculpted hair on static portraits, see the optional
+  [local hair-detail stage](docs/HAIR_DETAIL.md). Preserve the rigged authority.
 - TRELLIS.2 and IntrinsicAnything are isolated texture challengers, not the
   default; IntrinsicAnything is stopped.
 - Humanoid rigging is `scripts/run_rig_candidate.ps1`: Auto-Rig Pro when the

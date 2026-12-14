@@ -1,0 +1,26 @@
+{
+  "schema": "reference-asset-compiler.polish-recipe.v1",
+  "source": {
+    "path": "../../work/mesh2hair-20261214/characters/Ennix/controlled/Ennix-baseline.glb",
+    "sha256": "a1dc47c098a35b09b74f9f0e7d3fbc4e46376c73cf6cab073095bcaee2f2a188"
+  },
+  "acquisition_provenance": "Ennix R14 inherits the R13 mapped head and R01 image-conditioned character mapping. This derivative uses the static review portrait.",
+  "steps": [
+    {
+      "id": "hair",
+      "stage": "hair-detail",
+      "config": {
+        "schema": "reference-asset-compiler.hair-detail-recipe.v1",
+        "sections": {
+          "fringe": "hair",
+          "crown": "Espresso and copper hair"
+        },
+        "tone": "warm",
+        "retained_hair": [
+          "Scalp hair",
+          "Reference painted flyaways"
+        ]
+      }
+    }
+  ]
+}

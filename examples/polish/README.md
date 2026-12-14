@@ -1,10 +1,14 @@
 # Surface finishing recipes
 
-These examples bind retained local Raider and Remora inputs. The
+These examples bind retained local Raider, Remora and Ennix inputs. The
 [canonical character surface workflow](../../docs/CHARACTER_SURFACE_WORKFLOW.md)
 explains the diagnosis, reference and review decisions around these commands. Large character binaries and
 generated references are not distributed in the repository. Do not substitute a
 different file and keep its old hash; create a new recipe with honest provenance.
+
+For `remora-hair-detail.json` and `ennix-hair-detail.json`, follow the
+[static hair setup and replay](../../docs/HAIR_DETAIL.md). These use the
+separate `hair` extra, local MikkTSpace and offline Blender.
 
 From the checkout, with `python -m pip install -e ".[polish]"`:
 

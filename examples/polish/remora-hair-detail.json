@@ -1,0 +1,24 @@
+{
+  "schema": "reference-asset-compiler.polish-recipe.v1",
+  "source": {
+    "path": "../../work/mesh2hair-20261214/characters/Remora/controlled/Remora-baseline.glb",
+    "sha256": "85d6f93467ab9139da9117ea0c23f8541c4e90a905684979ee997e04c756c208"
+  },
+  "acquisition_provenance": "Approved Remora B head reference conditioned Pixal34. Extraction39 and the face89 skin bake supply the fixed portrait and braid.",
+  "steps": [
+    {
+      "id": "hair",
+      "stage": "hair-detail",
+      "config": {
+        "schema": "reference-asset-compiler.hair-detail-recipe.v1",
+        "sections": {
+          "sweep": "Remora_BraidedKnot_hair_56"
+        },
+        "tone": "cool",
+        "retained_hair": [
+          "Remora_BraidedKnot_scalp-cap_56"
+        ]
+      }
+    }
+  ]
+}

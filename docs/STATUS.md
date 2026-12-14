@@ -2,7 +2,7 @@
 
 *Type: reference*
 
-Last updated: 2026-12-12. This file holds the current state only and is
+Last updated: 2026-12-14. This file holds the current state only and is
 rewritten in place. History is in [HANDOFF.md](HANDOFF.md) (append-only,
 dated); failures and retained lessons are in [DECISIONS.md](DECISIONS.md);
 scoped open work is in [AGENT_TASKS.md](AGENT_TASKS.md). The stage names below
@@ -12,6 +12,17 @@ Every `work/`, `out/` and `output/` path here is on the development workstation
 and ignored by Git. Nothing in this repository is production-ready; the
 checked-in cohort snapshot (`docs/evidence/v1-cohort-audit-current.json`)
 truthfully reports 0 of 7 assets ready.
+
+### Directional hair on Remora and Ennix
+
+The `fine04` static hair treatment was accepted on both portraits.
+Use the optional [hair-detail recipes](HAIR_DETAIL.md) for replay.
+Matched views and paired GLBs are under `work/hair-materials-20261214/`
+in each character's `fine04/` folder. Single portraits are under
+`work/hair-ship-20261214/release/{Remora,Ennix}/steps/hair/artifact.glb`.
+Before any game adoption, compare under actual consumer lighting, especially
+Remora's part and Ennix's crown. Rig binding, motion and runtime cost are open.
+The character authorities and ledger are unchanged.
 
 ### Registered texture checks
 

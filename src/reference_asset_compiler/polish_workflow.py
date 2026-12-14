@@ -19,9 +19,9 @@ from .stages import STAGES, resolve_blender, run_stage
 SCHEMA = 'reference-asset-compiler.polish-recipe.v1'
 ALLOWED = {'inspect-surface', 'repair-bounds', 'restore-surface', 'capture-reference',
            'reference-patch', 'material-sweep', 'prune-payload', 'polish-review', 'repack-surface',
-           'eye-detail'}
+           'eye-detail', 'hair-detail'}
 MUTATES = {'repair-bounds', 'restore-surface', 'reference-patch', 'material-sweep',
-           'prune-payload', 'repack-surface', 'eye-detail'}
+           'prune-payload', 'repack-surface', 'eye-detail', 'hair-detail'}
 FILE_KEYS = {'image', 'guide', 'donor', 'profile', 'mask', 'target_profile'}
 ID = re.compile(r'[a-z0-9][a-z0-9-]{0,63}')
 
@@ -89,7 +89,20 @@ def toolchain(root, recipe, blender=None):
                   'eye_detail.py'])}
     sources |= {root / p for p in scripts}
     versions = {}
-    for package in ('numpy', 'scipy', 'Pillow', 'opencv-python-headless', 'opencv-python', 'xatlas'):
+    stages = {s['stage'] for s in recipe['steps']}
+    packages = ['numpy', 'scipy', 'Pillow', 'opencv-python-headless', 'opencv-python', 'xatlas']
+    if 'hair-detail' in stages:
+        packages.extend(['numba', 'llvmlite'])
+        folder = root / 'scripts' / 'hair'
+        sources.update(folder / name for name in (
+            '__init__.py', 'flow.py', 'grain.py', 'trace.py', 'wisps.py', 'tangent.mjs',
+            'package.json', 'package-lock.json'))
+        mikk = folder / 'node_modules/three/examples/jsm/libs/mikktspace.module.js'
+        node = shutil.which('node')
+        if not node or not mikk.is_file():
+            raise ValueError('hair-detail needs Node and npm ci --ignore-scripts --prefix scripts/hair')
+        sources.add(mikk)
+    for package in packages:
         try:
             versions[package] = importlib.metadata.version(package)
         except importlib.metadata.PackageNotFoundError:
@@ -99,7 +112,9 @@ def toolchain(root, recipe, blender=None):
         versions['xatlas_binary_sha256'] = sha256_file(Path(xatlas.__file__))
     result = dict(python=platform.python_version(), versions=versions,
                   code={p.name:sha256_file(p) for p in sorted(sources)})
-    if any(s['stage'] == 'polish-review' for s in recipe['steps']):
+    if 'hair-detail' in stages:
+        result['node'] = _binding(Path(node).resolve())
+    if stages & {'polish-review', 'hair-detail'}:
         executable = Path(resolve_blender(blender)).resolve()
         result['blender'] = _binding(executable)
     return result

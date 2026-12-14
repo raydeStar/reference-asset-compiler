@@ -140,6 +140,9 @@ constants or a universal skin shader.
 - Bare eyeballs read as a doll. Once the eyes are aligned, run
   [`eye-detail`](EYE_DETAIL.md) for lid-margin lashes (pick `pronounced`, `subtle`
   or `none` per character) and the lid shadow over the eyeball.
+- When the haircut matches and individual locks read as a single mass, try
+  [directional hair detail](HAIR_DETAIL.md) on a static head-centred portrait.
+  Check the braid, parting and top joins under the same camera and lighting.
 
 Verify the **exported GLB**, including scalar factors and extension bindings.
 A Blender node adjustment that does not survive glTF export is not a fix.

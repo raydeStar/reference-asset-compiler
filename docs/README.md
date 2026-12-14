@@ -32,6 +32,7 @@ escalations are retained verbatim so nobody repeats them. Start with
 - [POLISH_WORKFLOW.md](POLISH_WORKFLOW.md) - retained finishing recipes, AI handoffs, UV/map transport and packed review.
 - [HARD_SURFACE_FINISH.md](HARD_SURFACE_FINISH.md) - static hard-surface parts: maps baked off the geometry, then layered paint, rust and wear.
 - [EYE_DETAIL.md](EYE_DETAIL.md) - lid-margin lashes (pronounced/subtle/none presets) and eye occlusion that follow face morphs; append-only.
+- [HAIR_DETAIL.md](HAIR_DETAIL.md) covers the local directional finish for static hair sculpts and the Remora and Ennix replays.
 - [RAIDER_POLISH_REPLAY.md](RAIDER_POLISH_REPLAY.md) - exact Raider replay and the boundary between shared stages and artistic decisions.
 - [GAME_REVIEW.md](GAME_REVIEW.md) — the paved road from a polished character GLB to a playable, closeup-checked review in the game: one recipe, one command, Remora's fixes as defaults.
 - [CLOSE_INSPECTION.md](CLOSE_INSPECTION.md) — close material checks, distance renders, class relief and protected repairs.

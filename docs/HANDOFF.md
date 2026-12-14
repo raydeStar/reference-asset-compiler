@@ -9751,3 +9751,14 @@ Optional `stave_panels_m` addresses original paint streaks on measured
 upright wood only. Check the lower boards from both ends and the rear
 inset against the original under the same light. The stage records the
 number of changed colour texels per panel before procedural shading.
+
+### 2026-12-14 · Directional hair on the original sculpts
+
+The reviewer accepted the `fine04` appearance for Remora and Ennix.
+Added the optional [hair-detail stage](HAIR_DETAIL.md) with source-bound
+recipes for both acquired static portraits. Two local replays produced
+identical single-portrait GLBs. The hair and flyaway vertex streams,
+indices, material settings and twelve PNGs match the reviewed pair after
+accounting for layout offsets. All other portrait nodes are unchanged.
+Retained local comparisons and receipts are under
+`work/hair-ship-20261214/release/`. No rig, game asset or ledger change.

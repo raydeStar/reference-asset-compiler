@@ -140,6 +140,16 @@ STAGES: dict[str, dict[str, Any]] = {
                    "classes of a profile whose fine pattern a sheet cannot hold, for the engine's material to repeat.",
         "produces": "reference-asset-compiler.detail-tiles.v1",
     },
+    "hair-detail": {
+        "runner": "python",
+        "prepare": "hair-detail",
+        "script": "scripts/hair_detail.py",
+        "arguments": ("source", "output", "report"),
+        "options": ("textures",),
+        "output_suffix": ".glb",
+        "summary": "Bake directional hair maps and trace sparse flyaways on an acquired static portrait.",
+        "produces": "reference-asset-compiler.hair-detail.v1",
+    },
     "eye-detail": {
         "runner": "python",
         "script": "scripts/eye_detail.py",
@@ -706,7 +716,12 @@ def run_stage(
     # been accepted is refused before anything is queued.
     context: dict[str, Any] = {}
     prepare = stage.get("prepare")
-    if prepare == "compress-textures":
+    if prepare == "hair-detail":
+        if textures is None:
+            raise StageError("hair-detail requires a bound recipe via --textures")
+        executable = resolve_blender(blender)
+        context = {"arguments": ["--blender", executable], "payload": {"blender": executable}}
+    elif prepare == "compress-textures":
         context = prepare_compress_textures(options or {})
     elif prepare == "cull-unseen":
         context = prepare_cull_unseen(options or {})
