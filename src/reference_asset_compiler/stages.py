@@ -158,6 +158,15 @@ STAGES: dict[str, dict[str, Any]] = {
         "summary": "Discard replaced material images without re-encoding reachable geometry or textures.",
         "produces": "rac.glb-payload-prune.v1",
     },
+    "hybrid-finish": {
+        "runner": "python",
+        "script": "scripts/hybrid_finish.py",
+        "arguments": ("source", "output", "report"),
+        "options": ("textures",),
+        "output_suffix": ".glb",
+        "summary": "Layer metre-scaled wear on an acquired prop, reusing its baked geometry and AO.",
+        "produces": "reference-asset-compiler.hybrid-finish.v1",
+    },
     "material-sweep": {
         "runner": "python",
         "script": "scripts/material_sweep.py",

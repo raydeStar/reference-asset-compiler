@@ -26,6 +26,16 @@ Use them for local stretch on composite donors. The close-view workflow also
 checks matched joints, material boundaries, and all sides of the packed asset.
 Human visual acceptance remains separate.
 
+### Optional CPU material variants
+
+[`hybrid-finish`](HYBRID_FINISH.md) layers measured wear on existing opaque
+props. Trials cover grain and grip wear, canvas dye, enamel on cast iron
+and a labelled bakery display sharing one paint atlas. They retain the
+geometry and occlusion. Optional `end_joinery` settings separate the inset
+staves, sloped rails and cut lip from the bakery shelf. Measured
+`stave_panels_m` can repair transverse paint streaks on upright wood.
+Visual acceptance and in-engine performance remain open.
+
 ### Optional Meshy geometry acquisition
 
 `crank_from_image.py --geometry-adapter meshy` acquires an untextured

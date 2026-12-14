@@ -891,6 +891,13 @@ pixels on trousers, random bright specks, baked lighting, projection outlines,
 and atlas seams. Facial landmarks must align to the modeled eye sockets, nose,
 mouth, jaw, and hairline. The female remains the canonical failing example.
 
+### Material variants on a finished prop
+
+For a measured tray, pitched canopy or capped fitting, try the optional
+[CPU hybrid finish](HYBRID_FINISH.md) on a copy. Check the whole silhouette,
+local grain direction, edges and relief against the same views of the
+source before sending a revision for review.
+
 ## Stage 5 — rigging
 
 For a new humanoid, the preferred authoring tool is the user's licensed

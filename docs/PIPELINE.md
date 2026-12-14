@@ -128,6 +128,10 @@ For painted GLBs, the optional [material sweep](MATERIAL_SWEEP.md) applies
 reviewed surface IDs to roughness, metalness, specular strength and normals.
 Inspect the export under a moving light before accepting the finish.
 
+For a variation on a finished prop, [hybrid-finish](HYBRID_FINISH.md)
+binds procedural grain, dye or enamel to the acquired mesh. Keep the
+original acquisition and material review history with the derivative.
+
 Hard failures include duplicated or stamped features, displaced eyes/nose,
 atlas seam lines, baked shadow holes, projection outlines, random bright
 specks, and material regions that do not follow modeled parts.
