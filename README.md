@@ -77,6 +77,8 @@ For finishing acquired characters, use the
 [canonical surface workflow](docs/CHARACTER_SURFACE_WORKFLOW.md): registered
 concept-conditioned paint repair, semantic PBR materials, consumer-lighting
 review and retained replay recipes from Raider and Remora.
+For static portraits with existing sculpted hair, [directional hair detail](docs/HAIR_DETAIL.md)
+adds grain, highlights and tapered flyaways locally.
 
 | Stage | What runs | What you look at |
 |---|---|---|

@@ -3813,3 +3813,17 @@ the source paint and the hybrid finish. There was no matching step in
 geometry, normal or occlusion. Repair the affected colour before layering
 grain, using clean samples along the same vertical fibres. Check for real
 crosspieces before selecting a panel. Keep the source and a matched view.
+
+## 2026-12-14 · Compare reflections at the same head position
+
+Framewright's side-by-side perspective changes which side of the fringe
+or braid is visible. For a fair material comparison render each head at
+the same position under the same lights and camera, then pair the images.
+Retain the live view to check how highlights move when orbiting.
+
+Increasing roughness globally left a bright patch on the crown. Masking
+specular intensity locally retained fine lines on the locks. Follow the
+authored direction on Ennix's back locks and estimate flow on the irregular
+fringe independently. Review the part and top joins under strong light.
+The control is a static GLB. Compare against actual game shading before
+changing an existing Unreal material.
