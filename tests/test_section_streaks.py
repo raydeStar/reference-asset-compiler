@@ -21,6 +21,11 @@ def test_only_new_horizontal_streaks_on_the_target_surface_are_suggested():
     assert result[30:240, 30:220].mean() > 0.9
     assert not result[30:240, 290:460].any()
     assert not result[300:].any()
+    columns = streak_candidates(base, paint, surface, "vertical")
+    assert columns[30:240, 290:460].mean() > 0.9
+    assert not columns[30:240, 30:220].any()
+    assert not columns[300:].any()
+    np.testing.assert_array_equal(streak_candidates(base, paint, surface, "both"), result | columns)
     assert not streak_candidates(base, base, surface).any()
 
 

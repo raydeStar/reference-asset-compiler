@@ -29,6 +29,8 @@ mode = {mode!r}
 if mode == "fail":
     print("stub refused to export", file=sys.stderr)
     raise SystemExit(3)
+if mode == "silent":
+    print("no receipt, caught by Blender", file=sys.stderr)
 if mode != "silent":
     open(output, "wb").write(b"payload")
     json.dump({{"schema": "test.receipt.v1", "payload": output, "argv": argv[3:]}}, open(report, "w"))
@@ -146,6 +148,7 @@ class StageRunnerTests(unittest.TestCase):
             self.assertFalse(payload["ok"])
             self.assertEqual(payload["exit_code"], 0)
             self.assertIn("wrote no report", payload["error"])
+            self.assertIn("caught by Blender", " ".join(payload["stderr_tail"]))
 
     def test_what_cannot_be_run_is_refused_before_anything_starts(self):
         with tempfile.TemporaryDirectory(prefix="rac-stage-") as raw:

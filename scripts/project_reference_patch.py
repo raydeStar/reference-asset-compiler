@@ -51,6 +51,32 @@ def checked_file(root, item, key):
     return path
 
 
+def class_scope(root, patch, y, x, size):
+    """Sample IDs at the target texel centres. A brass ring is never half canvas."""
+    item = patch["class_scope"]
+    if not isinstance(item, dict) or set(item) != {"mask", "mask_sha256", "include_ids"}:
+        raise ValueError("Class scope needs mask, mask_sha256 and include_ids")
+    ids = item["include_ids"]
+    if (not isinstance(ids, list) or not ids
+            or any(type(v) is not int or not 1 <= v <= 255 for v in ids)
+            or len(set(ids)) != len(ids)):
+        raise ValueError("Include distinct nonzero integer class IDs")
+    if patch.get("fill_unseen_m", 0):
+        raise ValueError("Class protection cannot use a nearest donor across the cut")
+    with Image.open(checked_file(root, item, "mask")) as image:
+        if (image.format != "PNG" or image.mode not in ("L", "P")
+                or image.width != image.height or not 16 <= image.width <= 8192):
+            raise ValueError("Use a square 8-bit class PNG")
+        scale = image.width
+        mask = np.asarray(image)
+    rows = ((2 * y + 1) * scale) // (2 * size)
+    cols = ((2 * x + 1) * scale) // (2 * size)
+    labels = mask[rows, cols]
+    if set(ids) - set(np.unique(labels)):
+        raise ValueError("A requested class misses all occupied texels")
+    return np.isin(labels, ids)
+
+
 def fill_unseen(position, donor, blend, radius):
     """Carry nearby observed colour into tiny projection gaps on the same surface."""
     if not np.isfinite(radius) or radius < 0:
@@ -173,7 +199,7 @@ def project_patch(source, output, report, recipe_path):
         if size < 16 or size > 8192:
             raise ValueError("Atlas size must be between 16 and 8192")
         if "timber_wrap" in patch:
-            permitted = {"material", "size", "bounds", "feather_m", "retain_normal", "timber_wrap"}
+            permitted = {"material", "size", "bounds", "feather_m", "retain_normal", "timber_wrap", "class_scope"}
             if patch.keys() - permitted or patch.get("bounds") is None:
                 raise ValueError("Timber needs separate bounds and cannot mix with camera controls")
             bounds = np.asarray(patch["bounds"], "f")
@@ -280,9 +306,23 @@ def project_patch(source, output, report, recipe_path):
         normals = unit(normals)
         touched = np.zeros(len(pos), bool)
         timber_stats = []
+        protections = []
         for patch, views in patches:
+            def protect(blend):
+                if "class_scope" in patch:
+                    allowed = class_scope(recipe_path.parent, patch, yy, xx, size)
+                    rejected = int(np.count_nonzero((blend > 0) & ~allowed))
+                    blend = np.where(allowed, blend, 0)
+                    if not (blend > .5).any():
+                        raise ValueError("Class scope leaves no visible repair")
+                    protections.append(dict(
+                        mask_sha256=patch["class_scope"]["mask_sha256"],
+                        include_ids=patch["class_scope"]["include_ids"],
+                        excluded_from_blend=rejected, retained_in_blend=int((blend > 0).sum())))
+                return blend
+
             if "timber_wrap" in patch:
-                blend = scope_weight(pos, patch)
+                blend = protect(scope_weight(pos, patch))
                 timber_stats.append(registered_timber.apply(
                     views, pos, tangent, bitangent, blend, float(patch.get("retain_normal", 0.25)),
                     color, normals, response, sample,
@@ -337,6 +377,7 @@ def project_patch(source, output, report, recipe_path):
             if fill_radius and patch.get("bounds") is not None:
                 raise ValueError("fill_unseen_m needs a whole-material patch without bounds")
             donor, blend = fill_unseen(pos, donor, blend, fill_radius)
+            blend = protect(blend)
             color[:, :3] += (donor - color[:, :3]) * blend[:, None]
             retain = float(patch.get("retain_normal", 0.25))
             relief = np.c_[
@@ -385,6 +426,7 @@ def project_patch(source, output, report, recipe_path):
                 size=size,
                 occupied_texels=len(pos),
                 changed_texels=int(touched.sum()),
+                **({"class_protection": protections} if protections else {}),
                 **({"timber_wrap": timber_stats} if timber_stats else {}),
             )
         )

@@ -48,7 +48,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from surface_parts import base_colour_image  # noqa: E402
-from paint_relief import normal_from_paint  # noqa: E402
+from paint_relief import class_relief, normal_from_paint  # noqa: E402
 
 # The node group Blender's glTF exporter reads occlusion out of. The name is
 # the contract; an image wired anywhere else is simply not exported.
@@ -261,6 +261,52 @@ def settle(image):
     return pixels
 
 
+def read_classes(path, source, mesh_object):
+    """Use the same label image as material-sweep, in Blender pixel order."""
+    sys.path[:0] = [str(Path(__file__).resolve().parents[1]),
+                    str(Path(__file__).resolve().parents[2] / "src")]
+    from reference_asset_compiler.polish_glb import read_glb
+    from surface_atlas import raster, triangles
+
+    path = Path(path)
+    raw = path.read_bytes()
+    manifest = json.loads(raw)
+    if (manifest.get("schema") != "rac.surface-assignments.v1"
+            or manifest.get("source_sha256") != hashlib.sha256(source.read_bytes()).hexdigest()):
+        raise ValueError("Bind the surface assignments to this exact GLB")
+    slots = mesh_object.data.materials
+    if len(slots) != 1 or set(manifest["materials"]) != {slots[0].name}:
+        raise ValueError("Class relief needs the single named material on this mesh")
+    spec = manifest["materials"][slots[0].name]
+    mask_path = (path.parent / spec["mask"]).resolve()
+    data = mask_path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != spec.get("mask_sha256"):
+        raise ValueError("Class mask hash mismatch")
+    if (data[:8] != b"\x89PNG\r\n\x1a\n" or data[24:26] != bytes((8, 0))
+            or type(spec["size"]) is not int or not 16 <= spec["size"] <= 8192
+            or any(int.from_bytes(data[i:i+4], "big") != spec["size"] for i in (16, 20))):
+        raise ValueError("Use a square 8-bit greyscale PNG at the declared mask size")
+    image = bpy.data.images.load(str(mask_path), check_existing=False)
+    try:
+        image.colorspace_settings.name = "Non-Color"
+        labels = np.rint(255 * pixels_of(image)[..., 0]).astype("uint8")
+    finally:
+        bpy.data.images.remove(image)
+    names = {int(key): value for key, value in spec["labels"].items()}
+    if set(map(str, names)) != set(spec["labels"]):
+        raise ValueError("Use integer IDs without leading zeroes")
+    # Cycles' AO coverage includes an eight-pixel bleed and may be at a
+    # different resolution. Validate at the actual ID texel centres instead.
+    doc, binary = read_glb(source.read_bytes())
+    if len(doc["materials"]) != 1:
+        raise ValueError("Bind class relief to one GLB material")
+    uv = triangles(doc, binary, 0)[1]
+    occupied = raster(uv, *labels.shape)[0][::-1] >= 0
+    provenance = dict(assignments_sha256=hashlib.sha256(raw).hexdigest(),
+                      mask_sha256=spec["mask_sha256"], mask_size=spec["size"])
+    return labels, names, manifest.get("relief_tilt_degrees", {}), provenance, occupied
+
+
 def main() -> int:
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     positional = [item for index, item in enumerate(argv)
@@ -280,6 +326,9 @@ def main() -> int:
     # tilts this far. Naming it turns relief on.
     relief_tilt = read_option(argv, "--relief-tilt")
     relief_tilt = float(relief_tilt) if relief_tilt is not None else None
+    assignments = read_option(argv, "--textures")
+    if assignments and relief_tilt is None:
+        raise ValueError("Surface assignments require --relief-tilt")
     with_occlusion = "--no-occlusion" not in argv
 
     if resolution not in (512, 1024, 2048):
@@ -318,6 +367,7 @@ def main() -> int:
         print("[BAKE] FAILED: the mesh carries no material to bake into")
         return 1
 
+    classes = read_classes(assignments, source, mesh_object) if assignments else None
     bpy.ops.object.select_all(action="DESELECT")
     mesh_object.select_set(True)
     bpy.context.view_layer.objects.active = mesh_object
@@ -404,8 +454,14 @@ def main() -> int:
         # With coverage, so the atlas's own island edges are not read as
         # cliffs: on a generated character that outlined every one of six
         # hundred islands, and the face looked drawn on triangles.
-        encoded, relief_mean = normal_from_paint(source_pixels, relief, coverage=reached,
-                                                 target_tilt=relief_tilt, stats=relief_stats)
+        if classes is not None:
+            labels, names, overrides, provenance, occupied = classes
+            encoded, relief_mean, relief_stats = class_relief(
+                source_pixels, occupied, labels, names, relief_tilt, overrides)
+            relief_stats.update(provenance)
+        else:
+            encoded, relief_mean = normal_from_paint(source_pixels, relief, coverage=reached,
+                                                     target_tilt=relief_tilt, stats=relief_stats)
         if relief_mean < 1e-5:
             # Nothing local in the paint means nothing to raise. Delivering a
             # flat normal map would cost bytes and change nothing.
@@ -491,8 +547,10 @@ def main() -> int:
             "local_detail": round(relief_mean, 6),
             "derived_from": "the base colour's local luminance, after its own blurred self "
                             "is subtracted, so a step between two materials is not read as a cliff",
-            "seams": "the gutter is filled from the islands before measuring and left flat "
-                     "after, so a UV seam is not read as relief",
+            "seams": ("Each class uses only its own colour and inward gradients at cuts."
+                      if classes is not None else
+                      "the gutter is filled from the islands before measuring and left flat "
+                      "after, so a UV seam is not read as relief"),
             "honestly": "a derivation rather than a measurement. A highlight that was painted "
                         "and never was relief becomes a bump, which is why this one wants "
                         "looking at where occlusion and curvature do not.",

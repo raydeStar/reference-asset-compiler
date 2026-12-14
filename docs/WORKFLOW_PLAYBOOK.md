@@ -569,6 +569,21 @@ registered picture, because fine sections drew small bricks and wood grain on
 it: about ten and a half minutes of painting. Where a piece is plainly masonry
 with trim, `--focus-faces` on the trim from the start saves that.
 
+### Close surface review on a hero prop
+
+Choose a working surface and a join the player can see before presenting
+the exported GLB. Run [close inspection](CLOSE_INSPECTION.md) on the file
+that will go to the viewer. Check the unlit channels and the moving light
+at 35 cm. Include the 15 cm crop for anything a player can lean over.
+Look at the reverse, underside and hardware too. Investigate warnings
+against the source stage. A smooth handle or a straight board joint can
+be intentional. Record remaining issues and human decisions separately.
+
+On a mixed atlas with reviewed IDs, use class-specific relief when deriving
+normals from paint. Protect adjacent finishes with the same ID map when
+projecting a local repair. Bind every recipe to its actual source revision.
+Keep the original route for assets outside these tools' supported scope.
+
 ### Hand-distance timber
 
 Inspect a long edge, a crosscut and the broad face at the same player scale.

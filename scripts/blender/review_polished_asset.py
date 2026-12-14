@@ -102,8 +102,25 @@ def main(argv):
     defaults = [('front', [0, 0, 1]), ('quarter', [-.65, 0, 1]),
                 ('side', [-1, 0, 0]), ('back', [0, 0, -1])]
     views = [dict(name=n, axis=a) for n, a in defaults] + cfg.get('closeups', [])
+    if any('distance_m' in v for v in views):
+        raise ValueError('Use player_views for perspective distance checks')
+    studies = []
+    for anchor in cfg.get('player_views', []):
+        if set(anchor) != {'name', 'center', 'axis'} or any(
+                len(anchor[k]) != 3 or not all(math.isfinite(v) for v in anchor[k])
+                for k in ('center', 'axis')):
+            raise ValueError('Each player view needs a name, centre and camera axis in glTF world space')
+        for distance in (.15, .35, 1., 3.):
+            view = dict(anchor, distance_m=distance, name=f"{anchor['name']}-{round(distance*100)}cm")
+            views.append(view)
+            if distance == .35:
+                studies.append(view)
     names = [v['name'] for v in views]
-    if len(views) > 24 or len(names) != len(set(names)) or any(not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}', n) for n in names):
+    output_names = names.copy()
+    if cfg.get('moving_light', True):
+        output_names.extend(f"light-{n}-{v['name']}" for v in [views[1], *studies]
+                            for n in ('left', 'center', 'right'))
+    if len(views) > 24 or len(output_names) != len(set(output_names)) or any(not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}', n) for n in names):
         raise ValueError('Review cameras need unique safe names')
 
     def z_up(vec):
@@ -115,13 +132,20 @@ def main(argv):
         axis = z_up(view['axis'])
         if axis.length < 1e-9:
             raise ValueError('Review camera axis cannot be zero')
-        camera.location = target + axis.normalized()*span*4
+        distance = view.get('distance_m')
+        camera.data.type = 'PERSP' if distance else 'ORTHO'
+        camera.data.clip_start = .001 if distance else span*.001
+        camera.data.clip_end = max(span*20, distance + 2*span) if distance else span*20
+        if distance:
+            camera.data.angle = math.radians(50)
+        camera.location = target + axis.normalized()*(distance or span*4)
         camera.rotation_euler = (target-camera.location).to_track_quat('-Z', 'Y').to_euler()
         camera.data.ortho_scale = view.get('width', span)
         name = prefix+view['name']
         scene.render.filepath = str((directory/(name+'.png')).resolve())
         bpy.ops.render.render(write_still=True)
-        records.append(dict(name=name, sha256=sha(directory/(name+'.png'))))
+        records.append(dict(name=name, sha256=sha(directory/(name+'.png')),
+                            **(dict(distance_m=distance, fov_degrees=50) if distance else {})))
 
     for view in views:
         render(view)
@@ -131,6 +155,31 @@ def main(argv):
             lights[0].location = center + Vector((x, -1.8, 1.3))*span
             lights[0].rotation_euler = (center-lights[0].location).to_track_quat('-Z', 'Y').to_euler()
             render(views[1], 'light-'+n+'-')
+        if studies:
+            # The studio key can be behind a wall. Illuminate the side the
+            # player sees and sweep about that target at constant distance.
+            key = lights[0]
+            power, width = key.data.energy, key.data.size
+            for light in lights[1:]:
+                light.hide_render = True
+            reach = 1.2
+            key.data.energy, key.data.size = 24 * reach**2, .30 * reach
+            for detail in studies:
+                target = z_up(detail['center'])
+                basis = (-z_up(detail['axis'])).to_track_quat('-Z', 'Y')
+                for label, degrees in [('left', -65), ('center', 0), ('right', 65)]:
+                    angle = math.radians(degrees)
+                    direction = basis @ Vector((math.sin(angle), .08, math.cos(angle))).normalized()
+                    key.location = target + direction * reach
+                    key.rotation_euler = (-direction).to_track_quat('-Z', 'Y').to_euler()
+                    render(detail, 'light-'+label+'-')
+                    records[-1]['inspection_light'] = dict(
+                        camera_relative_degrees=degrees, distance_m=reach,
+                        blender_position_m=list(key.location), energy_w=key.data.energy,
+                        area_width_m=key.data.size)
+            key.data.energy, key.data.size = power, width
+            for light in lights[1:]:
+                light.hide_render = False
         lights[0].location = original
         lights[0].rotation_euler = (center-original).to_track_quat('-Z', 'Y').to_euler()
     # Save the held review state before diagnostic rotations; native authority stays untouched.
