@@ -1,0 +1,128 @@
+// Adapted from GLSL Studies urban 02 (Gökay Aydoğan). David Hoskins hash, see notices.
+// Keep board impressions, voids and sand. There is no demonstration slab or light rig.
+float hash11(float p) {
+    p = fract(p * 0.1031);
+    p *= p + 33.33;
+    p *= p + p;
+    return fract(p);
+}
+
+float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+vec2 hash22(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+
+float vnoise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash12(i);
+    float b = hash12(i + vec2(1.0, 0.0));
+    float c = hash12(i + vec2(0.0, 1.0));
+    float d = hash12(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm2(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
+    for (int i = 0; i < 4; i++) {
+        v += a * vnoise2(p);
+        p = rot * p * 2.04 + vec2(17.1, 31.7);
+        a *= 0.5;
+    }
+    return v;
+}
+
+// Returns vec2(minDist, cellId)
+vec2 voronoi2(vec2 x) {
+    vec2 n = floor(x);
+    vec2 f = fract(x);
+    float md = 8.0;
+    float id = 0.0;
+    for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+            vec2 g = vec2(float(i), float(j));
+            vec2 o = hash22(n + g);
+            vec2 r = g + o - f;
+            float d = dot(r, r);
+            if (d < md) {
+                md = d;
+                id = hash12(n + g + vec2(13.3, 7.1));
+            }
+        }
+    }
+    return vec2(sqrt(md), id);
+}
+
+
+float sq(float x){return x*x;}
+float sat(float x){return clamp(x,0.,1.);}
+float noiseC(vec2 p){return vnoise2(p)-.5;}
+
+
+struct Cast {float h;float tone;float voids;float stone;};
+Cast casting(vec2 p,float face,float weather){
+    float row=clamp(floor(p.y/.18),0.,7.);
+    float y=p.y-.18*(row+.5);
+    float joint=row==1.?-.327:row==4.?.392:row==6.?-.196:4.;
+    float id=row*2.+step(joint,p.x);
+    float seed=hash11(52.7*id+7.3);
+    float seam=min(min(abs(p.x-joint),abs(p.y-clamp(round(p.y/.18),1.,7.)*.18)),1.);
+    float sand=noiseC(mat2(.8,.6,-.6,.8)*p*523.);
+    float leak=noiseC(vec2(p.x*41.,p.y*62.));
+    float fin=(1.-smoothstep(.00035,.0029+.001*leak,seam+.0008*sand))*(.76+.46*leak);
+    vec2 k=vec2(p.x-.69*(2.*hash11(id*8.78+3.2)-1.),y-.102*(hash11(id*17.3+.8)-.5));
+    if(id==3.)k=vec2(p.x+.108,y-.015);
+    float rad=length(k*vec2(.68,1.));
+    float knot=(id==3.?1.:step(.46,hash11(id*3.81+7.2)))*exp(-sq(rad/.032));
+    float x=p.x+seed*26.;
+    float g=y+.014*noiseC(vec2(x*1.7,seed))+.006*noiseC(vec2(x*4.,y*8.))
+          +.0012*noiseC(p*vec2(18.,40.))+k.y*knot*1.65;
+    float ring=length(vec2(g+.26*(seed-.5),.034+.018*noiseC(vec2(x*1.8,2.))));
+    float annual=ring*152.+1.5*noiseC(vec2(2.*x,ring*39.));
+    float late=smoothstep(.13,.91,sin(6.283185*annual))-.32;
+    float fibres=noiseC(vec2(x*10.,g*362.))+.65*noiseC(vec2(x*41.,g*704.));
+    float grain=(.41*late+fibres)*(.64+.94*noiseC(vec2(x*4.,g*23.)))*(.78+.55*noiseC(p*38.))-.52*knot+.30*knot*sin(rad*1170.);
+    vec2 large=voronoi2(p*24.+3.+.024*sand);
+    vec2 small=voronoi2(p*91.-8.+.09*sand);
+    float cloud=fbm2(p*5.1+12.);
+    float cluster=.21*(cloud-.45)+.13*exp(-seam*79.);
+    float pits=(1.-smoothstep(.025,.07+.084*hash11(large.y*83.),large.x))*step(.90-cluster,large.y)
+             + (1.-smoothstep(.0,.082+.19*hash11(35.*small.y),small.x))*step(.89-cluster,small.y);
+    float h=face*(.00066*grain+.0015*fin+.0018*(seed-.5)*smoothstep(0.,.003,seam));
+    float tone=1.+face*(.21*(seed-.5)+.16*grain+.13*fin-.12*exp(-seam*125.));
+    float stone=0.;
+    if(weather>0. && p.y<.29){
+        float mask=smoothstep(.54,.78,cloud+.3*noiseC(p*39.)+.28*(1.-smoothstep(.03,.26,p.y)))*weather*(1.-smoothstep(.22,.28,p.y));
+        vec2 gravel=voronoi2(p*53.+.12*sand);
+        stone=mask*(1.-smoothstep(.22,.51,gravel.x));
+        h+=.0026*stone-.004*mask;
+        tone+=stone*(.36+.52*gravel.y)-.61*mask;
+    }
+    return Cast(h+.00029*sand-.00185*pits,tone-.48*pits,pits,stone);
+}
+
+
+layout(local_size_x=128) in;
+layout(std430,binding=0) readonly buffer InputBlock {vec4 samples[];};
+layout(std430,binding=1) writeonly buffer OutputBlock {vec4 values[];};
+uniform vec2 offset;
+uniform float pitch;
+void main(){
+    uint i=gl_GlobalInvocationID.x;
+    if(i>=samples.length()) return;
+    vec4 s=samples[i];
+    vec2 p=(s.xy+offset*s.z)*(.00658/pitch)+vec2(0.,.72);
+    Cast surface=casting(p,1.,0.);
+    values[i]=vec4(surface.h*1000.,surface.voids,0.,0.);
+}

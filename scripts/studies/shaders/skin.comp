@@ -1,0 +1,104 @@
+// Gökay Aydoğan, GLSL Studies skin 01. Fold and pore height only.
+float sq(float x) { return x * x; }
+float sat(float x) { return clamp(x, 0.0, 1.0); }
+vec3 sat(vec3 x) { return clamp(x, 0.0, 1.0); }
+mat2 rot2(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
+
+// Hash without sine (safe, fast, register-only)
+float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+vec2 hash22(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+float hash13(vec3 p) {
+    uvec3 k = uvec3(ivec3(floor(p)));
+    uint v = (k.x * 2246822519u) ^ (k.y * 3266489917u) ^ (k.z * 668265263u);
+    v = (v ^ (v >> 13u)) * 2246822519u;
+    return float(v >> 8u) / 16777216.0;
+}
+
+float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = p - i;
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash12(i);
+    float b = hash12(i + vec2(1.0, 0.0));
+    float c = hash12(i + vec2(0.0, 1.0));
+    float d = hash12(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm2(vec2 p) {
+    float s = 0.0;
+    float a = 0.5;
+    mat2 m = mat2(0.80, 0.60, -0.60, 0.80);
+    for (int i = 0; i < 4; i++) {
+        s += a * vnoise(p);
+        p = m * p * 2.03 + vec2(17.1, 31.7);
+        a *= 0.5;
+    }
+    return s;
+}
+
+// David Hoskins hash and Krzysztof Narkowicz filmic fit as in the original.
+// Coordinates in nominal mm. Camera and surface are stationary under a moving softbox.
+float px,openState;
+vec3 L;
+float bell(float d){return exp(-d*d);}
+vec2 flow(vec2 p){
+    return rot2(.37)*p+.37*vec2(vnoise(.55*p),vnoise(.63*p+21.))
+          +.058*vec2(vnoise(3.*p+5.),vnoise(3.4*p));
+}
+float crease(vec2 q,float width){
+    float x=vnoise(q)-.5;
+    return bell(x/width);
+}
+// Intersecting tension fields. Fine folds terminate where skin is stretched.
+vec2 folds(vec2 p){
+    vec2 q=flow(p);
+    float a=crease(q*vec2(.77,2.68),.068);
+    float b=crease(rot2(1.13)*q*vec2(1.21,2.85)+7.,.054);
+    float c=crease(rot2(-.75)*q*vec2(2.45,5.1),.075);
+    float g=a*(.28+.72*vnoise(p*1.5))+b*.51+c*.29;
+    return vec2(.028*vnoise(q*3.8)+.009*vnoise(p*11.)-.021*g-.006*crease(rot2(.49)*q*vec2(5.,10.),.11),g);
+}
+const float spacing=1.36;
+vec2 root(vec2 id){return (id+.15+.70*hash22(id+37.))*spacing;}
+vec3 follicle(vec2 p){
+    vec2 id=floor(p/spacing);
+    vec3 outp=vec3(0);
+    for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++){
+        vec2 k=id+vec2(i,j);
+        float r=hash12(k+8.);
+        vec2 q=rot2(.51)*(p-root(k));
+        float d=length(q*vec2(.83,1.12));
+        float w=(.048+.068*r)*(.95+.34*openState);
+        float u=d/w;
+        float pit=bell(1.25*u);
+        float mound=bell(d/.28);
+        float h=-w*.76*pit+.014*bell((u-1.32)/.59)+(.017+.085*openState)*mound;
+        outp+=vec3(h,pit,mound)*smoothstep(.0,.17,r)*(1.-smoothstep(.45,.68,d));
+    }
+    return outp;
+}
+layout(local_size_x=128) in;
+layout(std430,binding=0) readonly buffer InputBlock {vec4 samples[];};
+layout(std430,binding=1) writeonly buffer OutputBlock {vec4 values[];};
+uniform vec2 offset;
+uniform float pitch;
+void main(){
+    uint i=gl_GlobalInvocationID.x;
+    if(i>=samples.length()) return;
+    openState=0.;
+    vec4 s=samples[i];
+    vec2 p=(s.xy+offset*s.z)*spacing/pitch;
+    vec3 pore=follicle(p);
+    values[i]=vec4(folds(p).x+pore.x,pore.y,0.,0.);
+}

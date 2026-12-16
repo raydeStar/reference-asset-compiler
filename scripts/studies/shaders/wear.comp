@@ -1,0 +1,113 @@
+// Adapted from Gökay Aydoğan, GLSL Studies wear 01/02. See LICENSE.
+float hash(vec2 p) {
+    uvec2 cell=uvec2(ivec2(floor(p)));
+    uint h=(cell.x+731u)*15485863u ^ (cell.y+1871u)*32452843u;
+    h=(h^(h>>13u))*49979687u;
+    h=(h^(h>>16u))*67867967u;
+    return float((h^(h>>11u))>>8u)/16777216.;
+}
+
+float noise(vec2 p) {
+    vec2 i=floor(p), f=fract(p);
+    f=f*f*(3.-2.*f);
+    return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
+               mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+}
+
+mat2 rotate(float a) { return mat2(cos(a),sin(a),-sin(a),cos(a)); }
+
+float sq(float x) { return x*x; }
+
+float gauss(float x) { return exp(-sq(x)); }
+
+float px;
+
+// xy = surface slope, z = sheltered trough, w = freshly sheared area
+void drag(inout vec4 wear,vec2 p,float angle,float bend,float span,float width,float strength){
+    vec2 s=rotate(-angle)*p;
+    float y=s.y+bend*s.x*s.x+.004*sin(7.*s.x);
+    if(abs(y)>width*2.9 || abs(s.x)>span*1.25)return;
+    vec2 normal=rotate(angle)*vec2(2.*bend*s.x+.028*cos(7.*s.x),1.);
+    float pitch=.018*sqrt(strength);
+    float row=floor(y/pitch);
+    vec4 cut=vec4(0.);
+    for(int i=-1;i<=1;i++){
+        vec2 id=vec2(row+float(i),floor(angle*400.));
+        float size=hash(id+31.);
+        float center=(id.x+hash(id))*pitch;
+        float reach=span*(.33+.69*hash(id+7.));
+        float x=s.x+span*.41*(hash(id+61.)-.5);
+        float load=gauss(center/width)*smoothstep(0.,.035+.19*hash(id+46.),reach-abs(x));
+        if(load<.002)continue;
+        float chatter=noise(vec2(24.*s.x,id.x+id.y));
+        float chip=noise(vec2(129.*s.x,id.x*18.+id.y));
+        load*=.58+.42*chip;
+        load*=.29+.71*smoothstep(.16,.55,chatter+.18*chip);
+        load*=smoothstep(.06,.56,.51*chatter+.49*noise(vec2(6.*s.x,id.x-id.y))+.18*size);
+        float w=
+#ifdef HARDWARE
+        2.15*
+#endif
+        strength*(.00042+.00455*size*size)*sqrt(load);
+        float d=y-center+.0015*(chatter-.5)+.00048*(chip-.5);
+        float f=sqrt(w*w+sq(px*.63));
+        float t=d/f, a=w/f;
+        float core=gauss(t), left=gauss((t+1.47)*1.43),right=gauss((t-1.47)*1.43);
+        float slope=2.*t*core-.89*(t+1.47)*left-1.39*(t-1.47)*right;
+        cut.xy+=normal*slope*.36*a*a*sqrt(load);
+        cut.zw=max(cut.zw,min(vec2(1.),vec2(core,core+left+right)*a*sqrt(load)));
+    }
+    wear=wear*(1.-cut.w)+cut;
+    wear.zw=min(vec2(1.),wear.zw);
+}
+
+float fbm(vec2 p) {
+    mat2 m=mat2(1.73,1.12,-1.12,1.73);
+    vec2 a=m*p+11., b=m*a+7.;
+    return .53*noise(p)+.265*noise(a)+.135*noise(b)+.07*noise(m*b);
+}
+
+
+// Adapted from GLSL Studies wear 01 and 02. Only the surface belongs in the suitcase.
+layout(local_size_x=128) in;
+layout(std430,binding=0) readonly buffer InData {vec4 samples[];};
+layout(std430,binding=1) writeonly buffer OutData {vec4 effects[];};
+uniform float angle;
+uniform float seed;
+void main(){
+    uint i=gl_GlobalInvocationID.x;
+    if(i>=samples.length())return;
+    vec4 s=samples[i];
+    vec2 uvw=s.xy+seed;
+    vec2 mapUV=uvw+.011*vec2(noise(uvw*77.),noise(uvw*85.+9.));
+    float blot=fbm(mapUV*11.);
+    float crust=fbm(mapUV*54.);
+    float fleck=noise(uvw*339.);
+    float ox=.55*blot+.36*crust+.09*fleck;
+    float pressure=s.w;
+    float rubbed=smoothstep(.32,.74,pressure+1.45*(ox-.5));
+    vec4 total=vec4(0.);
+    px=.66*s.z;
+    for(int j=0;j<4;j++){
+        vec2 p=rotate(angle)*(s.xy+s.z*.25*vec2(2*(j%2)-1,2*(j/2)-1));
+        vec4 wear=vec4(0.);
+    drag(wear,p-vec2(-.15,-.04),.36,.118,.89,.095,1.);
+    drag(wear,p-vec2(-.12,-.17),.46,.064,.72,.048,.57);
+    drag(wear,p-vec2(.04,.12),.22,.21,.78,.055,.69);
+    drag(wear,p-vec2(.28,.11),-.62,.095,.73,.048,.92);
+    drag(wear,p-vec2(-.34,-.064),.316,.18,.78,.126,.41);
+    drag(wear,p-vec2(-.22,-.227),.39,.14,.65,.049,.39);
+    drag(wear,p-vec2(.13,.32),-.41,.21,.47,.023,.32);
+#ifdef HARDWARE
+        wear*=mix(.52,1.,smoothstep(.12,.78,noise(uvw*vec2(4.1,6.7))));
+#else
+        if(seed>2.) {
+            // Let a few tracks die out before the far rim.
+            float patchiness=smoothstep(.21,.72,noise(uvw*vec2(4.1,6.7)));
+            wear*=mix(seed>7.?.13:.38,1.,patchiness);
+        }
+#endif
+        total+=wear*.25;
+    }
+    effects[i]=vec4(rotate(-angle)*total.xy,total.w,rubbed);
+}

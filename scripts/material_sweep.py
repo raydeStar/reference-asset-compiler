@@ -5,6 +5,7 @@ import copy
 import hashlib
 import io
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -13,10 +14,12 @@ from PIL import Image
 from scipy.ndimage import distance_transform_edt
 
 from compress_textures import read_glb, write_glb
+from studies import Engine, PROGRAMS, preset
 from surface_atlas import frames, read_image, triangles, unit
 
 
 PROFILE = Path(__file__).resolve().parents[1] / "profiles/materials/surface-response.json"
+STUDIES = PROFILE.with_name("glsl-studies.json")
 TARGETS = {"framewright-scene": PROFILE.with_name("framewright-scene.json")}
 SCHEMA = "reference-asset-compiler.material-sweep.v1"
 
@@ -115,6 +118,7 @@ def validate_class(profile):
     if not all(0 <= float(x) <= 1 for x in values) or lo > hi:
         raise ValueError("Surface response values must be ordered and in [0,1]")
     if not 0 < profile["pitch_mm"] <= 100 or profile["pattern"] not in (
+        *PROGRAMS,
         "smooth",
         "weave",
         "metal",
@@ -126,7 +130,7 @@ def validate_class(profile):
         raise ValueError("Unsupported detail pattern or physical pitch")
 
 
-def apply_slot(doc, binary, blob, index, cfg, classes, directory):
+def apply_slot(doc, binary, blob, index, cfg, classes, directory, engine=None, layout=None):
     mat = doc["materials"][index]
     if cfg == {"keep": True}:
         return {"mode": "kept"}
@@ -208,6 +212,31 @@ def apply_slot(doc, binary, blob, index, cfg, classes, directory):
     ids = labels[y, x]
     if not set(np.unique(ids)) <= labelmap.keys():
         raise ValueError(f"An occupied texel on {mat['name']} has no declared material class")
+    if layout:
+        from studies.raider import finish
+
+        nm, mr, counts = finish(
+            engine, doc, binary, index, (y, x, pos, t, b, footprint), ids, classes, layout
+        )
+        old_mr = pbr["metallicRoughnessTexture"]
+
+        def append_map(slot, pixels, title):
+            sampler = doc["textures"][slot["index"]].get("sampler")
+            return add_texture(doc, blob, mat["name"] + " Fine " + title, pixels, sampler)
+
+        response, mrhash = append_map(old_mr, mr, "response")
+        pbr["metallicRoughnessTexture"] = response
+        ext["KHR_materials_specular"]["specularTexture"] = dict(response)
+        mat["normalTexture"], nhash = append_map(mat["normalTexture"], nm, "normal")
+        return {
+            "mode": "atlas",
+            "layout": layout,
+            "size": size,
+            "regions": counts,
+            "mask_sha256": cfg.get("mask_sha256"),
+            "normal_png_sha256": nhash,
+            "response_png_sha256": mrhash,
+        }
     pos *= mm
     footprint *= mm
 
@@ -247,7 +276,12 @@ def apply_slot(doc, binary, blob, index, cfg, classes, directory):
         packed[use, 2] = round(prop["metallic"] * 255)
         packed[use, 3] = round(prop["specular"] * 255)
         slope = normal[use, :2] / np.maximum(0.1, normal[use, 2, None]) * prop["retain_normal"]
-        if prop["pattern"] != "smooth":
+        if prop["pattern"] in PROGRAMS:
+            extra, offset = engine.sample(prop, pp, t[use], b[use], footprint[use])
+            slope += extra
+            rough = np.clip(rough + offset, lo, hi)
+            packed[use, 1] = np.rint(rough * 255)
+        elif prop["pattern"] != "smooth":
             pitch = prop["pitch_mm"]
             # Fade sub-texel detail instead of aliasing pores into pepper.
             aa = np.clip((pitch / np.maximum(footprint[use], 0.0001) - 1.6) / 1.6, 0, 1)
@@ -273,6 +307,12 @@ def apply_slot(doc, binary, blob, index, cfg, classes, directory):
                 3,
             ),
         }
+        if prop["pattern"] in PROGRAMS:
+            rows[str(label)]["relief_texels"] = int(np.any(extra != 0, axis=1).sum())
+            if not rows[str(label)]["relief_texels"]:
+                rows[str(label)]["warning"] = (
+                    "No study relief survived sampling. Check mesh scale, map size and pitch."
+                )
     occupied = np.zeros((size, size), bool)
     occupied[y, x] = True
     nearest = distance_transform_edt(~occupied, return_distances=False, return_indices=True)
@@ -374,10 +414,31 @@ def sweep(source, output, report, manifest):
     ):
         raise ValueError("Assign each unique material name a class, mask, or explicit keep")
     blob = bytearray(binary)
-    rows = {
-        n: apply_slot(doc, binary, blob, i, cfg["materials"][n], pr["classes"], manifest.parent)
-        for i, n in enumerate(names)
-    }
+    layout = cfg.get("study_layout")
+    if "study_layout" in cfg:
+        from studies.raider import validate_layout
+
+        validate_layout(cfg, sha(profile.read_bytes()), sha(STUDIES.read_bytes()))
+    with Engine() as engine:
+        rows = {
+            n: apply_slot(
+                doc,
+                binary,
+                blob,
+                i,
+                cfg["materials"][n],
+                pr["classes"],
+                manifest.parent,
+                engine,
+                layout,
+            )
+            for i, n in enumerate(names)
+        }
+        target_receipt.update(engine.receipt())
+        if layout:
+            from studies.raider import ZONES
+
+            target_receipt["studies"].update(layout=layout, zones_sha256=sha(ZONES.read_bytes()))
     used = doc.setdefault("extensionsUsed", [])
     if all(r["mode"] == "kept" for r in rows.values()):
         raise ValueError("Every material is marked keep; assign at least one surface before baking")
@@ -418,7 +479,7 @@ def sweep(source, output, report, manifest):
     return out
 
 
-def starter(source, output, target=None):
+def starter(source, output, target=None, studies=False, raider_masks=None):
     """Inventory actual slots. Guesses from broad names such as 'painted' are unsafe."""
     raw = source.read_bytes()
     doc, _ = read_glb(raw)
@@ -431,6 +492,22 @@ def starter(source, output, target=None):
         "profile_sha256": sha(PROFILE.read_bytes()),
         "materials": {n: {"keep": True} for n in names},
     }
+    if studies or raider_masks is not None:
+        if target:
+            raise ValueError("The stock response target needs the stock profile")
+        cfg.update(
+            profile=os.path.relpath(STUDIES, output.resolve().parent),
+            profile_sha256=sha(STUDIES.read_bytes()),
+        )
+    if studies and raider_masks is None:
+        for name in names:
+            match = preset(name)
+            if match:
+                cfg["materials"][name] = {"class": match}
+    if raider_masks is not None:
+        from studies.raider import configure
+
+        configure(cfg, raider_masks.resolve(), output.resolve().parent)
     if target:
         cfg.update(response_target=target, target_sha256=sha(TARGETS[target].read_bytes()))
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -448,9 +525,15 @@ def main(argv):
         parser.add_argument(
             "--target", choices=TARGETS, help="Opt in to a renderer-specific finish"
         )
+        parser.add_argument("--studies", action="store_true", help="Use GLSL Studies class presets")
+        parser.add_argument(
+            "--raider-masks",
+            type=Path,
+            help="Bind the Candidate06 fitted layout and its three masks",
+        )
         args = parser.parse_args(argv[1:])
         try:
-            starter(args.source, args.output, args.target)
+            starter(args.source, args.output, args.target, args.studies, args.raider_masks)
         except (ValueError, OSError) as exc:
             parser.exit(1, f"RAC_ERROR {exc}\n")
         print("MATERIAL_ASSIGNMENTS_READY — every swatch awaits its tailor.")

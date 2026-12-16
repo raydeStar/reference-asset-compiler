@@ -2,7 +2,7 @@
 
 *Type: reference*
 
-Last updated: 2026-12-14. This file holds the current state only and is
+Last updated: 2026-12-16. This file holds the current state only and is
 rewritten in place. History is in [HANDOFF.md](HANDOFF.md) (append-only,
 dated); failures and retained lessons are in [DECISIONS.md](DECISIONS.md);
 scoped open work is in [AGENT_TASKS.md](AGENT_TASKS.md). The stage names below
@@ -328,6 +328,13 @@ visibility is verified; it is not AAA or production acceptance. Shared `repair-b
 surface accessors include POSITION bounds. Unrelated legacy exporters have not
 been retrofitted. [Checkpoint evidence](evidence/raider-quality-20261106.json)
 retains the previous launch rejection and Candidate05 import identity; the current import is bound by the ear evidence above.
+
+**CH-03 Raider K, 2026-12-16 — J selected, K pending.**
+The [one-pass sweep](GLSL_STUDIES.md) rebuilt the selected surface from
+Candidate06. All 24 decoded images and 503 non-image streams match J.
+[Release notes and five more examples](releases/material-studies.md).
+Local review in `work/raider-release-20261216/` includes Review.html,
+Gallery.html and Open-Release.ps1. Visual approval remains open.
 
 **CH-03 Raider material review, 2026-11-03.** The saved **Raider material review**
 scene in Framewright now opens on the right thigh pouch of **Raider - Field Pouch**

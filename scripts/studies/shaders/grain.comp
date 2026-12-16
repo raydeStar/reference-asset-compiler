@@ -1,0 +1,18 @@
+
+// Host for Gökay Aydoğan's LeatherGrain, with lib sources prepended.
+layout(local_size_x=128) in;
+layout(std430,binding=0) readonly buffer Samples {vec4 samples[];};
+layout(std430,binding=1) writeonly buffer Result {vec4 outputField[];};
+uniform vec2 offset;
+uniform float pitch;
+void main(){
+    uint i=gl_GlobalInvocationID.x;
+    if(i>=samples.length())return;
+    vec4 fp=samples[i];
+    LeatherSpec s=leatherSpec();
+    s.footprint=fp.z;
+    s.seed=17.;
+    vec2 p=fp.xy+offset*fp.z;
+    LeatherGrain g=leatherGrain(p,pitch,1.17,s);
+    outputField[i]=vec4(g.h,g.valley,g.wrinkle,g.lodRough);
+}

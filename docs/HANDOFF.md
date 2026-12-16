@@ -9762,3 +9762,18 @@ indices, material settings and twelve PNGs match the reviewed pair after
 accounting for layout offsets. All other portrait nodes are unchanged.
 Retained local comparisons and receipts are under
 `work/hair-ship-20261214/release/`. No rig, game asset or ledger change.
+
+## 2026-12-16 · Raider J selected and automatic material sweep K
+
+The artist kept J. K reproduces the selected leather, cloth, metal and
+skin in one sweep from Candidate06. The source and three class masks
+are hash-bound. Master and Framewright comparisons both matched all
+24 decoded images and 503 non-image streams. K master SHA-256 is
+`d71ee65f198265343f089efbb5a9eb9043514c82a1e51a3c808e2812612bda1c`.
+The Framewright copy is
+`845d8f02775124e8f6ec26f85bd121e370904cbbd357105837e7ae8bd0509695`.
+Twenty views under three lighting setups passed. Five additional painted
+props retained base color and geometry and replayed byte for byte.
+See [release notes](releases/material-studies.md) and the local
+`work/raider-release-20261216/{RESULT.md,Review.html,Gallery.html,hashes.json}`.
+K and the five prop trials remain review candidates. No production or Unreal changes.

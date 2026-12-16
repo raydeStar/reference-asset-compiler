@@ -1,0 +1,19 @@
+// Gökay Aydoğan's wood volume. Growth rings lie in XY, fibres follow Z.
+layout(local_size_x=128) in;
+layout(std430,binding=0) readonly buffer InputBlock {vec4 samples[];};
+layout(std430,binding=1) writeonly buffer OutputBlock {vec4 values[];};
+uniform float pitch;
+void main(){
+    uint i=gl_GlobalInvocationID.x;
+    if(i>=samples.length()) return;
+    WoodEndgrainSpec wood=woodEndgrainSpec();
+    vec4 s=samples[i]*(wood.ringPitch/pitch);
+    float px=max(s.w,1.e-6);
+    vec3 g;
+    for(int k=0;k<3;k++){
+        vec3 delta=vec3(0);
+        delta[k]=.5*px;
+        g[k]=(woodEndgrainHeight(s.xyz+delta,px,wood)-woodEndgrainHeight(s.xyz-delta,px,wood))/px;
+    }
+    values[i]=vec4(g,woodEndgrainVolume(s.xyz,px,wood).density);
+}

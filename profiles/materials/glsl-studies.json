@@ -1,0 +1,224 @@
+{
+  "schema": "rac.surface-response.v1",
+  "note": "Opt-in GLSL Studies surface fields. The stock skin classes stay unchanged. Pure skin slots match skin_relief. Mask mixed atlases. Wood grain can match named wood slots. All scales in mm.",
+  "classes": {
+    "worn_steel": {
+      "roughness": [
+        0.29,
+        0.49
+      ],
+      "metallic": 0.94,
+      "specular": 1,
+      "pattern": "glsl_metal",
+      "pitch_mm": 90,
+      "slope": 0.06,
+      "retain_normal": 0.8
+    },
+    "tarnished_metal": {
+      "roughness": [
+        0.43,
+        0.66
+      ],
+      "metallic": 0.67,
+      "specular": 1,
+      "pattern": "glsl_metal",
+      "pitch_mm": 90,
+      "slope": 0.06,
+      "retain_normal": 0.8
+    },
+    "canvas": {
+      "roughness": [
+        0.76,
+        0.93
+      ],
+      "metallic": 0,
+      "specular": 0.48,
+      "pattern": "glsl_twill",
+      "pitch_mm": 1.5,
+      "slope": 0.117,
+      "retain_normal": 0.85
+    },
+    "upholstery": {
+      "roughness": [
+        0.76,
+        0.93
+      ],
+      "metallic": 0,
+      "specular": 0.48,
+      "pattern": "glsl_twill",
+      "pitch_mm": 3.2,
+      "slope": 0.095,
+      "retain_normal": 0.85
+    },
+    "trouser_cloth": {
+      "roughness": [
+        0.73,
+        0.89
+      ],
+      "metallic": 0,
+      "specular": 0.52,
+      "pattern": "glsl_twill",
+      "pitch_mm": 1.5,
+      "slope": 0.117,
+      "retain_normal": 0.8
+    },
+    "worn_leather": {
+      "roughness": [
+        0.39,
+        0.59
+      ],
+      "metallic": 0,
+      "specular": 0.89,
+      "pattern": "glsl_leather",
+      "pitch_mm": 1.45,
+      "slope": 0.048,
+      "retain_normal": 0.83,
+      "mean_roughness": 0.5166513334934387
+    },
+    "glove_leather": {
+      "roughness": [
+        0.39,
+        0.59
+      ],
+      "metallic": 0,
+      "specular": 0.88,
+      "pattern": "glsl_leather",
+      "pitch_mm": 1.45,
+      "slope": 0.048,
+      "retain_normal": 0.83,
+      "mean_roughness": 0.5166513334934387
+    },
+    "skin": {
+      "roughness": [
+        0.43,
+        0.59
+      ],
+      "metallic": 0,
+      "specular": 0.72,
+      "pattern": "pores",
+      "pitch_mm": 0.82,
+      "slope": 0.058,
+      "retain_normal": 0.9
+    },
+    "skin_tzone": {
+      "roughness": [
+        0.35,
+        0.49
+      ],
+      "metallic": 0,
+      "specular": 0.8,
+      "pattern": "pores",
+      "pitch_mm": 0.78,
+      "slope": 0.044,
+      "retain_normal": 0.9
+    },
+    "lips": {
+      "roughness": [
+        0.38,
+        0.52
+      ],
+      "metallic": 0,
+      "specular": 0.85,
+      "pattern": "pores",
+      "pitch_mm": 0.75,
+      "slope": 0.031,
+      "retain_normal": 0.9
+    },
+    "hair": {
+      "roughness": [
+        0.46,
+        0.63
+      ],
+      "metallic": 0,
+      "specular": 0.7,
+      "pattern": "fibres",
+      "pitch_mm": 1.4,
+      "slope": 0.04,
+      "retain_normal": 0.95
+    },
+    "eye": {
+      "roughness": [
+        0.12,
+        0.12
+      ],
+      "metallic": 0,
+      "specular": 1,
+      "pattern": "smooth",
+      "pitch_mm": 1,
+      "slope": 0,
+      "retain_normal": 1
+    },
+    "enamel": {
+      "roughness": [
+        0.29,
+        0.29
+      ],
+      "metallic": 0,
+      "specular": 0.94,
+      "pattern": "smooth",
+      "pitch_mm": 1,
+      "slope": 0,
+      "retain_normal": 1
+    },
+    "wet_tissue": {
+      "roughness": [
+        0.31,
+        0.31
+      ],
+      "metallic": 0,
+      "specular": 0.92,
+      "pattern": "smooth",
+      "pitch_mm": 1,
+      "slope": 0,
+      "retain_normal": 1
+    },
+    "hardware": {
+      "roughness": [
+        0.43,
+        0.66
+      ],
+      "metallic": 0.67,
+      "specular": 1,
+      "pattern": "glsl_hardware",
+      "pitch_mm": 36,
+      "slope": 0.06,
+      "retain_normal": 0.8
+    },
+    "wood_grain": {
+      "pattern": "glsl_wood",
+      "pitch_mm": 4,
+      "slope": 0.079,
+      "retain_normal": 0.92,
+      "roughness": [
+        0.52,
+        0.76
+      ],
+      "metallic": 0,
+      "specular": 0.55
+    },
+    "skin_relief": {
+      "roughness": [
+        0.43,
+        0.59
+      ],
+      "metallic": 0,
+      "specular": 0.72,
+      "pattern": "glsl_skin",
+      "pitch_mm": 1.36,
+      "slope": 0.043,
+      "retain_normal": 0.9
+    },
+    "board_concrete": {
+      "pattern": "glsl_concrete",
+      "pitch_mm": 6.58,
+      "slope": 0.085,
+      "retain_normal": 0.9,
+      "roughness": [
+        0.69,
+        0.92
+      ],
+      "metallic": 0,
+      "specular": 0.42
+    }
+  }
+}

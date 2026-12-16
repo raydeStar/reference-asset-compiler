@@ -5,6 +5,12 @@ and any attached wheel.
 
 ## Unreleased
 
+The opt-in [GLSL Studies sweep](docs/GLSL_STUDIES.md) now handles skin,
+leather, cloth and metal together on painted GLBs. It recognizes whole
+material names, accepts class masks for mixed textures and reports when
+a pattern is too fine to survive sampling.
+[Release notes and six before-and-after comparisons](docs/releases/material-studies.md).
+
 Stone that looked soft at arm's length has two new answers, both proved on the
 CT-08.1-B corner return and asked for by the owner after seeing them there.
 

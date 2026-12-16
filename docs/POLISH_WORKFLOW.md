@@ -1,5 +1,8 @@
 # Repeatable surface finishing
 
+For automatic material assignments and an opt-in multi-material bake, see
+[GLSL Studies in the material sweep](GLSL_STUDIES.md).
+
 *Type: reference. Evidence date: 2026-11-06.*
 
 `rac polish-init` creates a finishing recipe for an acquired material region.

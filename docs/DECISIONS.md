@@ -3827,3 +3827,12 @@ authored direction on Ennix's back locks and estimate flow on the irregular
 fringe independently. Review the part and top joins under strong light.
 The control is a static GLB. Compare against actual game shading before
 changing an existing Unreal material.
+
+## 2026-12-16 · Measure new relief independently of existing normals
+
+The first Sunset sofa pass produced zero twill tilt. A typical texel
+covered 1.06 mm of upholstery at 3072 pixels, too coarse for the shirt's
+1.5 mm weave. A 3.2 mm upholstery preset gave 5.385 degrees RMS tilt.
+Report the texels with surviving study relief and flag a fully filtered
+field. The original normals can hide a zero contribution in the total tilt.
+See [the material comparisons](releases/material-studies.md).

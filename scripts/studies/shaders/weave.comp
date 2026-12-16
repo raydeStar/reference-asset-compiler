@@ -1,0 +1,13 @@
+// Gökay Aydoğan's sculpt/lib/10_weave.glsl and 00_common.glsl precede this host.
+layout(local_size_x=128) in;
+layout(std430,binding=0) readonly buffer Inputs { vec4 sampleUV[]; };
+layout(std430,binding=1) writeonly buffer Result { vec2 slope[]; };
+uniform vec2 offset;
+void main(){
+    uint i=gl_GlobalInvocationID.x;
+    if(i>=sampleUV.length())return;
+    vec4 uv=sampleUV[i];
+    WeaveSpec spec=weaveSpec();
+    float h=weave(uv.xy+offset*uv.z,spec).h;
+    slope[i]=vec2(h,0.);
+}

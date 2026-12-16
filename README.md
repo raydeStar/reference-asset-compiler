@@ -11,6 +11,9 @@
 
 The browser showcase opens without an install. The crate exercises the mesh, bake and packaging steps with no AI model. The full workstation path adds image generation and engine import. [v0.5.0 release and wheel](https://github.com/raydeStar/reference-asset-compiler/releases/tag/v0.5.0) · [Changes on main since v0.5.0](https://github.com/raydeStar/reference-asset-compiler/compare/v0.5.0...main)
 
+**[See six material comparisons in Framewright](docs/releases/material-studies.md)** ·
+[Bake skin, leather, fabric and metal in one sweep](docs/GLSL_STUDIES.md)
+
 ## At a glance
 
 - **What it does:** turns one concept image into a rigged, textured, animation-ready Unreal Engine 5 character. AI proposes candidates (Hunyuan3D for geometry and PBR), and numeric gates, deformation tests and engine checks decide what gets promoted.
