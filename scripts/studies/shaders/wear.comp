@@ -74,6 +74,46 @@ layout(std430,binding=0) readonly buffer InData {vec4 samples[];};
 layout(std430,binding=1) writeonly buffer OutData {vec4 effects[];};
 uniform float angle;
 uniform float seed;
+uniform bool scatter;
+
+// The grid is a spatial index only. Strokes start anywhere, including across
+// cell edges, and a quiet patch of brass needn't have a scratch at all.
+vec4 scatteredWear(vec2 p) {
+    const float cellSize = 1.35;
+    vec2 cell = floor(p / cellSize);
+    vec4 wear = vec4(0.);
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            vec2 neighbor = cell + vec2(x, y);
+            vec2 key = neighbor + floor(seed * vec2(239., 673.));
+            for (int n = 0; n < 2; ++n) {
+                vec2 id = key + float(n) * vec2(3571., -937.);
+                vec2 center = cellSize * (neighbor + vec2(hash(id), hash(id + 47.)));
+                vec2 d = p - center;
+                // 1.25 * max span, with room for curvature and a second nick.
+                if (dot(d,d) > 1.21) continue;
+                // A few patches take most of the knocks. Leave quiet stretches
+                // between them and vary the scale even inside a single patch.
+                float contact = smoothstep(.28, .76, noise(.57 * center + seed));
+                if (hash(id + 93.) > .09 + .81 * contact) continue;
+                float theta = 3.14159 * hash(id + 113.);
+                float span = .09 + .65 * sq(hash(id + 157.));
+                float bend = .44 * (hash(id + 181.) - .5);
+                float force = .32 + .68 * hash(id + 199.);
+                vec4 group = vec4(0.);
+                drag(group, d, theta, bend, span, .009 + .042 * sq(hash(id + 211.)), force);
+                if (hash(id + 229.) < .21 + .23 * contact) {
+                    vec2 offset = rotate(theta) * vec2(.11, .04 + .064 * hash(id + 251.));
+                    drag(group, d - offset, theta + .7 * (hash(id + 271.) - .5),
+                         -bend, span * (.2 + .56 * hash(id + 281.)), .016, force * .72);
+                }
+                wear += group * mix(.28, 1., hash(id + 293.));
+            }
+        }
+    }
+    return vec4(wear.xy, min(wear.zw, vec2(1.)));
+}
+
 void main(){
     uint i=gl_GlobalInvocationID.x;
     if(i>=samples.length())return;
@@ -85,11 +125,17 @@ void main(){
     float fleck=noise(uvw*339.);
     float ox=.55*blot+.36*crust+.09*fleck;
     float pressure=s.w;
+    if (scatter) pressure += .38 * (noise(uvw * .55) - .5);
     float rubbed=smoothstep(.32,.74,pressure+1.45*(ox-.5));
     vec4 total=vec4(0.);
     px=.66*s.z;
     for(int j=0;j<4;j++){
         vec2 p=rotate(angle)*(s.xy+s.z*.25*vec2(2*(j%2)-1,2*(j/2)-1));
+        if (scatter) {
+            total += scatteredWear(p) * .25;
+            continue;
+        }
+        // Explicitly placed, authored wear zones keep their original local strokes.
         vec4 wear=vec4(0.);
     drag(wear,p-vec2(-.15,-.04),.36,.118,.89,.095,1.);
     drag(wear,p-vec2(-.12,-.17),.46,.064,.72,.048,.57);

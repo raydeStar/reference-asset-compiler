@@ -5,6 +5,11 @@ and any attached wheel.
 
 ## Unreleased
 
+RAC can propose editable masks for `Material.001`, vary metal scratches
+and repair gaps in fitted finishes. A separate local vision pilot uses
+eight views of a painted prop. The Raider coverage option is experimental.
+[Release notes, limitations and Framewright comparisons](docs/releases/material-coverage.md).
+
 The opt-in [GLSL Studies sweep](docs/GLSL_STUDIES.md) now handles skin,
 leather, cloth and metal together on painted GLBs. It recognizes whole
 material names, accepts class masks for mixed textures and reports when

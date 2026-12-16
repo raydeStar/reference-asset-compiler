@@ -141,9 +141,11 @@ class Engine:
                 out.append(np.stack([sx, sy], axis=1) / step[k, None] / 4)
         return np.concatenate(out)
 
-    def wear(self, uv, foot, pressure, angle, seed, small=False):
+    def wear(self, uv, foot, pressure, angle, seed, small=False, *, scatter=False):
         kind = "glsl_hardware" if small else "glsl_metal"
-        with self.kernel(kind, np.c_[uv, foot, pressure], angle=angle, seed=seed * 2.714) as sample:
+        with self.kernel(
+            kind, np.c_[uv, foot, pressure], angle=angle, seed=seed * 2.714, scatter=scatter
+        ) as sample:
             return sample()
 
     def grain(self, p, t, b, fp, pitch, ss=1, kind="glsl_leather"):
@@ -190,6 +192,8 @@ class Engine:
         else:
             w = np.abs(np.cross(t, b)) ** 5
             w /= np.maximum(w.sum(1, keepdims=True), 1e-10)
+            # A shallow oblique projection gives opposite faces distinct wear.
+            skew = np.array([0.31, -0.23], dtype="f")
             for i, j, k in [(0, 1, 2), (1, 2, 0), (2, 0, 1)]:
                 indices = np.flatnonzero(w[:, i] > 0.0005)
                 for start in range(0, len(indices), 524288):
@@ -198,15 +202,20 @@ class Engine:
                     if kind == "glsl_twill":
                         g = self.weave(uv, foot[ix], pitch)
                     else:
-                        # Fade strokes before the tile edge. No screen-space highlights are baked.
-                        tile = (uv + 1) % 2 - 1
-                        edge = fade((1 - np.abs(tile).max(1)) / 0.18)
-                        pressure = 0.36 + 0.13 * np.sin(uv[:, 0] * 4 + uv[:, 1] * 5)
+                        # Keep physical coordinates unwrapped so a scratch can cross any grid line.
+                        uv += p[ix, i, None] * skew / pitch
                         a = self.wear(
-                            tile, foot[ix] / pitch, pressure, 0.23, i, kind == "glsl_hardware"
+                            uv,
+                            foot[ix] / pitch,
+                            np.full(len(ix), 0.36, "f"),
+                            0.23,
+                            i,
+                            kind == "glsl_hardware",
+                            scatter=True,
                         )
-                        g = a[:, :2] * edge[:, None]
-                        dr[ix] -= w[ix, i] * edge * (0.13 * a[:, 2] + 0.085 * a[:, 3])
+                        g = a[:, :2]
+                        grad[ix, i] += (g @ skew) * w[ix, i]
+                        dr[ix] -= w[ix, i] * (0.13 * a[:, 2] + 0.085 * a[:, 3])
                     grad[ix, j] += g[:, 0] * w[ix, i]
                     grad[ix, k] += g[:, 1] * w[ix, i]
             slope = projected(grad, t, b)

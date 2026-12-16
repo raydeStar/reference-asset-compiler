@@ -84,7 +84,14 @@ def protect_trim(frame, n, r, n0, r0, use, sat):
     mix[front | rear | ~use] = 0
     for new, old in ((n, n0), (r[:, :, 1:2], r0[:, :, 1:2])):
         new[y, x] = np.rint(old[y, x] * (1 - mix[:, None]) + new[y, x] * mix[:, None]).astype("u1")
-    diff = r0[y, x, 1].astype("f") - r[y, x, 1].astype("f")
+    r[y, x, 1] = strap_roughness(frame, r0, use, r[y, x, 1])
+    return mix > 0
+
+
+def strap_roughness(frame, r0, use, rough):
+    y, x, p, *_ = frame
+    X, Y, _ = p.T
+    diff = r0[y, x, 1].astype("f") - rough.astype("f")
     harness = fade((Y - 1.178) / 0.012) * fade((0.202 - np.abs(X)) / 0.018)
     thigh = (
         fade((Y - 0.717) / 0.018)
@@ -92,9 +99,9 @@ def protect_trim(frame, n, r, n0, r0, use, sat):
         * fade((-X - 0.012) / 0.014)
         * fade((X + 0.172) / 0.013)
     )
-    weight = use * (r[y, x, 3] == 133) * np.maximum(harness, thigh) * fade(diff / 32)
-    r[y, x, 1] += np.minimum(np.rint(16 * weight), diff.clip(0)).astype("u1")
-    return mix > 0
+    weight = use * (r0[y, x, 3] == 133) * np.maximum(harness, thigh) * fade(diff / 32)
+    rough += np.minimum(np.rint(16 * weight), diff.clip(0)).astype("u1")
+    return rough
 
 
 def shirt_wrap(engine, p, foot, sleeve, pitch):
@@ -376,7 +383,7 @@ def finish(engine, doc, binary, index, frame, label, classes, layout):
     r0 = np.asarray(read_image(doc, binary, pbr["metallicRoughnessTexture"]).convert("RGBA"))
     n, r = n0.copy(), r0.copy()
     y, x, p, *_ = frame
-    with_skin = layout == "raider-v2"
+    with_skin = layout in ("raider-v2", "raider-v3")
     if slot in ("FACE_skin", "Raider repaired ear"):
         rgb = np.asarray(read_image(doc, binary, pbr["baseColorTexture"]).convert("RGB"))
         stats = apply_skin(engine, slot, frame, n, r, rgb, label, classes["skin_relief"])
@@ -414,6 +421,9 @@ def finish(engine, doc, binary, index, frame, label, classes, layout):
         red, green, blue = rgb[y, x].astype("f").T
         sat = (red - blue) / np.maximum(red, 1)
         X, Y, Z = p.T
+        if layout == "raider-v3":
+            # Save full-strength grain before the original trim protection fades it.
+            grain = n[y, x], strap_roughness(frame, r0, use, r[y, x, 1])
         mix = protect_trim(frame, n, r, n0, r0, use, sat)
         # The original fitted maps already have their own border. Blend over it at leather edges.
         pad("leather", mix, np.inf, [r[:, :, 1]])
@@ -439,6 +449,12 @@ def finish(engine, doc, binary, index, frame, label, classes, layout):
         )
         pad("pants", twill(engine, frame, n, strength, False, classes["trouser_cloth"]), 8, [])
         pad("hardware", hardware(engine, frame, n, r, rgb, sat, changed()), 8, [r[:, :, 1:3]])
+        if layout == "raider-v3":
+            from .raider_coverage import extend
+
+            strap, plate = extend(engine, frame, label, rgb, n, r, n0, r0, sat, use, grain)
+            stats.update(added_strap=int(strap.sum()), added_plate=int(plate.sum()))
+            pad("coverage", strap | plate, 8, [r[:, :, 1:3]])
     else:
         pad("leather", use, np.inf, [r[:, :, 1]])
     if with_skin and slot == "Material.001":
@@ -461,7 +477,7 @@ def assignments(layout):
         ),
         "Raider pouch leather": {"size": 1536, "class": "worn_leather"},
     }
-    if layout == "raider-v2":
+    if layout in ("raider-v2", "raider-v3"):
         slots["Material.001"]["labels"]["7"] = "skin_relief"
         slots["FACE_skin"] = dict(
             size=3072, labels={"7": "skin_relief", "8": "skin_relief", "9": "lips", "10": "hair"}
@@ -492,7 +508,7 @@ def configure(cfg, masks, directory):
 
 def validate_layout(cfg, profile_hash, expected):
     if (
-        cfg["study_layout"] not in ("raider-v1", "raider-v2")
+        cfg["study_layout"] not in ("raider-v1", "raider-v2", "raider-v3")
         or cfg["source_sha256"] != SOURCE
         or profile_hash != expected
         or "response_target" in cfg

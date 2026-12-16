@@ -9763,6 +9763,157 @@ accounting for layout offsets. All other portrait nodes are unchanged.
 Retained local comparisons and receipts are under
 `work/hair-ship-20261214/release/`. No rig, game asset or ledger change.
 
+### 2026-12-16 — Raider glove material comparison
+
+The current Raider recipe reproduced the November 3 studio GLB byte for
+byte. Pinned the isolated trials under `work/raider-glsl-gloves-20261216/`.
+Open `Review.html` and consult `RESULT.md` and `hashes.json` for replay,
+attribution and evidence. GLSL Studies leather replaced the regular pebble
+pattern only on glove leather. The 1.85 mm trial matches RAC's RMS slope
+and shows pronounced cells in highlights. The 1.45 mm trial softens them.
+Retained all three GLBs, ten matched Cycles views per finish and the
+upstream notices. Checked both glove maps, original buffers and all 20
+browser comparisons. Visual choice remains open. No live consumer changes.
+
+### 2026-12-16 — Raider leather in private Framewright
+
+The artist preferred the fine glove trial. Carried its 1.45 mm grain,
+0.048 added RMS slope and approximate 0.517 roughness onto Candidate06
+leather. The baseline is the November 6 Framewright GLB. Preserved source
+paint, rig and animation. The first upload hit the request size limit.
+Pruning unused maps and optimizing PNGs kept all active pixels intact.
+Rejected the first fitted bake after the strap close-up showed changed
+plate highlights. Protected plate regions and checked the revised maps.
+Open `work/raider-glsl-leather-20261216/Review.html` or the saved project
+on loopback port 5253, scene 274be136-932d-4e52-a02a-7a07614e2abd v3.
+Both served hashes matched, with B at
+`db8b874eafb02c3e0e743bfef9cee9ab98d6ff5ba010ea6b23591282eb789927`.
+See `RESULT.md`, `hashes.json` and `paired/` for replay and matched views.
+RAC verification passed with 1,514 tests, 59 skips and 217 subtests.
+Human outfit selection is open. No changes to the main library or ledger.
+
+### 2026-12-16 — B/C strap roughness in Framewright
+
+The artist requested less shine with B's 1.45 mm grain retained.
+Pinned `work/raider-straps-20261216/`. Only the response PNG's green
+channel changed on the selected harness and thigh straps plus padding.
+C is `Raider-C.glb` at SHA-256
+`630e71d50ab3288dab40cab8ed404943e1b242d4948124105df3dffc7381e98a`.
+The private port 5254 scene 1a55d3cd-124c-4dff-b040-a141d5bf5fbd
+holds B left and C right. Checked both served files and 32 matched
+views. The earlier A/B project remains on port 5253. No promotion.
+
+### 2026-12-16 — Raider C retained and shirt twill D in Framewright
+
+The artist selected C. Preserved the pinned strap study and used that
+exact GLB as the left actor in private scene bf6c3b51-783f-4e9f-87bd-156aec3a0891
+on port 5255. The right actor D adds GLSL Studies two-ply 2/2 twill
+to the teal shirt normal map. The other 526 buffer views are identical.
+D SHA-256 is `98c283c04a380044dd7a42a0e7dbe629cdf8ca4b0428a43de29b8d78b5fdac14`.
+Both served hashes and 60 comparison pairs checked. See
+`work/raider-weave-20261216/{Review.html,RESULT.md,weave.json,hashes.json}`.
+The raking light only affects review captures. RAC verification passed
+1,514 tests, 59 skips and 217 subtests. D awaits human review.
+
+### 2026-12-16 — Raider D retained and armor E in Framewright
+
+The artist chose the woven shirt. Kept D unchanged on the left in private
+scene e8a1d939-77f0-41b1-9606-b8ca95f38c4d on port 5256. E on the right
+adds GLSL Studies directional scuffs and contact wear to the chest, rear,
+shoulder and knee plates. E SHA-256 is
+`3f3c77b69203b73400b49e345a0e32fa5b8c4b47d11528ed46c61520678f67fd`.
+The first pass went dark under Scene lighting. Retained it for rollback
+and reduced the metallic blend. The bake protected 3,905,498 occupied
+outfit texels changed by earlier studies. Verified the two served hashes,
+525 unchanged buffer views, 60 pairs and the interactive controls.
+See `work/raider-armor-20261216/{Review.html,RESULT.md,armor.json,hashes.json}`.
+RAC verification passed 1,514 tests, 59 skips and 217 subtests. E awaits
+artist review. No production replacement or Unreal import.
+
+### 2026-12-16 — Raider E retained and pants twill F in Framewright
+
+The artist selected E. Its unchanged GLB is on the left in private scene
+70c0eade-f212-40cd-8b85-8bad36ef0fad on port 5257. F adds the shirt's
+1.50 mm GLSL Studies twill to the pants normal map. All 4,191,053 previously
+changed outfit texels stayed intact. F master SHA-256 is
+`479898f4d75822264a0a68a14fb4e8cb7a97642b96d512a164006f7964fdecc1`.
+The first package exceeded the embedded texture limit. The losslessly
+packed Framewright copy on the right has SHA-256
+`f5a92d63f9fac515c8362f50c3fc7ae25e9635dd74585fb68b95d8481b8847a6`.
+Checked both served hashes, 60 matched views and the review controls.
+RAC verification passed 1,514 tests, 59 skips and 217 subtests.
+See `work/raider-pants-20261216/{Review.html,RESULT.md,weave.json,pack.json,hashes.json}`.
+F awaits visual review. No production replacement or Unreal import.
+
+### 2026-12-16 — Raider F retained and hardware G in Framewright
+
+The artist selected F. Its original Framewright package remains on the
+left in private scene 50d4c562-66b3-44fb-892a-ab77a68b526e on port 5258.
+G adapts E's scuffs and polish to smaller hardware in a single bake.
+G master SHA-256 is
+`9502a24fe9f35a6533daa8aa9e255057f245654bc124ecef64c7babd46dd6587`.
+The Framewright package hash is
+`09be6a36d6b6271d064dd10648f483fda58dde85cf8552b2c648e9452505da48`.
+Verified both served hashes, 60 pairs, the slider and the study index.
+RAC verification passed 1,514 tests, 59 skips and 217 subtests.
+See `work/raider-hardware-20261216/{Review.html,Studies.html,RESULT.md,hashes.json}`.
+The four GLSL Studies entries used across three finish families are local
+experiments. G awaits visual review. No production or Unreal changes.
+
+## 2026-12-16 · Raider G selected and H rebuilt by material-sweep
+
+The artist selected G, retaining the small hardware scuffs and contact polish.
+G's package above remains on the left in private Framewright scene
+`fb578948-d7f8-4f05-a83a-242ab675976e` on port 5259. H uses the pre-trial
+Candidate06 GLB and two existing masks. One run handles the leather,
+strap sheen, shirt, pants, armor and fittings. The fitted recipe is isolated
+from the [portable shader fields](GLSL_STUDIES.md).
+
+H master SHA-256 is
+`6ad43eb1f24d207d6333dc91490ae106612a474dd267e26ffb91d51e3f69628e`.
+Its Framewright package SHA-256 is
+`eae6c66bd2b9843a2184902fdd7023bc0a8fa08f0b968a90e2efcc0de66c046a`.
+Repeated bakes matched. Verified both served hashes, 60 pairs and 503
+non-image views. Seven occupied outfit normal texels differ from G by one
+8-bit step. Full verification passed 1,518 tests with 60 skips and 217
+subtests. The OpenGL-enabled subset passed all 13 tests.
+See `work/raider-integrated-20261216/{RESULT.md,verified/sweep.json,Review.html,Swatches.html,hashes.json}`.
+Skin, oak and board-formed concrete were tested on swatches only.
+H awaits visual review. Production and Unreal remain unchanged.
+
+## 2026-12-16 · H selected and Raider facial skin I ready for review
+
+The artist kept H's one-pass finish. Its unchanged Framewright package is
+on the left in private scene `3a9bfa5d-3e54-4e34-851d-6438149cd675` on port
+5260. I layers the 1.36 mm GLSL Studies skin field onto H's existing surface
+through a fitted facial mask. Only the face normals and roughness differ.
+All 80,203 changed texels are inside the mask. All 503 non-image views match.
+The I master SHA-256 is
+`308c381fa3f441d5e7a91537c0b57e7568366565f2fa9d52fb79fe95c2c8530f`.
+The I Framewright package SHA-256 is
+`f1d8cabc8b9b57bba0b4d20419e626f8ac62762e25d30fca1ff9d3c661b4ff3e`.
+Verified identical bake replay, served hashes, 16 views under three lighting
+setups and the offline viewer. RAC verification passed 1,518 tests with
+60 skips and 217 subtests. See `work/raider-face-20261216/{RESULT.md,Review.html,hashes.json}`.
+I awaits the artist's decision. Production and Unreal remain unchanged.
+
+## 2026-12-16 · Raider I selected and J exposed skin ready for review
+
+The artist kept I's facial treatment. Its original package remains on the
+left in Framewright scene `555c625a-f9b9-4e2f-afa0-aa781839b7a7` on port 5261.
+J extends the same skin shader to the neck, upper chest, ears and exposed
+forearms. The overlap guard rejected the initial neck boundary before baking.
+After correction the master changes 652,130 unique texture samples across
+three materials, all outside I's face mask. Verified both served hashes,
+master and package replay, 503 non-image streams, 60 matched view pairs
+and review controls. All 1,518 tests passed with 60 skips and 217 subtests.
+J master SHA-256 is
+`c1d39918e05344b02d639bbbb4bf685b6d79651f96065c9120cb15418b85a352`.
+The review package SHA-256 is
+`2cc8722d2d8437a6cdec10662b47b425fc44200fa553ff3a3d93e8f3342d831c`.
+See `work/raider-skin-20261216/{RESULT.md,Review.html,hashes.json}` for
+compression, limits and checks. J awaits human review. No promotion.
+
 ## 2026-12-16 · Raider J selected and automatic material sweep K
 
 The artist kept J. K reproduces the selected leather, cloth, metal and
@@ -9777,3 +9928,120 @@ props retained base color and geometry and replayed byte for byte.
 See [release notes](releases/material-studies.md) and the local
 `work/raider-release-20261216/{RESULT.md,Review.html,Gallery.html,hashes.json}`.
 K and the five prop trials remain review candidates. No production or Unreal changes.
+
+## 2026-12-16 · Automatic Material.001 proposals
+
+The opt-in `--auto-masks` initializer generated indexed masks for the five
+previous props. The revised pass agreed with 13,677,800 of 13,817,936
+occupied texels. These are calibration examples. All geometry and paint
+checks passed and the masks repeated exactly. The isolated Framewright
+project has five scenes with fitted references left and automatic right.
+See `work/auto-material-20261216/` for Review.html, Open-Masks.ps1,
+results.json, hashes.json and the first and revised receipts. The initial
+boot and sofa masks were superseded after inspecting small regions.
+Visual selection is pending. No production or Unreal change.
+
+## 2026-12-16 · Blind trial of the unchanged prop classifier
+
+Verified the prior classifier digest and pinned the default sweep before
+recording ten new GLB hashes. Selection SHA-256 was
+`54e6700c8505681e29fcb6db4307490252c51dc951fb8dba45c58415535efad3`.
+Ran without substitutions. Five masks baked and five slots stayed on keep.
+The chest was promising, cargo partial and three proposals implausible.
+The cargo and cottage had no sampled wood relief. See
+`work/blind-material-20261216/{RESULT.md,audit.json,hashes.json,Review.html}`
+and Open-Trial.ps1. All ten native Framewright scenes, 80 matched pairs and
+40 diagnostic views were verified. These are visual observations pending
+human selection. Only the review library received derivatives.
+
+### 2026-12-16 · Mechanical chest wear
+
+Removed the repeating tile from general metal and hardware wear. The
+separate `work/chest-wear-20261216/v3/chest.glb` preserves the source mesh
+and base color. See the matched eight-view Review.html and RESULT.md in
+the parent directory. No change to the blind cohort or library.
+
+### 2026-12-16 · Chest band coverage and irregular wear
+
+Compared the original, scatter-only, corrected material, and corrected
+shading versions. New prop-pbr-v3 color evidence restored brass and dark
+steel on a mixed enamel atlas. General scatter varies the length, strength
+and spacing of scuff groups. D changed 114 shading normals across 55 split
+locations on the lid, preserving geometry, UVs and paint. Review GLB SHA-256
+`3ae9921165ee5342607f7377abac0cf3d1753571927e7160c836ffa480bf73fb`.
+See `work/chest-bands-20261216/{Review.html,RESULT.md,checks.json,hashes.json}`.
+Three matched scenes are in a separate Framewright library. No production
+or blind trial updates. Human selection pending.
+
+### 2026-12-16 · Chest D selected and nine props replayed
+
+The artist kept chest D. Its retained copy has SHA-256
+`3ae9921165ee5342607f7377abac0cf3d1753571927e7160c836ffa480bf73fb`.
+Replayed the other nine original sources at 2048 with the D classifier
+and general wear shaders. Lid shading was specific to the chest. Four
+mask hashes matched the previous trial. Three wood bakes and five kept
+GLBs matched byte for byte. Only the bobbin's metal regions changed.
+The isolated Framewright library contains nine previous/revised pairs.
+See `work/revised-nine-20261216/{RESULT.md,Review.html,audit.json,hashes.json}`
+for 74 matched comparisons and 34 mask views. No other artistic selections,
+changes to the frozen trial or production replacements.
+
+### 2026-12-16 · Visual material segmentation pilot
+
+Preserved D's wear program and all nine current review GLBs. Rendered eight
+depth-tested views per original prop. Local CLIP chose object prompts,
+Grounding DINO proposed part boxes and SAM supplied part masks.
+`scripts/studies/visual.py` fuses votes across UV seams in mesh space.
+The trial used source color and response maps to refine those boundaries
+and a local extended profile to bake nine 2048 px proposals. The default
+sweep remains unchanged. See `work/visual-nine-20261216/` for the scripts,
+prompt list, evidence, RESULT.md, audit.json, Review.html and Open-Visual.ps1.
+Verified 74 matched views in nine Framewright pairs, 74 proposed mask
+views and 34 previous mask views. All geometry and base paint checks passed.
+No production replacements. Visual acceptance pending.
+
+### 2026-12-16 · Continuous barrel hoop candidate
+
+Kept the visual-nine cargo GLB as the comparison baseline. Reused the
+original paint, visual fields and profile. `scripts/studies/hoops.py`
+fits tapered bands to observed metal in 3D. The first fit missed raised
+rivets. The second allows extra depth with supporting body evidence.
+18,549 occupied wood labels changed to tarnished metal. All rope labels,
+base paint and geometry stayed fixed. See `work/hoop-coverage-20261216/`
+for the isolated two-scene Framewright review, 13 paired angles per mode,
+audit.json, RESULT.md, hashes and retained first fit in pass1. No default
+change or production replacement. Artist decision pending.
+
+### 2026-12-16 · Barrel B retained and Raider K/L coverage review
+
+Recorded barrel B in `work/hoop-coverage-20261216/selected-B.json`.
+The new `scripts/studies/continuity.py` provides local 3D material votes
+and checks for support from connected cells. Applied these in a fitted
+Raider experiment using K's original wear and grain programs. The new
+candidate changes 41,264 strap and 317,599 armor samples on the outfit
+atlas. Coverage extends through gaps across plate faces as well as trim.
+Only the outfit response and normal streams differ. See
+`work/raider-coverage-20261216/{Review.html,RESULT.md,audit.json,hashes.json}`.
+Confirmed both live scenes and 17 camera pairs per mode. K retained,
+L pending artist review. No default sweep changes or production replacements.
+
+## 2026-12-16 · Material coverage release candidate and Ennix full-body review
+
+The [release notes](releases/material-coverage.md) include six comparison
+images. Added automatic masks, varied metal wear, an offline visual
+pilot with optional hoop fitting and an opt-in Raider v3 layout. The
+clean export of the staged code passed 42 targeted tests with GLSL.
+The offline barrel replay matched selected B's packed SHA-256
+`ec7d78c02a59d9f8aeeb622fbfea9e65af41affc0a69aeb5905bf710eec8a345`.
+The L rebuild matched all 31 texture bindings and 503 non-image streams.
+Keep K as the fitted default while L awaits review.
+
+Local review `work/ennix-sweep-20261216/` pairs the original R14 static
+export with a fitted study using 15 bake slots and the existing fine04
+hair. See Review.html, Open-Ennix.ps1, bake.json, pack.json and verified.json.
+Master SHA-256 `c412189db02f07f5f83475dc0b4123bea723748adf06be433616b3f4a73ad16c`.
+The compressed Framewright B copy is
+`cf4d83aadec24778e23d01a195e64c41d42c6496d6cabfaaefef04ca0dadb4ba`.
+Verified two scenes, 14 camera pairs, body geometry and non-hair base
+paint. Skin samples outside the first UV tile were excluded from fitting.
+No rig edits, Unreal import or promotion. Visual acceptance is open.

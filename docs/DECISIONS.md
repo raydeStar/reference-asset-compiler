@@ -3828,6 +3828,65 @@ fringe independently. Review the part and top joins under strong light.
 The control is a static GLB. Compare against actual game shading before
 changing an existing Unreal material.
 
+## 2026-12-16 · Look for lacquer on weathered metal
+
+The Raider's earlier outfit mask assigned some painted brown weathering on
+the chest and back plates to leather. The first fine-grain trial changed
+the highlight on the plate beside the harness even though it preserved
+metalness. Check the boundary in Framewright at a grazing angle. Protect
+the modeled plates separately and compare their normal and roughness maps
+with the original. See `work/raider-glsl-leather-20261216/protect.json`.
+
+## 2026-12-16 · Inspect scuffed steel under both Framewright lighting setups
+
+Strong metallic tracks caught the studio reflections in Assets but looked
+like black streaks in Scene. Compare the same camera in both before
+judging the scratch depth. In Raider E the metallic blend uses 23.5% of
+the roughness blend weight. Most of the glint comes from the changing
+surface normal and the lower roughness. Compare `first-pass/paired/`
+and `paired/` under `work/raider-armor-20261216/`.
+
+## 2026-12-16 · Budget embedded textures separately for Framewright
+
+The private Studio build rejected the first packed Raider F under 64 MiB
+because its embedded textures still exceeded 48 MiB. The error rounds
+both sizes to 48 MB. Count the exact image bytes before importing.
+Lossless PNG recompression and sharing identical binary ranges kept
+the complete model and texture set within both limits. Verify decoded
+pixels and the contents of every other buffer view. See
+`work/raider-pants-20261216/texture-limit/publish.log` and `pack.json`.
+
+## 2026-12-16 · Measure the fitting inside the frame
+
+Large parts of the Raider belt buckle share the leather label. Use the
+fitting location and paint response alongside the class map. When testing
+small fasteners, measure the fastener and a nearby cloth control separately.
+The lower shirt stud occupied under 1% of its view. The whole-frame mean
+barely moved even though the stud changed in all three lighting setups.
+See `work/raider-hardware-20261216/validate.json`.
+
+## 2026-12-16 · Compare baked maps by material and channel
+
+G wrote the pouch before the outfit. H followed the GLB slot order, placing
+the outfit first. Comparing image indices alone pairs unrelated maps. Resolve
+each active texture through its material slot and role, then compare decoded
+texels and check non-image bytes independently. The seven one-step normal
+differences are recorded in `work/raider-integrated-20261216/compare.json`.
+
+## 2026-12-16 · Shared forearm UVs and the Raider skin review package
+
+The two forearms share 121,048 selected texture coordinates. A single
+rasterization assigns each sample to one triangle, skewing side counts.
+Rasterize each side independently and verify both in Framewright before
+assuming a missing arm. Keep the rolled fabric cuffs out of the skin mask.
+
+The first J pack exceeded both Framewright limits. Lossless WebP was
+rejected by this Studio build. For the private PNG package only, simplify
+unused head color and normal padding outside every triangle's tile bounds
+plus a 32-pixel halo, including wrap edges. Verify mapped values, keep the
+full master and review distant views because coarse mips may sample padding.
+See `work/raider-skin-20261216/{arms.log,transport.py,compare.json,validate.json}`.
+
 ## 2026-12-16 · Measure new relief independently of existing normals
 
 The first Sunset sofa pass produced zero twill tilt. A typical texel
@@ -3836,3 +3895,84 @@ covered 1.06 mm of upholstery at 3072 pixels, too coarse for the shirt's
 Report the texels with surviving study relief and flag a fully filtered
 field. The original normals can hide a zero contribution in the total tilt.
 See [the material comparisons](releases/material-studies.md).
+
+## 2026-12-16 · Check the small regions in a generated mask
+
+The first boot proposal agreed with 97.97% of the prior occupied labels
+while enamel intersection over union was only 30.19%. Dark cool accents
+escaped a brightness cutoff. Weathered wood on the sofa also failed a
+roughness cutoff. Using cool-region coverage and allowing rough trim
+raised the two region scores to 84.30% and 95.78%. Compare projected IDs
+and per-class overlap on new props before expanding the rules.
+
+## 2026-12-16 · A warm palette does not identify wood
+
+With prop-pbr-v2 frozen, five of ten different assets produced a mask.
+Three got a single wood label covering every occupied texel. This included
+a rock, thatch and masonry, rope and barrel hoops. Thread became leather.
+Five other props stayed unchanged, including a wrench. Track abstentions,
+wrong material choices and zero relief separately. The fitted five-prop
+agreement cannot serve as accuracy on unseen models. Treat the ten as seen
+if they inform the next implementation. Reserve new examples for validation.
+
+### 2026-12-16 · Check wear from both ends
+
+Unwrapping the repeated metal tile fixed the pitch but projected identical
+scuffs onto opposite end caps. Include depth in the projection and its
+gradient. Test both the former tile interval and translation through depth.
+Keep local strokes for individually authored wear zones.
+
+### 2026-12-16 · Distinguish a missing finish from a shading break
+
+On the chest, identical brass paint crossed the metallic cutoff between
+UV islands. Check the projected IDs. Use high-metal samples to recognize
+similar trim in shadow when the same color ratios occur on both sides of
+the threshold. This remains a heuristic. The angular highlight on the lid
+survived a flat material with all texture maps removed. Smooth only the
+split normals on that curve and keep the rim edges. That correction belongs
+to this derivative, separate from material classification.
+
+### 2026-12-16 · Separate mask changes from wear changes
+
+The chest's metal color check applies to mixed enamel and metal.
+None of the other nine trial props entered that branch. The only GLB
+difference was wear on the bobbin's metal regions. Check class IDs and
+texture changes by region before treating better scratches as evidence
+of better material recognition.
+
+### 2026-12-16 · Object agreement can hide bad part boundaries
+
+In the nine-prop visual trial, the gold rim prompt often returned most
+of the teacup. Metal band proposals often included the whole barrel.
+Require localized detections in multiple views, use source response
+maps for small details and inspect the projected IDs beside the finish.
+The barrel still has discontinuous hoops. Measure performance on untouched
+props before promoting these category rules to a general sweep.
+
+### 2026-12-16 · Recover hoop continuity across UV seams
+
+The cargo mesh joins crates and barrel into one large surface. Flooding a
+connected component would change neighboring materials. Fit a tapered ring
+from well-supported metal in mesh space and reject inward-facing surfaces.
+Raised rivets can extend beyond the normal fit tolerance. Use body evidence
+before extending the shell and retain the rope and crate exclusions.
+Report sampled coverage separately from artistic correctness.
+
+### 2026-12-16 · Bound material propagation at sewn borders
+
+Nearby gray trouser panels picked up steel in an early Raider knee trial.
+Evidence from nearby surfaces and connected regions alone could still
+leak across the sewn border. Bound each knee to the fitted plate footprint
+and check the mask from the front and side. The resulting knee guard is
+Raider-specific. The underlying support calculation uses rest-space cells
+so uneven UV density cannot give an island disproportionate weight.
+
+### 2026-12-16 · Inspect relief by region on a character
+
+A 1024 px hand bake retained relief on just 131 and 35 samples on the
+two Ennix hand maps. At 3072 px the same pitch survived on about 98%
+of the occupied samples on each hand. Check atlas density and actual
+contribution before judging a field. On the belt, increasing density
+and replacing stretched inherited microdetail removed horizontal lines.
+The coat needed separate painted strap and fitting regions. A whole-slot
+weave had spread over both.

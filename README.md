@@ -11,6 +11,8 @@
 
 The browser showcase opens without an install. The crate exercises the mesh, bake and packaging steps with no AI model. The full workstation path adds image generation and engine import. [v0.5.0 release and wheel](https://github.com/raydeStar/reference-asset-compiler/releases/tag/v0.5.0) · [Changes on main since v0.5.0](https://github.com/raydeStar/reference-asset-compiler/compare/v0.5.0...main)
 
+[See the new automatic masks, metal wear and continuous coverage](docs/releases/material-coverage.md)
+
 **[See six material comparisons in Framewright](docs/releases/material-studies.md)** ·
 [Bake skin, leather, fabric and metal in one sweep](docs/GLSL_STUDIES.md)
 

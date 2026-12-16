@@ -478,10 +478,29 @@ def sweep(source, output, report, manifest):
     return out
 
 
-def starter(source, output, target=None, studies=False, raider_masks=None):
+def starter(
+    source,
+    output,
+    target=None,
+    studies=False,
+    raider_masks=None,
+    auto_masks=False,
+    mask_size=None,
+    continuous_raider=False,
+):
     """Inventory actual slots. Guesses from broad names such as 'painted' are unsafe."""
     raw = source.read_bytes()
-    doc, _ = read_glb(raw)
+    doc, binary = read_glb(raw)
+    if continuous_raider and raider_masks is None:
+        raise ValueError("--continuous-raider requires --raider-masks")
+    if mask_size is not None and not auto_masks:
+        raise ValueError("--mask-size requires --auto-masks")
+    if auto_masks:
+        if raider_masks is not None or target:
+            raise ValueError("Automatic masks cannot be combined with a fitted layout or target")
+        if output.exists():
+            raise FileExistsError("Choose a fresh assignment path for automatic masks")
+        studies = True
     names = [m.get("name") for m in doc.get("materials", [])]
     if not names or not all(names) or len(names) != len(set(names)):
         raise ValueError("Give each material slot a unique name before creating an assignment")
@@ -507,11 +526,18 @@ def starter(source, output, target=None, studies=False, raider_masks=None):
         from studies.raider import configure
 
         configure(cfg, raider_masks.resolve(), output.resolve().parent)
+        if continuous_raider:
+            cfg["study_layout"] = "raider-v3"
     if target:
         cfg.update(response_target=target, target_sha256=sha(TARGETS[target].read_bytes()))
     output.parent.mkdir(parents=True, exist_ok=True)
+    if auto_masks:
+        from studies.automask import generate
+
+        generate(doc, binary, cfg, output, 2048 if mask_size is None else mask_size)
     with output.open("x", encoding="utf8") as stream:
         json.dump(cfg, stream, indent=2)
+    return cfg
 
 
 def main(argv):
@@ -526,13 +552,37 @@ def main(argv):
         )
         parser.add_argument("--studies", action="store_true", help="Use GLSL Studies class presets")
         parser.add_argument(
+            "--auto-masks",
+            action="store_true",
+            help="Infer editable GLSL Studies masks for generic prop slots",
+        )
+        parser.add_argument(
+            "--mask-size", type=int, help="Square auto mask resolution (default 2048)"
+        )
+        parser.add_argument(
             "--raider-masks",
             type=Path,
             help="Bind the Candidate06 fitted layout and its three masks",
         )
+        parser.add_argument(
+            "--continuous-raider",
+            action="store_true",
+            help="Extend the fitted Raider straps and plate finish (experimental)",
+        )
         args = parser.parse_args(argv[1:])
         try:
-            starter(args.source, args.output, args.target, args.studies, args.raider_masks)
+            cfg = starter(
+                args.source,
+                args.output,
+                args.target,
+                args.studies,
+                args.raider_masks,
+                args.auto_masks,
+                args.mask_size,
+                args.continuous_raider,
+            )
+            if args.auto_masks:
+                print(json.dumps(cfg["automatic_masks"], indent=2))
         except (ValueError, OSError) as exc:
             parser.exit(1, f"RAC_ERROR {exc}\n")
         print("MATERIAL_ASSIGNMENTS_READY — every swatch awaits its tailor.")

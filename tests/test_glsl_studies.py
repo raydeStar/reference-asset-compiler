@@ -47,7 +47,10 @@ def mixed(tmp_path):
 
 def test_assignment_references_across_windows_drives(tmp_path):
     directory = PureWindowsPath("C:/exports")
-    for path in (PureWindowsPath("D:/profiles/studies.json"), PureWindowsPath("//nas/art/skin.png")):
+    for path in (
+        PureWindowsPath("D:/profiles/studies.json"),
+        PureWindowsPath("//nas/art/skin.png"),
+    ):
         reference = assignment_path(path, directory)
         assert directory / reference == path
     assert assignment_path(tmp_path / "mask.png", tmp_path) == "mask.png"
@@ -114,6 +117,30 @@ def test_real_shader_replay(tmp_path):
         for strip in np.split(n, 7, axis=1):
             assert np.std(strip[:, :, :2]) > 0.001
     assert (tmp_path / "0.glb").read_bytes() == (tmp_path / "1.glb").read_bytes()
+
+
+@pytest.mark.skipif(os.environ.get("RAC_TEST_GLSL") != "1", reason="requires OpenGL 4.3")
+@pytest.mark.parametrize("pattern", ["glsl_hardware", "glsl_metal"])
+def test_scuffs_are_repeatable_without_tiling_or_mirroring(pattern):
+    # Check repeated *locations*, since even a change in darkness can leave a stamp visible.
+    grid = np.mgrid[-2:2:256j, -2:2:256j].reshape(2, -1).T.astype("f")
+    p = np.column_stack([grid, np.zeros(len(grid), "f")])
+    prop = {"pattern": pattern, "pitch_mm": 1.0, "slope": 0.04}
+    t = np.tile(np.array([1, 0, 0], "f"), (len(p), 1))
+    b = np.tile(np.array([0, 1, 0], "f"), (len(p), 1))
+    foot = np.full(len(p), 0.012, "f")
+    with Engine() as engine:
+
+        def markings(offset):
+            slope, rough = engine.sample(prop, p + np.array(offset, "f"), t, b, foot)
+            assert np.isfinite(rough).all()
+            return np.linalg.norm(slope, axis=1)
+
+        original = markings((0, 0, 0))
+        assert np.array_equal(original, markings((0, 0, 0)))
+        assert np.count_nonzero(original > 0.01) > 100
+        for shift in [(2, 0, 0), (0, 2, 0), (0, 0, 8)]:
+            assert abs(np.corrcoef(original, markings(shift))[0, 1]) < 0.2
 
 
 def test_automatic_selection_keeps_ambiguous_slots(tmp_path):

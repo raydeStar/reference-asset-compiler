@@ -13,6 +13,56 @@ and ignored by Git. Nothing in this repository is production-ready; the
 checked-in cohort snapshot (`docs/evidence/v1-cohort-audit-current.json`)
 truthfully reports 0 of 7 assets ready.
 
+### Material coverage release candidate and Ennix review
+
+See [material coverage](releases/material-coverage.md) for the mask proposals,
+wear, visual pilot and the optional fitted Raider layout. Barrel B and
+chest D are retained. Raider L and the full Ennix study await review.
+Open `work/ennix-sweep-20261216/Review.html` for 14 matched angles or
+`Open-Ennix.ps1` there for the two Framewright scenes. A is the R14
+rest pose and B adds fitted materials and directional hair. No rig,
+character authority or game asset was replaced.
+
+### Raider straps and plate trim
+
+Open `work/raider-coverage-20261216/Review.html` or run `Open-Raider.ps1`
+there. Framewright scenes 01 and 02 compare the K sweep on the left and
+candidate L on the right, with finishes and diagnostic coverage masks.
+Inspect the chest and rear plates, shoulder lip and knee borders. L is a
+fitted trial with 17 camera pairs per mode. Artist review remains open.
+
+### Barrel hoop B selected
+
+Open `work/hoop-coverage-20261216/Review.html` or run `Open-Hoops.ps1`
+there. Framewright scene 01 compares finishes and 02 compares material
+masks. The left side is the prior visual AI result and the right side
+uses fitted hoops with D wear unchanged. In the sampled hoop interiors,
+metal coverage increased from 76.4% to 99.8%. One sector near the crate
+remains ambiguous. The artist selected B. The retained GLB hash and
+decision are in `work/hoop-coverage-20261216/selected-B.json`.
+
+### Visual segmentation pilot on nine props
+
+Open `work/visual-nine-20261216/Review.html` or run `Open-Visual.ps1` there
+for the isolated Framewright scenes. The current D sweep is on the left
+and visual candidates are on the right. Press M in the HTML review to
+inspect masks. The pilot assigned multiple classes on eight props and
+paper alone on the glider. Check the barrel hoops and circuit traces.
+The vocabulary and response rules were developed with these props in
+view. Generalization and artistic acceptance remain open.
+
+### Mechanical chest D selected and nine revised sweep comparisons
+
+The artist selected D for its brass bands, varied scuffs and smooth lid.
+The retained GLB and selection receipt are in
+`work/revised-nine-20261216/selected/`. The earlier comparisons remain in
+`work/chest-bands-20261216/Review.html`.
+
+Open `work/revised-nine-20261216/Review.html` or Open-Nine.ps1 for the
+nine remaining props. Previous results are on the left. Only the bobbin's
+metal wear changed. All four masks matched the blind trial and five props
+again stayed on keep. The nine are pending review. No production changes.
+
 ### Directional hair on Remora and Ennix
 
 The `fine04` static hair treatment was accepted on both portraits.
@@ -329,12 +379,106 @@ surface accessors include POSITION bounds. Unrelated legacy exporters have not
 been retrofitted. [Checkpoint evidence](evidence/raider-quality-20261106.json)
 retains the previous launch rejection and Candidate05 import identity; the current import is bound by the ear evidence above.
 
+**Blind automatic mask trial, 2026-12-16 — review pending.**
+Ten new painted props ran against the frozen initializer at 2048 px.
+It baked five and kept five. Only the mechanical chest had a promising
+multi-material split. Keep the experiment opt-in. See the isolated
+Framewright review in `work/blind-material-20261216/` via Open-Trial.ps1
+and Review.html. Substantial assignment errors remain on the bobbin,
+rock and cottage. No classifier or production change.
+
+**Automatic prop masks, 2026-12-16 — visual review pending.**
+The [optional initializer](GLSL_STUDIES.md#automatic-masks-for-generic-prop-slots)
+generated five masks from the original painted GLBs. The local
+`work/auto-material-20261216/Review.html` compares fitted and automatic
+finishes and projected IDs. Open-Masks.ps1 launches the isolated Framewright
+library. Check the radio display and boot heel before judging the result.
+
 **CH-03 Raider K, 2026-12-16 — J selected, K pending.**
 The [one-pass sweep](GLSL_STUDIES.md) rebuilt the selected surface from
 Candidate06. All 24 decoded images and 503 non-image streams match J.
 [Release notes and five more examples](releases/material-studies.md).
 Local review in `work/raider-release-20261216/` includes Review.html,
 Gallery.html and Open-Release.ps1. Visual approval remains open.
+
+**CH-03 Raider exposed skin, 2026-12-16 — I selected, J selected.**
+The [private I/J scene](http://127.0.0.1:5261/scene) has I left and J right.
+J continues I's 1.36 mm skin detail onto the neck, collar opening, ears and
+both forearms. I's facial mask remains untouched. In
+`work/raider-skin-20261216/Review.html`, compare Neck, Throat and Forearm B.
+Hold I or J to isolate each version. Open-Skin.ps1 relaunches the scene.
+The review package simplifies distant unused atlas padding. See RESULT.md.
+No production or Unreal change.
+
+**CH-03 Raider facial skin, 2026-12-16 — H selected, I selected.**
+The [private H/I portrait scene](http://127.0.0.1:5260/scene) shows H on the
+left and I on the right. I adds skin microrelief on the forehead, cheeks and
+nose. Use `work/raider-face-20261216/Review.html` for 48 matched views.
+Start at Forehead under raking light. Hold H or I to compare aligned captures.
+Open-Face.ps1 relaunches the project. No production or Unreal changes.
+
+**CH-03 Raider material sweep, 2026-12-16 — G selected, H selected.**
+The [private G/H scene](http://127.0.0.1:5259/scene) shows G left and H right.
+H rebuilds the leather, cloth, plates and fittings from Candidate06 in one
+[RAC sweep](GLSL_STUDIES.md). Seven texels in the outfit normal map differ
+by one code value. See `work/raider-integrated-20261216/Review.html` for
+60 pairs, `Swatches.html` for the seven sample finishes and `Open-Sweep.ps1`
+to relaunch. Wood and concrete remain swatch experiments. No promotion.
+
+**CH-03 Raider hardware, 2026-12-16 — F selected, G selected.**
+The artist kept F's woven pants. The [private F/G scene](http://127.0.0.1:5258/scene)
+shows F left and G right. G applies short scuffs and contact polish to
+the belt and harness buckles, eyelets, pouch snaps and shirt studs.
+Check the top rail and prongs in `work/raider-hardware-20261216/Review.html`.
+Open-Hardware.ps1 relaunches the scene. Studies.html indexes the pinned
+gallery and distinguishes local trials from RAC features. No promotion.
+
+**CH-03 Raider pants, 2026-12-16 — E selected, F selected.**
+The artist kept E's scuffed steel. Compare E on the left with F on the
+right in the [private E/F scene](http://127.0.0.1:5257/scene).
+F adds the shirt's 1.50 mm GLSL Studies twill to the brown pants.
+Inspect the seam above the knee and the calf under raking light in
+`work/raider-pants-20261216/Review.html`. See `RESULT.md` for the master
+and lossless Framewright copy. Relaunch with `Open-Pants.ps1`.
+This is a material trial only.
+
+**CH-03 Raider armor, 2026-12-16 — D selected, E selected.**
+The artist kept D's twill shirt and C's leather. Compare D on the left
+with E on the right in the [private D/E scene](http://127.0.0.1:5256/scene).
+E adds grouped scratches and contact wear on the chest, back, shoulder
+and knee plates. Check the breastplate from below and the pauldron in
+both Scene and Assets lighting. See `work/raider-armor-20261216/Review.html`,
+`RESULT.md` and `Open-Armor.ps1`. This is a material trial only.
+
+**CH-03 Raider shirt weave, 2026-12-16 — C retained, D selected.**
+The artist selected C's 1.45 mm leather with softer strap highlights.
+Open the [private C/D scene](http://127.0.0.1:5255/scene) or
+`work/raider-weave-20261216/Review.html`. D adds GLSL Studies 2/2 twill
+relief on the teal shirt. Compare the sleeve and back panel. See
+`RESULT.md` and `Open-Weave.ps1` there. No production promotion.
+
+**CH-03 Raider straps, 2026-12-16 — C selected.**
+Open the [Framewright strap comparison](http://127.0.0.1:5254/scene)
+or `work/raider-straps-20261216/Review.html`. B is the protected 1.45 mm
+outfit. C raises strap roughness from 0.52 to 0.58 on average. Compare
+the harness at an angle and the thigh strap. See `RESULT.md` and
+`Open-Straps.ps1` there. Both projects and original assets remain separate.
+
+**CH-03 Raider leather, 2026-12-16 — outfit review pending.**
+The artist preferred 1.45 mm on the gloves. Open the [private Framewright
+pair](http://127.0.0.1:5253/scene) or `work/raider-glsl-leather-20261216/Review.html`
+for the fitted Candidate06 at left and the 1.45 mm outfit at right.
+Relaunch with `Open-Raider.ps1` in that folder. Check the angled harness,
+hip pouch and boots in Scene and Assets. Use `Raider-Fine.glb` for the trial.
+The earlier `Packed.glb` also affected weathered plate and was rejected.
+See `RESULT.md`, `pair.json` and `protect.json`. No production change.
+
+**CH-03 Raider glove comparison, 2026-12-16 — 1.45 mm preferred.**
+Open `work/raider-glsl-gloves-20261216/Review.html` for the current material
+sweep on the November 3 studio recipe alongside two GLSL Studies leather
+bakes. Compare the thumb and cuff at 1.85 mm and 1.45 mm, then check the
+whole glove. See `RESULT.md` and `hashes.json` there. No default, fitted
+outfit, Framewright project or ledger changed.
 
 **CH-03 Raider material review, 2026-11-03.** The saved **Raider material review**
 scene in Framewright now opens on the right thigh pouch of **Raider - Field Pouch**
