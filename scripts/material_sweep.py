@@ -5,7 +5,6 @@ import copy
 import hashlib
 import io
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -14,7 +13,7 @@ from PIL import Image
 from scipy.ndimage import distance_transform_edt
 
 from compress_textures import read_glb, write_glb
-from studies import Engine, PROGRAMS, preset
+from studies import Engine, PROGRAMS, assignment_path, preset
 from surface_atlas import frames, read_image, triangles, unit
 
 
@@ -496,7 +495,7 @@ def starter(source, output, target=None, studies=False, raider_masks=None):
         if target:
             raise ValueError("The stock response target needs the stock profile")
         cfg.update(
-            profile=os.path.relpath(STUDIES, output.resolve().parent),
+            profile=assignment_path(STUDIES, output.resolve().parent),
             profile_sha256=sha(STUDIES.read_bytes()),
         )
     if studies and raider_masks is None:

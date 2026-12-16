@@ -25,7 +25,10 @@ rac run-stage material-sweep --source $src --textures "$out/assignments.json" --
 
 Use a fresh destination. The first command after setting the paths inventories
 the material names and binds the source and [profile](../profiles/materials/glsl-studies.json)
-by hash. Review the assignments before baking unfamiliar assets. The matcher
+by hash. Generated profile and mask paths are relative when possible. On
+different Windows drives or shares, RAC uses absolute paths. Regenerate the
+assignments if you move those files to another machine.
+Review the assignments before baking unfamiliar assets. The matcher
 uses whole names, ignoring case and normalizing spaces and hyphens. Unknown
 and mixed names stay on `keep`. A completely unassigned sweep stops.
 

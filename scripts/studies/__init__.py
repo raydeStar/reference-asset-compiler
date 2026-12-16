@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 import hashlib
+import os
 from pathlib import Path
 
 import numpy as np
@@ -17,6 +18,13 @@ PROGRAMS = {
     "glsl_skin": ("skin.comp",),
     "glsl_wood": ("materials.glsl", "07_endgrain.glsl", "wood.comp"),
 }
+
+
+def assignment_path(path, directory):
+    """Prefer relative references. Windows has no stairway between drives."""
+    if path.anchor.casefold() != directory.anchor.casefold():
+        return str(path)
+    return os.path.relpath(path, directory)
 
 
 def fade(x):

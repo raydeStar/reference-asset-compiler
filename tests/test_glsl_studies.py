@@ -4,7 +4,7 @@ import hashlib
 import json
 import os
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import numpy as np
 from PIL import Image
@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from test_material_sweep import swatch
 from compress_textures import read_glb
 from material_sweep import PROFILE, STUDIES, starter, sweep, validate_class
-from studies import Engine, PROGRAMS, ROOT
+from studies import Engine, PROGRAMS, ROOT, assignment_path
 from surface_atlas import read_image
 
 
@@ -43,6 +43,14 @@ def mixed(tmp_path):
     }
     cfg.write_text(json.dumps(data))
     return source, cfg
+
+
+def test_assignment_references_across_windows_drives(tmp_path):
+    directory = PureWindowsPath("C:/exports")
+    for path in (PureWindowsPath("D:/profiles/studies.json"), PureWindowsPath("//nas/art/skin.png")):
+        reference = assignment_path(path, directory)
+        assert directory / reference == path
+    assert assignment_path(tmp_path / "mask.png", tmp_path) == "mask.png"
 
 
 def test_programs_are_bundled_and_opt_in(tmp_path):

@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from scipy.ndimage import gaussian_filter, distance_transform_edt
 from surface_atlas import unit, read_image
-from . import fade, scaled, projected, rms
+from . import assignment_path, fade, scaled, projected, rms
 
 SOURCE = "490a543d835c5e6cca9f8fc131abf1b339f291fb0f289a038ebf6da0f6b8fd28"
 ZONES = Path(__file__).with_name("hardware.json")
@@ -471,7 +471,6 @@ def assignments(layout):
 
 
 def configure(cfg, masks, directory):
-    import os
     import hashlib
 
     if cfg["source_sha256"] != SOURCE:
@@ -487,7 +486,7 @@ def configure(cfg, masks, directory):
         if hashlib.sha256(path.read_bytes()).hexdigest() != MASKS[slot]:
             raise ValueError(f"Different fitted mask for {slot}")
         cfg["materials"][slot].update(
-            mask=os.path.relpath(path, directory), mask_sha256=MASKS[slot]
+            mask=assignment_path(path, directory), mask_sha256=MASKS[slot]
         )
 
 
