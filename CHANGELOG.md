@@ -5,6 +5,11 @@ and any attached wheel.
 
 ## Unreleased
 
+RAC can fit a single portrait with optional Google GNM, measure feature
+drift in matched views and replay fitted proportions, a traced jaw or
+comic outlines on a static GLB. Private surface layers stay separate.
+[Portrait release notes, evidence and limits](docs/releases/portrait-studies.md).
+
 RAC can propose editable masks for `Material.001`, vary metal scratches
 and repair gaps in fitted finishes. A separate local vision pilot uses
 eight views of a painted prop. The Raider coverage option is experimental.

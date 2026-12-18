@@ -10,7 +10,7 @@ from pathlib import Path
 from .cohort import audit_cohort
 from .cleanup import record_cleanup_receipt, validate_cleanup_input
 from .animation_export import select_animations
-from . import animation_workflow
+from . import animation_workflow, gnm_fit
 from . import polish_workflow
 from .budgets import decide as decide_budget
 from .contracts import ARTICULATION_MODES, ASSET_KINDS
@@ -41,6 +41,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="rac", description="Reference-image to 3D gate ledger")
     subcommands = parser.add_subparsers(dest="command", required=True)
     animation_workflow.add_cli(subcommands)
+    gnm_fit.add_cli(subcommands)
+    portrait = subcommands.add_parser(
+        "portrait-finish", help="Review a fitted face, jaw or ink outline"
+    )
+    portrait.add_argument("source", type=Path)
+    portrait.add_argument("recipe", type=Path)
+    portrait.add_argument("output", type=Path, help="New review directory")
+    portrait.add_argument("--layers", type=Path, help="Private directory of hash-pinned surface layers")
     polish_workflow.add_cli(subcommands)
 
     animation_export = subcommands.add_parser(
@@ -397,6 +405,14 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        if args.command == "gnm-fit":
+            print_payload(gnm_fit.run(args))
+            return 0
+        if args.command == "portrait-finish":
+            from . import portrait_finish
+
+            print_payload(portrait_finish.run(args))
+            return 0
         if args.command == "polish-init":
             print_payload(polish_workflow.initialize(args))
             return 0

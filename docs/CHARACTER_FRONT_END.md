@@ -12,6 +12,62 @@ template render (only for a new template) and some review renders need the GPU.
 Ennix, the first character, went through this path partly by hand;
 [ENNIX_REBUILD.md](ENNIX_REBUILD.md) is his case study.
 
+## Optional portrait study with Google GNM
+
+Use a crop containing one face. GNM takes the highest-confidence detection.
+This branch is for visual review. It never replaces the frozen input bundle or
+the existing character. Keep the source and outputs private unless cleared.
+
+Use a separate Python 3.12 environment with the
+[GNM Prediction dependencies](https://github.com/google/GNM/tree/main/gnm/prediction)
+(`pip install -e ".[predict-all]"` in the Google checkout). Tested against
+GNM v4 Head at `9d97b961d71780056e80c7ddcbe541cf23c9dfeb` with the detector
+guard in [#329](https://github.com/google/GNM/pull/329). The first call can
+download multi-gigabyte model files into the GNM cache. The worker reads the
+portrait locally, selects CPU for JAX and does not need Blender.
+
+From the RAC checkout, with a new destination per study, run
+
+```powershell
+$gnm = @('--python', 'C:\gnm-env\Scripts\python.exe', '--gnm-root', 'C:\src\GNM',
+         '--cache-dir', 'C:\models\gnm')
+rac gnm-fit portrait.png work/face-guide @gnm
+rac gnm-fit portrait.png work/face-stock --mode stock @gnm
+rac gnm-fit portrait.png work/face-constrained --mode regularized @gnm
+```
+
+* The default `landmarks` mode saves an overlay and 729 pixel coordinates,
+  weights and indexed contour edges. Keep these distinct from the DWPose
+  68-point annotations. Use `--preset edge_xxs` for a lighter landmark pass.
+* Both fits use the large GMR regressor and Google's single-image schedule.
+  `stock` retains Google's settings. `regularized` reduces the initial identity
+  RMS limit from 1.5 to 0.85 and increases the identity prior weight from
+  0.001 to 1.0. The limit applies to initialization only. The worker retains
+  `before_lip_check.npz`, then proposes a shared identity change if the lip
+  regions have suspect normals. It evaluates both poses again with GNM and
+  keeps the proposal only if it reduces the total number of flags, neither
+  pose gets worse and no vertex moves over 2 mm. This compares the combined
+  lip and surrounding groups. The receipt breaks out the two lip groups.
+  These experimental settings come from one illustrated subject. Inspect for
+  loss of distinctive features as well as foldovers.
+* Inspect `expr.obj` and `neutral.obj` in metres (+Y up, +Z toward viewer).
+  Both share identity and omit camera pose. `parameters.npz` retains the pose.
+  The canonical mesh arrays and triangle groups are in `head.npz`.
+* `fit.json` records the input and output hashes and counts lip triangles
+  whose normals make at least a right angle with the template or have zero area.
+  Expression can turn a normal. Even zero flags cannot rule out intersections.
+  Review front, profile, both three-quarter views and the mouth with backface
+  culling enabled. A successful run remains pending visual review. Failures
+  retain `fit.log` and the receipt. Diagnose before starting a new study.
+
+## Fitting an acquired static character
+
+Once a reviewed head is attached to the body, use
+[`rac portrait-finish`](releases/portrait-studies.md#replay-a-static-edit)
+for one isolated proportion, jaw or line treatment. The input must
+already contain the assembled, registered meshes. A GNM OBJ alone
+cannot supply the clothing, hair, eye materials or neck join.
+
 ## What you start with
 
 | Picture | Frame | Notes |
@@ -275,6 +331,32 @@ whole head within 1.1 mm mean (3.3 mm max); scale is 2.0% smaller, rms 1.33 px
 (his fit: 1.38). From his raw pictures (fresh crop and detection, then
 transport): face 1.1 mm mean (1.7 max), head 1.5 mm mean (4.5 max). Depth
 differs by 5.5 mm: his was set by eye.
+
+### Optional front-view likeness check
+
+Keep the original drawing and a clay view beside the measurements. Use two
+front views with matching camera, crop and expression. Run the same detector
+on both. The comparison reads JSON from either `scripts/face_landmarks.py`
+(MediaPipe 478) or `scripts/detect_face_landmarks_dwpose.py` (DWPose 68).
+It runs locally with NumPy and never loads the model, edits geometry or
+decides whether the face passes.
+
+```powershell
+py -3.12 scripts/compare_face_landmarks.py reference.json candidate.json --out differences.json
+```
+
+Omit `--out` to print JSON. The output path must be new. The script preserves
+the input hashes and reports each eye, the mouth, cheeks and jaw in reference
+pixels. It undoes uniform image resizing only. Positive width changes mean
+wider. Positive center offsets move right or down in the picture. Positive
+`right_corner_lift_change` means the image-right endpoint rose relative to
+the left one. Compare the reference to itself first to check for zero drift.
+
+Use these signed differences to locate areas to inspect. Detected corners can
+sit well inside a stylized painted eye. Check the visible openings against
+the traced lids, review the side outline and inspect both three-quarter
+views for abrupt cheek and eyelid transitions. Score expression separately
+when the reference smiles and the fitted head is neutral.
 
 ## 8. Freeze the bundle and write the recipe (CPU)
 

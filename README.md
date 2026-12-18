@@ -84,6 +84,9 @@ concept-conditioned paint repair, semantic PBR materials, consumer-lighting
 review and retained replay recipes from Raider and Remora.
 For static portraits with existing sculpted hair, [directional hair detail](docs/HAIR_DETAIL.md)
 adds grain, highlights and tapered flyaways locally.
+For illustrated faces, [portrait studies](docs/releases/portrait-studies.md)
+cover optional Google GNM fitting, measured comparisons, jaw shaping
+and comic outlines on static characters.
 
 | Stage | What runs | What you look at |
 |---|---|---|

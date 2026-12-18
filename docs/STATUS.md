@@ -2,7 +2,7 @@
 
 *Type: reference*
 
-Last updated: 2026-12-16. This file holds the current state only and is
+Last updated: 2026-12-18. This file holds the current state only and is
 rewritten in place. History is in [HANDOFF.md](HANDOFF.md) (append-only,
 dated); failures and retained lessons are in [DECISIONS.md](DECISIONS.md);
 scoped open work is in [AGENT_TASKS.md](AGENT_TASKS.md). The stage names below
@@ -12,6 +12,108 @@ Every `work/`, `out/` and `output/` path here is on the development workstation
 and ignored by Git. Nothing in this repository is production-ready; the
 checked-in cohort snapshot (`docs/evidence/v1-cohort-audit-current.json`)
 truthfully reports 0 of 7 assets ready.
+
+### Portrait tools and local review
+
+[Portrait release notes](releases/portrait-studies.md) cover GNM fitting,
+measurements and source-bound geometry and paint replay. Local review
+files are in `work/main-ennix-integration/`. Use `layers/` for the optional
+private surface inputs. The three `painted/` candidates reproduce the
+F proportions, G jaw and I outlines against their respective sources.
+Use the new outline export with strict readers. The original I declared
+a short buffer. Keep G as the jaw selection, H rejected, and later
+paint treatments in review. No character replacement or rig transfer.
+
+### Ennix I comic ink
+
+The artist accepted G's jaw, then rejected H's baked contour because its side broke into blotchy
+patches. He asked for comic lines "like Borderlands". I starts from G and bakes no light direction:
+- an inverted-hull ink outline on every solid part, which works from any angle;
+- cel shadow and diagonal atlas-space hatching only where shadow holds from every side: the neck
+  under the jaw, eye sockets, the fringe line, nostrils, ears and undersides;
+- inked creases, and inked gaps between the painted hair strands.
+
+To view it, run `work/ennix-ink-20261217/Open-Ennix.ps1` or open
+[Framewright](http://127.0.0.1:5271/scene) scenes 15 (portrait) and 16 (three-quarter), with G
+on the left and I on the right. See `Ennix-G-H-I.png`, `check.json` and `README.md` in that
+folder. I is revision 5 in F's family; H (revision 4) is rejected. Lines thin out at full-body
+distance, clothes carry the outline only, and a stylised texture profile is needed before any
+gate run. Static candidate awaiting visual review; no rig or game changes.
+
+### Ennix G jaw line
+
+The artist found F nearly right but squished, with a very narrow chin and
+an unwanted line under it. F's jaw had no underside except at the chin,
+so its sides ran into the neck. The line was E's painted jaw stroke.
+G keeps F and tucks the skin just under the artwork's traced jaw line.
+The tuck is 9 mm at the chin and 3.5 mm near the angles. G re-bakes the
+skin without the stroke and its band and adds a soft shadow under the
+modelled edge. Run `work/ennix-jaw-20261217/Open-Ennix.ps1` or open
+[Framewright](http://127.0.0.1:5271/scene) scenes 11 (portrait) and 12
+(three-quarter), with F on the left and G on the right. See
+`Ennix-F-G.png`, `check.json`, `audit.json` and `README.md` there.
+G is revision 3 in F's family. Revision 2 is a superseded draft. G is a
+static candidate with the jaw selected for the next study. No rig or game changes.
+
+### Ennix E and F portrait review
+
+The artist liked E and flagged the compressed face and shading. Keep E
+for comparison. Run `work/ennix-proportions-20261217/Open-Ennix.ps1`
+or open [Framewright](http://127.0.0.1:5271/scene) in RAC Ennix Rebuild.
+Scenes 08 (portrait), 09 (three-quarter) and 10 (full figure) show E on
+the left and F on the right. Review the eyes, smirk, cheek planes and
+the baked shading under the hair. See `Ennix-E-F.png`, `Ennix-Study.png`,
+`Ennix-Camera.png`, `measurements.json` and `audit.json` in that folder.
+F is a static candidate awaiting visual review. No rig or game changes.
+
+#### Retained D and E full-character review
+
+Open [Framewright](http://127.0.0.1:5271/scene) in RAC Ennix Rebuild or
+run `work/ennix-finished-20261217/Open-Ennix.ps1`. Use 05 for B versus
+illustrated E, 06 for both full figures, 07 for smooth D versus E. E is
+on the right throughout. Inspect facial likeness, the cheek and jaw
+lines in profile, the fringe and the neck at the collar. Both versions
+are separate textured static GLBs. See `Ennix-E.glb`, `Ennix-D.glb`,
+`Ennix-Artwork-and-Model.png`, `audit.json` and `README.md` there.
+The next decision is visual selection. No approval, rig transfer or
+Unreal replacement is implied.
+
+### Ennix facial studies
+
+Keep B from [the optional GNM study](CHARACTER_FRONT_END.md#optional-portrait-study-with-google-gnm)
+as the user-selected facial modeling baseline. The local expression study
+C in `work/ennix-gnm-expression-20261217/` refines its eye openings and
+asymmetric smile. See `Ennix-Artwork-and-Smirk.png`, `Ennix-Comparison.png`,
+`review.json` and `C/Ennix-Smirk-C.glb`. The comparison was well received.
+These letters are local to the GNM study. The existing character C is
+untouched. B's neutral mesh still has nine orbital orientation warnings.
+D and E use the expressive surface, not that neutral pose.
+
+The Google GNM face trial is in `work/ennix-gnm-20261217/Demo.html`.
+ViT Large tracks the drawn smile corners better than Edge XXS, but
+the mesh loses some asymmetry and shows a lower-lip defect. Retain
+the landmarks for comparison. No new head approved or integrated.
+
+The artist still finds C off. Keep it as a control. Compare the same mesh
+under clay and illustrated shading in `work/ennix-style-20261216/Study.html`.
+See `METHODS.md` there for candidate methods and an illustrated head-only
+turn study. No new head has been selected.
+
+SOAP completed a head-only trial from the original portrait. Open
+`work/ennix-soap-20261216/Review.html` for six angles, painted turns
+and the predicted normals. Scene 04 in the same local Framewright library
+shows C on the left and SOAP on the right without guide colors. The fitted
+head loses lid definition and the smirk, with rough hair in profile.
+Keep the illustrated turns for review. They are inferred views from the
+same source. Likeness remains open and production is unchanged.
+
+Open `work/ennix-rebuild-20261216/Review.html` for the portrait, B and C.
+Run `Open-Ennix.ps1` in that folder for the isolated Framewright library
+on 5271. Scene 03 is the new portrait. B is the preferred finish baseline.
+Both new AI acquisitions passed candidate generation. The combined model
+is an unpainted study with temporary eye and brow guides. The next decision
+is facial likeness and silhouette. See `lineage.json` for the two sources
+and the approval record limitation, and `finish-plan.json` for later work.
 
 ### Material coverage release candidate and Ennix review
 

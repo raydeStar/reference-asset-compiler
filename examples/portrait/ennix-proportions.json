@@ -1,0 +1,37 @@
+{
+  "operation": "proportions",
+  "source_sha256": "bddd293d0d5fccfbe1b98a998e31dc1e96678a3ee8f3bf6c5f26ffc69c0470eb",
+  "nodes": {
+    "Ennix | C portrait and throat": true,
+    "Ennix | amber eyes": true,
+    "Upper teeth": true,
+    "Lower teeth": true,
+    "Tongue": true
+  },
+  "origin_m": [
+    0.009,
+    1.631,
+    0.042
+  ],
+  "scale": 1,
+  "surface": {
+    "colors": {
+      "Ennix | C portrait and throat": "ba9199ddf7cd3d8747c06a59cce8ad32491e376042d2dab5d9a6ecee24638dbb"
+    },
+    "materials": {
+      "Portrait skin | umber brows": {
+        "roughnessFactor": 0.6,
+        "specularFactor": 0.24
+      },
+      "Amber and dark limbal ring": {
+        "roughnessFactor": 0.32,
+        "baseColorFactor": [
+          0.81,
+          0.78,
+          0.72,
+          1
+        ]
+      }
+    }
+  }
+}

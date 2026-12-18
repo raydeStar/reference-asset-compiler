@@ -3976,3 +3976,145 @@ contribution before judging a field. On the belt, increasing density
 and replacing stretched inherited microdetail removed horizontal lines.
 The coat needed separate painted strap and fitting regions. A whole-slot
 weave had spread over both.
+
+### 2026-12-16 - Ennix modeling review
+
+The largest projected brow patch came from behind the facial surface.
+Choosing the forward component restored the guides in both clay and
+Framewright. Check the native view even when projected bounds look right.
+The fitted lower-face mask improved while profile error rose slightly.
+Keep the profile visible and judge likeness separately from overlap.
+A combined head and body fit needs evidence from both acquisitions.
+The current single-source modeling receipt cannot describe that assembly.
+
+
+### 2026-12-16 - Ennix portrait review
+
+The artist still found C off at 97.6% lower-face overlap. The mask
+fills internal apertures, so it cannot test the gaze or the smirk.
+Keep the clay control and a separate illustrated display mode on the
+same surfaces. Require an independent turn view to check the face.
+
+### 2026-12-16 - Inspect the illustrated turns and fitted head separately
+
+SOAP preserved Ennix's asymmetric smile and tapered lids better in its
+painted turns than in the reconstructed surface. The mesh also includes
+a partial collar and ragged edges around the hair. Keep the predicted
+turns as possible reference material, subject to review. Check the
+eyelid opening, lip corners and hair silhouette on unpainted geometry
+before using a painted view to judge the reconstruction.
+
+### 2026-12-17 - Separate GNM landmark accuracy from surface quality
+
+On Ennix, the large detector recovered nearly the painted rise of the
+mouth corner, while the fitted head flattened it. Inspect the original
+camera overlay and a clay turn. A two-sided render hid a gap at the
+lower lip without changing the geometry. Check the surface before
+adopting a fit, even when the landmarks agree with the art.
+
+### 2026-12-17 - Compare one identity in two poses
+
+The illustrated Ennix portrait produced 28 opposed lower-lip normals on
+the stock smile and 51 on the neutral mesh. A stronger identity prior
+reduced those counts to 10 and 2. A shared identity adjustment brought
+both to zero and closed the visible gap in the culled overlay. Its maximum
+displacement from the stronger fit was 1.12 mm. The approximate mouth rise
+also dropped from 4.43% on stock to 3.89% on the final mesh, versus 6.84%
+on the drawing. Treat these as different contour measurements. Check the
+artist's intended expression independently of the surface diagnostics.
+Keep this setting optional until tested on more than one drawing.
+
+### 2026-12-17 - Check iris aspect and corner triangles independently
+
+Matching the illustrated eyelid outline alone stretched the first Ennix
+study's iris to 67 by 46 pixels and reversed a tiny mouth-corner triangle.
+Redistributing iris samples on the globe and moving the immediate lip
+corner together retained round irises and avoided new reversals in C.
+The shape adjustment is specific to this fitted expression. Eye motion,
+blinks and other poses need independent checks before any rig use.
+
+### 2026-12-17 - Inspect the transition in both clay and albedo
+
+On the Ennix full-body join, matching the boundary edges left a hard
+change of surface angle. Smoothing the neck radius through the transition
+corrected it. A later color grade on the upper atlas alone brought back
+a thin line at the collar. Fade the grade to the exact lower skin swatch.
+The isolated Framewright lighting also revealed projected hair over the
+brow and a temple lock through the ear. Verify the stored GLB in profile
+and compare with the same camera before accepting a portrait.
+
+### 2026-12-17 - Check expression proportions after attaching the head
+
+Fitting Ennix C to the body used horizontal and vertical factors of
+0.955 and 1.045. This reduced relative width by 8.6% before local
+sculpting. The change from the fitted pose to the frontal pose also
+affected the apparent spacing. The projected outer eye span divided by
+eye-line-to-chin height was about 0.84 in both E camera tests, 1.01
+in the drawing and 1.01 in F at portrait distance. These are landmark
+estimates. Compare the assembled model against the drawing at matched
+framing and isolate material changes before attributing a fit issue to
+perspective. Keep the eyes and mouth surfaces aligned during local edits.
+
+### 2026-12-17 - Check jaw definition, not only proportions
+
+Ennix F matched the drawing's eye, mouth and chin ratios and its outline
+widths, yet the artist saw a narrow chin. The jaw had no downward-facing
+surface along the drawn jaw line, so the only edges were the cheekbone
+undersides and a short painted stroke at the chin. Register the drawing to
+the model by landmarks and overlay its jaw contour. Colour downward
+normals in clay to see where an edge can catch shade. Draw the edge with
+geometry, not a painted line that only matches from the front.
+
+### 2026-12-17 - Recompute normals after narrow local edits
+
+F's Jacobian normal transport is accurate for broad reshaping. On a
+ledge only a few triangles wide it drifted up to 21 degrees, which showed
+as a jagged step in profile. Use the welded surface normals in and around
+the edited region. Remove any painted shading that was aligned with the
+old feature as well. Otherwise it leaves a second, wobbly edge.
+
+### 2026-12-17 - glTF vertex colour is linear
+
+Ennix H multiplied the same contour factor into the sRGB skin atlas and
+into the vertex colour of the skin's body part. In Framewright the body
+part came out lighter, with a hard seam at the head join. glTF COLOR_0 is
+linear, so a factor of 0.70 there reads like 0.85 in the texture. Raise a
+factor to the power 2.2 before putting it into vertex colour, and check the
+join in a render.
+
+### 2026-12-17 - Place painted contour from a low, symmetric light
+
+A 60° painter's light shaded Ennix's lower cheeks and jaw sides. The
+eyeballs also cast a band under the eyes, and the drawing has neither.
+35° matched the drawing's lit face front and shaded side planes. Keep the
+neck in shadow with a rule below the jaw line, because a cast shadow ends
+on the neck in a hard horizontal line. Take accents from a higher light on
+the skin alone. Smooth the surface and blur the fields before drawing the
+edges, or the shapes break into islands and follow triangles.
+
+### 2026-12-17 - Do not bake a light direction into a turnable character
+
+Ennix H baked painted contour from one fixed light 35 degrees above the eye line. It matched the
+drawing from the front, but in profile the side planes came round as flat, blotchy patches, and
+the artist rejected it. Bake only what holds from every side: shadow under the jaw on the neck,
+sky-occluded crevices and true undersides. Leave directional light to the renderer. A straight
+overhead cast shadow is view-symmetric too, but on a face it gives skull-like sockets and cheek
+patches.
+
+### 2026-12-17 - Comic ink: hull outline and atlas-space hatching
+
+An inverted hull gives a comic outline that works in any glTF viewer. Push a black copy of each
+solid part out along welded, smoothed normals, reverse its winding, and give it an unlit,
+single-sided material. Leave out cards and wisps, which have no inside. Draw hatching as straight
+strokes in the atlas. Hatching cut by world planes ran horizontally on the jaw underside and read
+as stubble. Ink coverage must be zero, not one, in the empty atlas. Framewright refuses uploads
+over 65 MiB, so drop the hull normals and use 16-bit indices.
+
+### 2026-12-18 - Check the embedded buffer after adding outlines
+
+The stored I container declared 60,729,748 buffer bytes but the hulls
+extended the binary payload to 66,058,048. Framewright displayed it.
+The strict RAC reader caught the mismatch. Set the byte length after all
+accessors and paint have been written, reopen the GLB and inspect the
+last index stream. A private corrected copy kept the original payload
+unchanged. The source and in-progress studio work remain untouched.

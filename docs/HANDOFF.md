@@ -10045,3 +10045,172 @@ The compressed Framewright B copy is
 Verified two scenes, 14 camera pairs, body geometry and non-hair base
 paint. Skin samples outside the first UV tile were excluded from fitting.
 No rig edits, Unreal import or promotion. Visual acceptance is open.
+
+### 2026-12-16 - Ennix C from the original A-pose and portrait
+
+The artist liked the prior finish and requested a fresh character with a
+better face. Retained B. Hunyuan3D single views 161216 and 161217 supplied
+new body and head geometry. Conformed the neutral head template with the
+new acquisition and original landmarks, extracted a clay hair volume and
+refit proportions. Review `work/ennix-rebuild-20261216/Ennix-C.glb`
+(SHA-256 `fbb45d2d8933cd9c8e82863f1953d5d1764f2c9e6edb9b0396e5b505cd3b0be6`).
+See `front_mask_validation.json`, `Review.html` and `lineage.json` there.
+Body overlap was 0.9164 and fitted jaw overlap 0.9764 versus 0.9470 on
+registered R14. Profile mean error increased from 4.30 to 4.79 px on the
+interpreted guide. Both acquisition audits passed. Verified the three
+Framewright scenes and all eight gallery views. No approval, production
+topology, paint, rig or game changes. Keep both studies pinned. Resolve
+dual-source lineage before promoting any combined derivative.
+
+
+### 2026-12-16 - Illustrated portrait methods for Ennix
+
+C did not satisfy the artist. Investigated SOAP, PAniC-3D and layered
+appearance research. Kept the character unchanged. The local display
+study under `work/ennix-style-20261216/` reuses the hash-checked C model
+and compares three shading modes at five angles. All ten comparison
+states loaded. See `Study.html`, `study-status.json` and `METHODS.md`.
+SOAP weights were not downloaded. Its two model listings alone exceed
+the available disk headroom before deduplication. Next decision remains
+whether a head-only reconstruction matches the illustrated identity.
+
+
+### 2026-12-16 - Ennix SOAP head trial
+
+Used the original portrait alone with SOAP c94f718e, seed 42. Six RGB
+views and six normal maps fed the FLAME fit and six 800-step refinement
+passes. The initial template load stopped on a missing NumPy alias in
+Chumpy. Restoring the legacy aliases in the isolated process resolved it.
+The 44,251-triangle head and a clay copy of C are in Scene 04 of RAC Ennix
+Rebuild on port 5271. Verified both asset hashes and scene references.
+See `work/ennix-soap-20261216/REVIEW.md` for evidence and local dependencies.
+Lower-face envelope overlap was 95.7%. The eyes, smile and hair still
+need artistic review. No paint, rig export, game change or approval.
+
+### 2026-12-17 - GNM Prediction for Ennix
+
+Compared Edge XXS and ViT Large on the original drawing. A separate fit
+of the supplied cartoon screenshot reproduced the wide eyes and open jaw.
+See `work/ennix-gnm-20261217/REVIEW.md` for settings, hashes, fixed views,
+the CPU rendering failure and the saved-fit CUDA render. Retain the
+landmarks. The raw head still has a lower-lip defect. RAC verification
+passed. The separate upstream detector fix is [Google GNM #329](https://github.com/google/GNM/pull/329).
+No character data or RAC code was included in that PR.
+
+### 2026-12-17 - Optional GNM portrait command and Ennix review
+
+Added `rac gnm-fit` with isolated GNM dependencies, default landmark
+guidance, stock and regularized single-image modes, fresh output directories
+and retained evidence. See [setup and review](CHARACTER_FRONT_END.md#optional-portrait-study-with-google-gnm).
+The original illustrated portrait drove both the Edge XXS landmark smoke
+test and the ViT Large constrained fit. See `work/ennix-rac-gnm-20261217/`
+for `Review.html`, `audit.json`, `candidate/fit.json`, `candidate/mouth.json`
+and `final-verify.log`. Stock views reuse the earlier ViT Large parameters.
+The constrained lip passes the orientation diagnostic. Inspect the flatter
+smile and neutral eye contours before choosing a direction. Existing C,
+game assets and rig unchanged. Tested 16 comparison layouts, 1,555 RAC
+tests passed and 62 skipped. The upstream PR is ready for review. Google's
+CLA check passed on 46d0608 after adding coverage for NumPy policy
+preservation. The upstream run passed 697 tests plus 18 subtests.
+
+### 2026-12-17 - Ennix expression study over selected GNM B
+
+Retained the selected B unchanged. The portrait-specific C derivative
+uses the original eyelid and lip tracings with the image-conditioned
+GNM mesh. See `work/ennix-gnm-expression-20261217/README.md` for the
+reproduction commands and `review.json` for retained hashes. The final
+smile rise is 6.80% versus 3.89% on B and 6.84% on the drawing. The
+exported static GLB round-tripped 17,821 vertices and 35,324 faces.
+Shared comparison files are local. No publication, game changes or rig.
+
+### 2026-12-17 - Full Ennix with the selected GNM expression
+
+The artist requested the smirk on the complete textured character with
+his hair, plus a more illustrated contour treatment. Used the R14
+material study B and GNM expression C. The smooth D and illustrated E
+versions are under `work/ennix-finished-20261217/`. The new face and
+the retained lower throat share a welded transition. E retains the C
+eyes and smirk with reshaped cheeks and chin, hand-drawn-style shading,
+eyelid and jaw accents and a copper forelock. Old hair was fitted clear
+of the ears. Matched Framewright scenes 05–07, checksums, source paths,
+seven consumer views per model and technical limitations are recorded
+in that folder. `scripts/verify.ps1` passed with 1,555 tests and 62 skips.
+The game, rigged source and prior review scenes were left intact.
+
+### 2026-12-17 - Ennix portrait proportions and shade
+
+The artist liked E but questioned compression and facial lighting. Preserved
+E and isolated camera, shape and shading in `work/ennix-proportions-20261217/`.
+F adjusts the GNM facial features together, transports normals and adds
+soft vertex shading from local visibility. Saved E and F in Framewright
+scenes 08–10. Verified the served hashes, 55 embedded images, 464,639
+triangles, 8,902 paired neck half-edges, seven F views and three scenes.
+No triangle reversed in the edited meshes relative to E. See the local
+README and audit.json for evidence. RAC verification passed with 1,555
+tests and 62 skips. Next gate is visual review of static F. The existing
+character, rig, E and earlier scenes remain available.
+RAC verification passed with 1,555 tests and 62 skips.
+
+### 2026-12-17 - Ennix jaw line G
+
+The artist said F looked squished, with a very narrow chin and a stray
+line under it. Registering the artwork to F by eye corners, mouth corners
+and chin showed that width was not the problem. F's jaw had no underside
+along the drawn jaw line, so its sides ran into the neck. The line was
+E's painted jaw stroke. G tucks the skin under a symmetric copy of that
+line, re-bakes E's atlas without the stroke and its cast band, recomputes
+F's soft shading and adds a shadow under the new edge. It is 324 vertices,
+at most 9 mm, with no reversals. All other primitives are byte-identical
+to F. Two clean builds gave 7742ff31. Framewright revision 3 and scenes
+11 and 12 are verified with seven stored-asset views. See
+`work/ennix-jaw-20261217/README.md`. Revision 2 (564ff4ea) is a superseded
+draft. Visual review is next. No rig, motion or game change.
+
+### 2026-12-17 - Ennix cartoon contour H
+
+The artist accepted G and asked for cartoon contouring on the skin. H
+multiplies flat light, half-tone and shadow tones into G's skin atlas from
+one fixed light 35° above the eye line. The surface is smoothed (16 mm,
+8 mm around features) and the fields are blurred in the atlas before the
+edges are drawn. The neck below G's jaw line is in shadow down to the
+collarbones. A 60° skin-only light adds accents under the brow, nose and
+lower lip. The skin's body part has no atlas, so it gets the same field
+in vertex colour, raised to the power 2.2 because glTF vertex colour is
+linear. G's under-jaw band is divided out. Only the atlas and the skin
+vertex colour differ from G. Two builds gave 3d3011fd. Framewright revision
+4 and scenes 13 and 14 are verified with seven stored-asset views. See
+`work/ennix-contour-20261217/README.md`. The gate's baked-light correlation
+is +0.70 for H versus -0.27 for G. Visual review is next. No rig, motion or
+game change.
+
+### 2026-12-17 - Ennix comic ink I (H rejected)
+
+The artist rejected H: "from the side it looks weird". Its baked front light turns the side planes
+into blotchy patches as he turns. He asked for comic lines "like Borderlands". I starts from G:
+- An inverted-hull outline on 17 solid parts: black, unlit, single-sided, pushed out along welded
+  normals.
+- Skin cel shadow and diagonal atlas-space hatching, placed only by view-independent rules: the
+  neck below G's jaw line, sky-occluded crevices, and true undersides.
+- Crease ink from curvature, and black-hat ink on the painted features and on the hair strand gaps.
+
+Hidden scalp skin is left as G painted it. Only views 135, 161, 160, 64 and 157 of G change; the
+outline is appended.
+
+Framewright refuses uploads over 65 MiB, so the hulls have no normals and use 16-bit indices, and
+the atlas is JPEG quality 92. I is 66.1 MB. Two clean builds gave 4c95040d. Framewright revision 5
+and scenes 15 and 16 are verified with seven stored-asset views. See
+`work/ennix-ink-20261217/README.md`. Visual review is next. No rig, motion or game change.
+
+### 2026-12-18 - RAC portrait fitting and static finish replay
+
+Integrated GNM prediction, matched camera landmark comparison and
+three source-bound portrait recipes. The [release notes](releases/portrait-studies.md)
+describe isolated GNM setup, the optional private layers and geometry
+limits. F, G and I replays are under `work/main-ennix-integration/painted/`.
+All 55 images per model and material settings matched the saved targets.
+The largest position difference was 0.000133 mm at the jaw. See
+`Ennix-portrait-replay.png`, `preview-deltas.json` and `layer-replay.log`
+in that directory's parent for the 12 local Framewright preview checks.
+The new writer fixes I's short buffer declaration. Keep the selected G jaw
+and the H rejection. Newer paint is independent work. No new approval,
+game import, rig change or release of private portraits.
