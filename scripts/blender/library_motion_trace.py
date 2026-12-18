@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 import bpy
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
 AXES = Matrix.Diagonal((1., -1., 1., 1.))
 LANDMARKS = ('root', 'DEF-hips', 'DEF-head', 'DEF-hand.L', 'DEF-hand.R', 'DEF-foot.L', 'DEF-foot.R')
@@ -75,18 +75,31 @@ def heading_change_deg(first, now):
     return math.degrees(math.atan2(x.y, x.x))
 
 
-def sample(rig, action, fps, duration, landmarks, times):
+def point_cm(world, offset_cm):
+    # A point fixed in a bone, given in that bone's UE-local axes in centimetres:
+    # the same convention as a packet's contact offset.
+    m = AXES @ world @ AXES
+    return list(m.to_3x3() @ Vector(offset_cm) + m.translation * 100)
+
+
+def sample(rig, action, fps, duration, landmarks, times, points=None):
     scene = bpy.context.scene
     rig.animation_data_create()
     rig.animation_data.action = action
+    points = points or {}
     result = {'times_s': [round(t, 9) for t in times], 'landmarks_cm': {n: [] for n in landmarks},
               'root_cm': [], 'root_heading_change_deg': []}
+    if points:
+        result['points_cm'] = {n: [] for n in points}
     first = None
     for t in times:
         set_time(scene, fps, min(t, duration))
         for n in landmarks:
             world = rig.matrix_world @ rig.pose.bones[n].matrix
             result['landmarks_cm'][n].append([round(v, 6) for v in to_ue(world)[:3]])
+        for n, (bone, offset) in points.items():
+            world = rig.matrix_world @ rig.pose.bones[bone].matrix
+            result['points_cm'][n].append([round(v, 6) for v in point_cm(world, offset)])
         root = rig.matrix_world @ rig.pose.bones[landmarks[0]].matrix
         first = root.copy() if first is None else first
         result['root_cm'].append([round(v, 6) for v in to_ue(root)[:3]])
@@ -94,14 +107,17 @@ def sample(rig, action, fps, duration, landmarks, times):
     return result
 
 
-def trace(rig, clips, fps, events, consumer, source, carrier):
-    missing = [n for n in LANDMARKS if n not in rig.pose.bones]
+def trace(rig, clips, fps, events, consumer, source, carrier, points=None):
+    points = points or {}
+    missing = [n for n in LANDMARKS if n not in rig.pose.bones] + [b for b, _ in points.values()
+                                                                     if b not in rig.pose.bones]
     if missing:
         raise ValueError(f'landmark bones absent: {missing}')
     out = {'schema': TRACE_SCHEMA, 'consumer': consumer, 'source': source,
            'basis': 'UE-local: centimetres, Z up, Blender world with Y negated',
            'blender': bpy.app.version_string, 'script_sha256': sha(__file__),
            'landmarks': list(LANDMARKS), 'events_carrier': carrier, 'clips': {},
+           'points': {n: {'bone': b, 'offset_cm': list(o)} for n, (b, o) in points.items()},
            'rest_landmarks_cm': {n: [round(v, 6) for v in to_ue(rig.matrix_world @ rig.data.bones[n].matrix_local)[:3]]
                                  for n in LANDMARKS}}
     for name in clips:
@@ -114,11 +130,11 @@ def trace(rig, clips, fps, events, consumer, source, carrier):
         record = {'fps': fps, 'frames': frames, 'duration_s': duration,
                   'events': events.get(name, []), 'samples': {}}
         record['samples']['source'] = sample(rig, action, fps, duration, LANDMARKS,
-                                             [f / fps for f in range(frames)])
+                                             [f / fps for f in range(frames)], points)
         for hz in RATES:
             count = round(duration * hz) + 1
             record['samples'][str(hz)] = sample(rig, action, fps, duration, LANDMARKS,
-                                                [i / hz for i in range(count)])
+                                                [i / hz for i in range(count)], points)
         out['clips'][name] = record
     rig.animation_data.action = None
     return out
@@ -193,6 +209,19 @@ def native(args):
     print(f'NATIVE {native_path} {len(clips)} clips', flush=True)
 
 
+def read_points(specs):
+    """NAME=BONE:X,Y,Z, the point's offset in the bone's UE-local axes, centimetres."""
+    points = {}
+    for spec in specs or []:
+        name, _, rest = spec.partition('=')
+        bone, _, xyz = rest.rpartition(':')
+        values = [float(v) for v in xyz.split(',')]
+        if not name or not bone or len(values) != 3 or not all(math.isfinite(v) for v in values) or name in points:
+            raise ValueError(f'--point needs a unique NAME=BONE:X,Y,Z, not {spec!r}')
+        points[name] = (bone, values)
+    return points
+
+
 def reopen(args):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -213,7 +242,8 @@ def reopen(args):
     source = {'path': str(path), 'sha256': sha(path), 'format': suffix[1:]}
     # GLB and FBX carry no RAC events. A sidecar is named as one, never as the file's own.
     carrier = 'sidecar: declared markers, not read from this file' if args.events else 'none: this file carries no events'
-    traced = trace(rig, args.clips.split(','), args.fps, read_events(args.events), args.consumer, source, carrier)
+    traced = trace(rig, args.clips.split(','), args.fps, read_events(args.events), args.consumer, source, carrier,
+                   read_points(args.point))
     out = args.out.resolve()
     with out.open('x', encoding='utf-8') as stream:
         json.dump(traced, stream)
@@ -230,6 +260,7 @@ def main():
     t.add_argument('--source', type=Path, required=True)
     t.add_argument('--consumer', required=True)
     t.add_argument('--out', type=Path, required=True)
+    t.add_argument('--point', action='append', help='NAME=BONE:X,Y,Z: also trace a point fixed in a bone')
     for q in (n, t):
         q.add_argument('--clips', required=True)
         q.add_argument('--fps', type=int, required=True)

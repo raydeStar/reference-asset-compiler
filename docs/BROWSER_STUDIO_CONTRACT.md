@@ -734,6 +734,26 @@ carry exactly one armature. Auto-Rig Pro, quadrupeds and mascots are not behind
 this stage: each needs a licence or reviewed guides that a one-call stage
 cannot supply.
 
+### 15. One held contact, as an interaction candidate
+
+```
+rac run-stage interaction-candidate --source <request.json> --output <candidate.glb> --report <r.json>
+```
+
+The request (`reference-asset-compiler.interaction-request.v1`) names an inspected
+animation recipe by hash, one clip, one three-bone effector chain with its
+contact point, an anchor with an explicit calibration, the events that open and
+close the contact, and the clip's place in the shot. The stage holds the contact
+with the existing solver, exports and reopens the baseline and the candidate,
+measures the contact point in the packet and in both reopened files, and shows
+the mesh and bind data unchanged. The receipt
+(`reference-asset-compiler.interaction-receipt.v1`) carries every hash, the
+anchor and calibration, the contact interval, each event's source and shot time,
+and the measured drift and penetration. `run-stage --list` names the request
+version the stage `accepts`. An anchor the limb cannot reach is refused, with
+distances, before anything is written. The full schema is in
+[ANIMATION_INTERACTION.md](ANIMATION_INTERACTION.md).
+
 ### The worked example both repositories assert
 
 Two joints, supplied out of order, with a rotation that is not the identity and

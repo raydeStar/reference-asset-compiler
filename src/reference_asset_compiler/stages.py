@@ -55,6 +55,16 @@ run_command = run_bounded
 """An hour. A stage that has not finished by then is a stage to investigate."""
 
 STAGES: dict[str, dict[str, Any]] = {
+    "interaction-candidate": {
+        "runner": "python", "script": "scripts/anim/interaction_candidate.py",
+        "arguments": ("source", "output", "report"), "options": (), "output_suffix": ".glb",
+        "prepare": "interaction", "needs": ("blender",),
+        # A studio checks this before it writes a request: a compiler that accepts
+        # another version is a version skew, not a stage to run anyway.
+        "accepts": ("reference-asset-compiler.interaction-request.v1",),
+        "summary": "Hold one effector on a calibrated anchor between two declared events; export, reopen and measure it.",
+        "produces": "reference-asset-compiler.interaction-receipt.v1",
+    },
     "repack-surface": {
         "runner": "python", "script": "scripts/repack_surface.py",
         "arguments": ("source", "output", "report"), "options": ("textures",), "output_suffix": ".glb",
@@ -619,6 +629,8 @@ def describe_stages(repo_root: Path | None = None, blender: str | None = None,
             # How long run-stage waits before abandoning it, unless told otherwise.
             "timeout_seconds": int(stage.get("timeout", DEFAULT_TIMEOUT_SECONDS)),
         }
+        if "accepts" in stage:
+            described["accepts"] = list(stage["accepts"])
         if "estimate" in stage:
             # How long one unit of the stage's work takes, where that varies by
             # model: a consumer multiplies it out rather than hard-coding it.
@@ -719,6 +731,10 @@ def run_stage(
     if prepare == "hair-detail":
         if textures is None:
             raise StageError("hair-detail requires a bound recipe via --textures")
+        executable = resolve_blender(blender)
+        context = {"arguments": ["--blender", executable], "payload": {"blender": executable}}
+    elif prepare == "interaction":
+        # The stage exports and reopens through Blender itself; it is told which.
         executable = resolve_blender(blender)
         context = {"arguments": ["--blender", executable], "payload": {"blender": executable}}
     elif prepare == "compress-textures":
