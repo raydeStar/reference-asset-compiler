@@ -166,6 +166,34 @@ walk, jog, sprint-speed and stops; its sprint phase is not a Shift-key test.
 This is editor game mode, not cooked runtime. Neither command saves game assets.
 Keep output paths space-free for Unreal's `ExecCmds` launcher.
 
+## Consumer traces after reload
+
+`scripts/anim/consumer_baseline.py` follows one cleared library clip set through
+every consumer and compares what each one shows after reopening it. It binds the
+library GLB as the native authority (`scripts/blender/library_motion_trace.py
+native`), exports through the existing `inspect` and `export` route, traces the
+reopened GLB and FBX in Blender, imports the FBX into an isolated Unreal sandbox
+and traces it again from a fresh, headless Unreal process
+(`scripts/ue5/trace_reloaded_clips.py`, `-nullrhi`: no rendering and no cook).
+`sandbox --output <dir>` makes the content-only project; the Unreal steps refuse
+any project without its `rac-sandbox.json` marker.
+
+A trace (`reference-asset-compiler.motion-trace.v1`) holds the root and six
+landmark joints in UE-local centimetres at every source frame and at 30, 60 and
+120 Hz, the root's heading change, the rest landmarks and the events the file
+actually carries. Reopened GLB and FBX files carry no events; a trace says so
+instead of borrowing the declared ones. `rac animation trace-compare REF CANDIDATE...
+--output comparison.json [--packet clips.json]` reports, per consumer, clip and
+rate, the first sample beyond 1 mm with its landmark and time, plus what a pose
+trace cannot show: renamed or extra bones, a rest pose that is not the bind pose,
+moved, missing or requantized events and root travel the engine left in the pose.
+
+The driver also replays the traced events and root travel through a labelled
+fixed-tick simulation: event ticks at 30/60/120 Hz with cancellations before,
+during and after a contact (released exactly once), and an actor turn during a
+root-motion clip. These are simulations, not engine notify dispatch or a playable
+build; they say where a gameplay test should look, not that one passed.
+
 ## Acceptance and known gaps
 
 The numerical benchmark covers idle/armed idle, walk/jog/sprint, start, both

@@ -296,6 +296,12 @@ def add_cli(subcommands):
     p.add_argument("--output", type=Path, required=True)
     p = commands.add_parser("summary")
     p.add_argument("reviews", nargs="+", type=Path)
+    p = commands.add_parser('trace-compare', help='Compare consumer motion traces with a reference trace')
+    p.add_argument('reference', type=Path)
+    p.add_argument('candidates', nargs='+', type=Path)
+    p.add_argument('--output', type=Path, required=True)
+    p.add_argument('--threshold-mm', type=float, default=1.0)
+    p.add_argument('--packet', type=Path, help='The UE-local packet whose bones the consumers should carry')
     p = commands.add_parser("skin-sweep", help="Measure splits and exposed back faces in render_skin_sweep.py output")
     p.add_argument("renders", type=Path)
     p.add_argument("--output", type=Path, required=True)
@@ -331,4 +337,15 @@ def dispatch(args):
                        args.tolerance_px, args.tolerance_ratio)
     if name == "package":
         return package(args.recipe, args.file, args.output)
+    if name == 'trace-compare':
+        from .motion_trace import compare_traces
+        bones = read_json(args.packet)['bones'] if args.packet else None
+        report = compare_traces(read_json(args.reference), [read_json(c) for c in args.candidates],
+                                args.threshold_mm, bones)
+        report['inputs'] = [binding(p) for p in (args.reference, *args.candidates)]
+        write_retained_json(Path(args.output), report)
+        return {'output': str(Path(args.output).resolve()),
+                'consumers': {k: {'within_threshold': v['within_threshold'],
+                                  'findings': [f['kind'] for f in v['findings']]}
+                              for k, v in report['consumers'].items()}}
     raise ValueError(f"unknown animation command: {name}")
