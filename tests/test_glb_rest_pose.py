@@ -135,6 +135,14 @@ def test_a_clip_that_keys_the_armature_node_is_not_the_source_skeleton(tmp_path)
     assert identity['fingerprint'] == identity['source_fingerprint']
 
 
+def test_identity_names_a_reparented_joint(tmp_path):
+    source = write(tmp_path / 'library.glb', leg_glb(SOURCE_REST, identity_binds()))
+    exported = write(tmp_path / 'animated.glb', reparented(leg_glb(SOURCE_REST, identity_binds())))
+    identity = skeleton_identity(exported, source)
+    assert identity['equal'] is False
+    assert identity['problems'][0] == 'joint parents differ'
+
+
 def test_identity_sees_drift_the_fingerprint_rounds_away(tmp_path):
     # 2e-7 is below the fingerprint's 1e-6 quantum, so only an exact comparison sees it.
     source = write(tmp_path / 'library.glb', leg_glb(SOURCE_REST, identity_binds()))
