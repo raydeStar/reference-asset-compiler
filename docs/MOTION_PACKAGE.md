@@ -125,6 +125,30 @@ Both are deterministic: building the same spec twice gives byte-identical files.
 The FBX carries no local path. The manifest is written last, and the folder is
 verified before the builder returns. It never writes into an existing folder.
 
+### From a studio: the `motion-package` stage
+
+```text
+rac run-stage motion-package --source request.json --output <package> --report receipt.json --blender <blender.exe>
+```
+
+A studio that holds an approved interaction candidate asks for its package by
+naming the candidate's receipt by hash; it never sends native files. The request
+(`reference-asset-compiler.motion-package-request.v1`) also carries what the
+studio decides: the package id and creation time, the clip's id, asset name and
+revision, each event's kind and exact time as a fraction, the weight curve's name,
+the licence evidence and a path-free provenance record. The stage refuses, by
+name and before Blender starts, a request whose receipt or attempt files changed,
+a candidate made before its export kept the library skeleton exactly, an event
+whose time is not the candidate's own to within a microsecond, an edge of the
+contact that is not `contact_open` or `contact_close` (or another event that is),
+and any provenance string that looks like a local path. It then builds the
+package with the candidate export as the rig, the contact's limb, offset and
+anchor from its own receipt, and the weight curve over the interval and blend it
+solved. The provenance becomes `receipts/provenance.json`. The receipt
+(`reference-asset-compiler.motion-package-receipt.v1`) gives the manifest's
+sha256, the clip's content hash and the events as written, and never claims a
+human approval.
+
 ## Consuming a package in Unreal
 
 The consumer is written for an isolated, marked sandbox project. Every script

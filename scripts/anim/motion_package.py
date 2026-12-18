@@ -121,7 +121,11 @@ def checked_export(clip):
 
 
 def build(spec_path: Path, output: Path, blender: str):
-    spec = read_json(spec_path)
+    return build_spec(read_json(spec_path), output, blender)
+
+
+def build_spec(spec: dict, output: Path, blender: str):
+    """Build a package from a spec already read; the motion-package stage hands one over."""
     if spec.get('schema') != BUILD_SCHEMA:
         raise BuildRefused(f'the build spec must be {BUILD_SCHEMA}')
     if output.exists():
@@ -203,6 +207,13 @@ def build(spec_path: Path, output: Path, blender: str):
         'schema': BUILD_SCHEMA, 'producer_script_sha256': mp.file_sha256(Path(__file__)),
         'spec': redact(spec), 'rig_from': spec['rig_from'], 'human_approved': False})
     receipt_paths = ['receipts/build.json', 'receipts/rig-unreal-export.json']
+    for extra in spec.get('receipts', []):
+        # Package-level records a caller adds, such as its own path-free provenance.
+        if not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,48}\.json', extra.get('name', '')) or \
+                (staging / 'receipts' / extra['name']).exists():
+            raise BuildRefused(f'a package receipt needs a fresh lower-case .json name, not {extra.get("name")!r}')
+        write_json(staging / 'receipts' / extra['name'], redact(read_json(Path(extra['path']))))
+        receipt_paths.append(f'receipts/{extra["name"]}')
     for clip in clips:
         receipt_paths += clip.pop('_receipts')
     manifest = {

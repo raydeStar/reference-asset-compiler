@@ -75,6 +75,17 @@ STAGES: dict[str, dict[str, Any]] = {
         "summary": "Hold one effector on a calibrated anchor between two declared events; export, reopen and measure it.",
         "produces": "reference-asset-compiler.interaction-receipt.v1",
     },
+    "motion-package": {
+        "runner": "python", "script": "scripts/anim/motion_package_stage.py",
+        "arguments": ("source", "output", "report"), "options": (), "output_suffix": "",
+        "prepare": "interaction", "needs": ("blender",),
+        # One interaction candidate, bound by its receipt's hash, packaged for a game
+        # engine as framewright.motion-package/1. The output is a folder.
+        "accepts": ("reference-asset-compiler.motion-package-request.v1",),
+        "summary": "Package one interaction candidate for a game engine: a rest-pose rig FBX, the clip as FBX and GLB, "
+                   "exact events, the contact and its weight curve, path-free receipts.",
+        "produces": "reference-asset-compiler.motion-package-receipt.v1",
+    },
     "repack-surface": {
         "runner": "python", "script": "scripts/repack_surface.py",
         "arguments": ("source", "output", "report"), "options": ("textures",), "output_suffix": ".glb",
