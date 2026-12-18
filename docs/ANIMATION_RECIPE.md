@@ -18,6 +18,11 @@ stage makes them from one licensed library GLB, so a studio can chain two
 The stage edits no clip and approves nothing. The library's clips are bound exactly
 as authored.
 
+A planned performance of several spans goes through one more stage between the two:
+[`animation-sequence`](ANIMATION_SEQUENCE.md) assembles the spans into one clip and
+binds it as a new inspected recipe. Ask this stage for the performance's own rate;
+the sequence does not retime.
+
 ## Version negotiation
 
 `rac run-stage --list` lists `animation-recipe`. Its entry has
