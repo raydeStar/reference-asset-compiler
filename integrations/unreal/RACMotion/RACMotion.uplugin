@@ -1,0 +1,18 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "0.1.0",
+  "FriendlyName": "RAC Motion Package",
+  "Description": "Plays clips imported from a framewright.motion-package/1: exact-time events, root-motion handoff, bounded warping, hand contact and release on every exit.",
+  "Category": "Animation",
+  "CreatedBy": "Reference Asset Compiler contributors",
+  "CanContainContent": false,
+  "EnabledByDefault": false,
+  "Modules": [
+    {"Name": "RACMotionRuntime", "Type": "Runtime", "LoadingPhase": "Default"},
+    {"Name": "RACMotionTests", "Type": "Editor", "LoadingPhase": "Default"}
+  ],
+  "Plugins": [
+    {"Name": "MotionWarping", "Enabled": true}
+  ]
+}
