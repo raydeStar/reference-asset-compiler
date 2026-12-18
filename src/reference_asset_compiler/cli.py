@@ -10,8 +10,8 @@ from pathlib import Path
 from .cohort import audit_cohort
 from .cleanup import record_cleanup_receipt, validate_cleanup_input
 from .animation_export import select_animations
-from . import animation_workflow, gnm_fit
-from . import polish_workflow
+from . import animation_workflow, face_rig, gnm_fit
+from . import polish_workflow, retention
 from .budgets import decide as decide_budget
 from .contracts import ARTICULATION_MODES, ASSET_KINDS
 from .geometry_request import validate_geometry_request
@@ -42,6 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
     subcommands = parser.add_subparsers(dest="command", required=True)
     animation_workflow.add_cli(subcommands)
     gnm_fit.add_cli(subcommands)
+    face_rig.add_cli(subcommands)
     portrait = subcommands.add_parser(
         "portrait-finish", help="Review a fitted face, jaw or ink outline"
     )
@@ -50,6 +51,10 @@ def build_parser() -> argparse.ArgumentParser:
     portrait.add_argument("output", type=Path, help="New review directory")
     portrait.add_argument("--layers", type=Path, help="Private directory of hash-pinned surface layers")
     polish_workflow.add_cli(subcommands)
+    retained = subcommands.add_parser(
+        "retention", help="Preview game-review scratch sizes without changing any files"
+    )
+    retained.add_argument("series", type=Path, help="Parent directory of attemptNN reviews")
 
     animation_export = subcommands.add_parser(
         "export-animations", help="Export selected named GLB clips without changing model data"
@@ -408,10 +413,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "gnm-fit":
             print_payload(gnm_fit.run(args))
             return 0
+        if args.command == "face-rig":
+            print_payload(face_rig.run(args))
+            return 0
+        if args.command == "face-live":
+            face_rig.live(args)
+            return 0
         if args.command == "portrait-finish":
             from . import portrait_finish
 
             print_payload(portrait_finish.run(args))
+            return 0
+        if args.command == "retention":
+            print_payload(retention.preview(args.series))
             return 0
         if args.command == "polish-init":
             print_payload(polish_workflow.initialize(args))

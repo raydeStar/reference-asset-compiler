@@ -22,7 +22,8 @@
     06-unreal   game_review_import.py        headless import, materials and looks, Manny animations retargeted
     07-closeups game_review_play.py          in-game face (per look) and four body views, labelled sheet
 
-  Every attempt directory is new: an existing non-empty one is refused, so earlier evidence is never replaced.
+  Each attempt needs a new directory. Under work/, the two newest finished attempts keep full scratch.
+  Use -Keep to preserve all scratch for a particular review. See docs/CLEANUP.md.
   -Play opens the game afterwards with the character on the player pawn (-PlayLook <look> for a named look).
   -Motion samples every animation the player uses (montages split into clips; empty ones flagged): motion.jpg.
   -Baseline also shoots the game's own hero (no swap) through the same animations at the same frames, and
@@ -52,7 +53,8 @@ param(
     [string] $PlayLook = 'default',
     [string] $Blender = $env:RAC_BLENDER,
     [string] $CompilerPython,
-    [int] $CloseupTimeoutSeconds = 300
+    [int] $CloseupTimeoutSeconds = 300,
+    [switch] $Keep
 )
 
 Set-StrictMode -Version Latest
@@ -271,6 +273,8 @@ $shots = Get-ChildItem -LiteralPath $paths.closeups -File | Where-Object { $_.Ex
 $receipt.closeups = [ordered]@{}
 foreach ($shot in $shots) { $receipt.closeups[$shot.Name] = Hash $shot.FullName }
 $receipt.finished_utc = (Get-Date).ToUniversalTime().ToString('o')
+$receipt.scratch_policy = 'reference-asset-compiler.review-scratch.v1'
+$receipt.keep_full_review = [bool]$Keep
 Save-Receipt
 
 if ($Play) {
@@ -279,5 +283,15 @@ if ($Play) {
     $receipt.play_pid = $p.Id
     Save-Receipt
     Write-Host "[game-review] the game is open with $($job.name) $($job.version) (pid $($p.Id))"
+}
+# Only a full review may rotate scratch. A housekeeping issue never invalidates a render.
+if ((Split-Path -Leaf $out) -match '^attempt[0-9]+$' -and
+    $out.StartsWith((Join-Path $repoRoot 'work\'), [StringComparison]::OrdinalIgnoreCase)) {
+    try {
+        & $python -m reference_asset_compiler.retention $out
+        if ($LASTEXITCODE -ne 0) { Write-Warning 'Review saved. The broom stayed in its cupboard.' }
+    } catch {
+        Write-Warning "Review saved. Housekeeping skipped this round. $_"
+    }
 }
 Write-Host "GAME_REVIEW_DONE $out $(Join-Path $paths.closeups 'closeups.jpg')"

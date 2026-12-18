@@ -103,6 +103,9 @@ or overwrite an authority candidate.
 - Fixed front, three-quarter, side, and back views are required. A good front
   view cannot conceal a broken side.
 - Preserve accepted authorities. Make repairs as versioned derivatives.
+- Follow [retention and cleanup](docs/CLEANUP.md) after successful iterations.
+  Keep scratch for the current build and one rollback. Pin pending comparisons
+  and dependencies before the next run. Protect ledger evidence and sources.
 - Record failures. Do not silently retry a crashed inference.
 - Human gates stay human; the list is the stage table in `docs/PIPELINE.md`.
 - Before character animation work, read `docs/CHARACTER_ANIMATION.md`. Establish

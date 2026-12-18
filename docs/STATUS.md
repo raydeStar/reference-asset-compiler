@@ -13,6 +13,9 @@ and ignored by Git. Nothing in this repository is production-ready; the
 checked-in cohort snapshot (`docs/evidence/v1-cohort-audit-current.json`)
 truthfully reports 0 of 7 assets ready.
 
+Workstation cleanup receipts are in `work/space-review-20261216/Cleanup.md` and `work/space-review-20261216/phase2/Cleanup.md`.
+Both Ennix models and the lighting study passed hash checks.
+
 ### Portrait tools and local review
 
 [Portrait release notes](releases/portrait-studies.md) cover GNM fitting,
@@ -23,6 +26,39 @@ F proportions, G jaw and I outlines against their respective sources.
 Use the new outline export with strict readers. The original I declared
 a short buffer. Keep G as the jaw selection, H rejected, and later
 paint treatments in review. No character replacement or rig transfer.
+
+### Ennix live face
+
+The artist asked for his webcam expressions on Ennix in real time, and for RAC to do this for the
+next character without hand scripts. [`rac face-rig`](FACE_RIG.md) baked GNM's 68 OpenXR-named
+expression controls onto K. The rig also has eye gaze, teeth set back, a dark mouth, lids
+repainted for blinking, and masks for the mouth and eyes.
+[`rac face-live`](FACE_RIG.md#try-it-on-the-webcam) drives it from a webcam in a local page.
+
+- Rig: `work/ennix-face-20261218/rac3/Ennix-K-face.glb`, receipt `face-rig.json`, 75.8 MB.
+- It matches the prototype `Ennix-face.glb` (`README.md` there): same placement, matches, masks
+  and paint.
+
+His first live test found awful eyes and teeth, a dead tongue and outline bands in the mouth.
+Those were fixed the same hour (`scratch/Ennix-live-fixes.png`): stencil masks, teeth fit, dark
+mouth interior, outline trimmed at the lips and eyes, and **T** for the tongue. His second test is
+pending. There is no Unreal mapping yet, and the rig is too large for Framewright.
+
+### Ennix K face planes
+
+On J's painted look, the artist asked for the face planes and said the neck and chest were too
+dark. K keeps J and adds:
+- painted planes from one symmetric design light: light on the brow, nose bridge, cheekbones and
+  chin; half-tone on the sides; and a mild low tone with a soft warm turn;
+- a lit neck, where the only shadow is the jaw's own, deep under the chin and shallow at the
+  sides.
+
+Run `work/ennix-planes-20261218/Open-Ennix.ps1` or open
+[Framewright](http://127.0.0.1:5271/scene) scenes 19 and 20 (J left, K right). See
+`Ennix-G-J-K.png`, `check.json` and `README.md` in `work/ennix-planes-20261218`. K is revision 9;
+revision 8 is a superseded draft with a red line down the cheek in profile. J (revision 7,
+`work/ennix-paint-20261218`) is the prior painted look. Static candidate awaiting visual review;
+no rig or game changes.
 
 ### Ennix I comic ink
 
@@ -165,6 +201,29 @@ nine remaining props. Previous results are on the left. Only the bobbin's
 metal wear changed. All four masks matched the blind trial and five props
 again stayed on keep. The nine are pending review. No production changes.
 
+### Humanoit comparison on Remora and Ennix
+
+Open `~/Humanoit/RAC-20261216/Wardrobe.html` for linked original and fitted
+views on full-body Remora face89 and Ennix R14. Compare first fit highlights
+early intersections. The revised beanies and pullovers cleared the visible
+source meshes in the rest pose. Check Remora's wide collar and Ennix's bulky
+sleeves before deciding on either garment. Remora keeps her tunic. Ennix's
+pullover replaces his coat, collar, insignia and rolled cuffs. Static private
+review only. See `work/humanoit-20261216/wardrobe/RESULT.md` for the adapter,
+limitations, views and replay. No rig or game change.
+
+The owner rejected the [Humanoit](https://github.com/azakhary/humanoit/tree/0ec53f417dad2e0de5ce61cf150afcceb9954339)
+face fits. Keep both RAC heads. Remora's gaze changed and Ennix's fitted
+lids folded around the eyeballs. Rejection evidence remains in
+`~/Humanoit/RAC-20261216/Review.html` and `work/humanoit-20261216/REVIEW.md`.
+
+Open `~/Humanoit/RAC-20261216/Headwear.html` for linked measurements on the
+original fine04 portraits. Compare the scalp cap, main hair and all strands
+at the same height above the eyes. The offline viewer exports mm dimensions
+and full-scale SVG outlines. See `work/humanoit-20261216/measure/RESULT.md`
+for checks and replay. A physical accessory still needs a clearance check
+across its full height. No change to characters, rigs, ledgers or games.
+
 ### Directional hair on Remora and Ennix
 
 The `fine04` static hair treatment was accepted on both portraits.
@@ -175,6 +234,61 @@ in each character's `fine04/` folder. Single portraits are under
 Before any game adoption, compare under actual consumer lighting, especially
 Remora's part and Ennix's crown. Rig binding, motion and runtime cost are open.
 The character authorities and ledger are unchanged.
+
+### Charbaby face evaluation on Remora and Ennix
+
+Keep the RAC heads and blinks. The [Charbaby snapshot](https://github.com/directed-games/charbaby/tree/047e164dd343df93fdc8b59d17f07ab2e4cc5a1c)
+flagged opposite jaw-width errors on two earlier Remora faces. Its final
+correction gave mixed results and its landmark-only optimizer changed
+the matching control. Use the optional [front-view likeness check](CHARACTER_FRONT_END.md#optional-front-view-likeness-check)
+beside the clay views. It reads existing RAC landmarks without Charbaby,
+a provider or a new model. See `work/charbaby-review-20261214/REVIEW.md`,
+`Compare-front.png`, `Compare-three-quarter.png` and `results.json`.
+Those component tests are separate from the Ennix reconstruction below.
+
+### Ennix face reconstruction from the original artwork
+
+Keep the current R14 head. Both local Charbaby fits missed the wide,
+upswept eyes and the lower-face contour. Fixing the profile camera at 90°
+improved the side outline but left the eye openings much too narrow. The
+original mapped RAC head was closer on both measures, even before R01's
+cheek changes. See `work/ennix-charbaby-20261214/review/index.html` for the
+comparison, `Traces.png` alongside it for the original guides, and
+`work/ennix-charbaby-20261214/REVIEW.md` for limitations. The local
+`landmark-review/R14-report.json` in that study records the remaining
+mouth-corner mismatch. Rejected fits and trial installs were removed.
+The next modeling review could soften R14's lid seams and cheek ridges while
+preserving the eye outline, raised mouth corner and profile. No face,
+game asset, ledger decision or production pipeline change.
+
+### Local strand generation on Remora and Ennix
+
+[Mesh2Hair](https://github.com/vibegameengine/mesh-2-hair/tree/c69c2dc07ac0b5427f53033d3f540f6cc7204ee5)
+generated hair locally without a provider. Keep both original hairstyles.
+Remora lost her braid and Ennix's fringe broke up, including with explicit
+hair masks. Surface detail alone added 43,200 triangles per head for little
+visible gain. The separate [upstream shading fix](https://github.com/vibegameengine/mesh-2-hair/pull/1)
+preserved the traced curves. No RAC integration or character change.
+Five views, Framewright links, hashes and the method comparison are in
+`work/mesh2hair-20261214/characters/REVIEW.md` and `results.json` alongside it.
+Revisit replacement only with evidence that the braid and fringe survive.
+
+### Hair material review on the original sculpts
+
+The separate local trial keeps both hairstyles. Review [Remora](http://127.0.0.1:5239/assets/models/4101f74e-8be2-4d49-a3f9-e706949c2c99)
+and [Ennix](http://127.0.0.1:5239/assets/models/edb078cd-0401-4176-86da-d1dadfabec83)
+in the isolated Framewright library. Left is the original portrait GLB.
+Right uses directional grain, anisotropic highlights and sparse flyaways.
+Check Remora's shine at the part and Ennix's crown joins. Both static portraits passed
+visual review on 2026-12-14. Matched views, packed Blender scenes and receipts are indexed
+in `work/hair-materials-20261214/REVIEW.md`. The existing Unreal materials,
+production characters and ledger stages are unchanged.
+
+### Review storage
+
+New game reviews retain two full sets of scratch per character, Unreal project
+and series. See [CLEANUP.md](CLEANUP.md) for pins, the `rac retention` preview
+and the exact files eligible for rotation. Existing reviews stay untouched.
 
 ### Registered texture checks
 

@@ -3828,6 +3828,108 @@ fringe independently. Review the part and top joins under strong light.
 The control is a static GLB. Compare against actual game shading before
 changing an existing Unreal material.
 
+## 2026-12-11 · Keep the reusable finish when retiring review scratch
+
+An older game review can still supply the rig for the next look. `-ReuseFrom`
+reads the finished Blender file, its sidecar and the earlier records. `-Compare`
+reads fixed views. Neither requires the intermediate rig meshes or the
+individual frames already captured in a motion sheet. The retention rule
+therefore names individual generated files and keeps the complete finish,
+export, sheets, comparison views and records. A directory's age alone cannot
+tell us which files the next job will need.
+
+## 2026-12-14 · Count Mesh2Hair guides separately
+
+On the bundled bust, Mesh2Hair's Alembic export contained 13,724 render
+curves and 580 guides. Summing both would overstate the visible count.
+Blender 5.3 exposed only position, curve type and radius on import. Keep
+the curves JSON for group IDs, root UVs and colour if testing a RAC adapter.
+Check those attributes directly in Unreal before relying on them.
+
+## 2026-12-14 · Judge the haircut separately from its lighting
+
+Start from unchanged Mesh2Hair defaults and check the inferred style.
+Automatic selection chose short hair for Remora. Keep a named scalp mask,
+the same source head, and fixed views. Compare the WebGPU shader, GLB
+strips and actual render curves with guides hidden. Record material
+overrides and restore source scale and pivot before judging the export.
+
+In `c69c2dc` most default strip faces opposed the supplied normals. The
+local review packer had already reversed the indices. Apply that correction
+only once. [Upstream PR 1](https://github.com/vibegameengine/mesh-2-hair/pull/1)
+leaves strand paths unchanged. A 0.923 front hair silhouette overlap still
+lost Remora's braid. Check the side, back, crown and hairline before
+considering a replacement. Keep the originals for both characters.
+
+## 2026-12-14 · Test likeness corrections against an already matching face
+
+Use the same acquired head as both reference and input to detect drift.
+Capture the complete front and both three-quarter views. Score independent
+3D distances and depth alongside the fitted landmark residual. Remora's
+historical width edits had identical depth, yet even a bounded Charbaby
+correction introduced 0.34–0.37 mm RMS depth error. A projected feature
+comparison is useful for locating the mismatch. It cannot approve a fit.
+
+Include the adjoining neck primitive when assessing Remora. Her skin
+material stops partway through the chin. Including the seam restored
+18 of 19 jaw and chin ray hits, up from nine. Check the sampled lid
+edges on each topology before interpreting a blink gap.
+
+## 2026-12-14 · Check visible eye openings against the original lid traces
+
+Ennix's portrait yielded all 478 landmarks, yet the detector placed the eye
+corners about 116 pixels apart per eye against 143–144 pixels in the drawn
+lids. The fitted mesh exposed only 76 pixels per eye after matching the
+eye-to-chin scale. Keep detector spans and visible surface measurements
+separate. Compare the unfitted head, the first mapped head and the current
+one before deciding that extra fitting will preserve the design.
+
+Confirm the base has real lid rings and all 67 morphs, and inspect neural
+map provenance for both views. The minimal MPFB install gave zero morphs.
+Check the camera too. The solver treated a drawn profile as a 61.55° view.
+Keeping the calibrated 90° camera improved the side contour, but produced
+78-pixel eye openings and a worse front outline. A valid mesh can still be
+a poor likeness.
+
+## 2026-12-16 · Check a fitted identity in its actual editor
+
+Humanoit at 0ec53f4 uses one surface from a GLB in its custom scan path.
+On the fine04 portraits that selected hair alone for Remora and one skin
+surface for Ennix. A joined OBJ preserves the triangle count but mixes
+unrelated surfaces. Select the skin and necessary adjoining surfaces
+explicitly before pairing landmarks. Keep the source unchanged.
+
+On Ennix, vertex refinement lowered the 95th percentile of one-way
+template-to-scan distance from 4.91 to 2.88 mm. The applied head still
+had folded lids and poorly seated eyes. The scan and the template end
+at different neck heights. Inspect high-error regions, closed and open
+lids and the final eye assembly before using proximity as evidence of
+likeness. No blink validation was performed in this comparison.
+
+Humanoit's automatic pinning alone allowed one Remora flyaway tip to
+move 90 mm during the shake. A trial 75% minimum hold and local shell
+projection reduced the maximum to 21 mm but left contact warnings.
+Measure tip travel and inspect the crown while the roots remain fixed.
+
+## 2026-12-16 · Check hair at several heights before sizing a shared band
+
+On the fine04 portraits the main hair perimeter at 25 mm above the eye
+mesh centers was larger for Remora (697.7 vs 663.6 mm). At 40 mm it was
+larger for Ennix (689.2 vs 677.1 mm). Check cross sections across the
+intended band height, including width and depth. A taut tape bridges
+gaps and cannot establish clearance. Include both directions of edge
+crossings when validating cuts on open hair surfaces.
+
+## 2026-12-16 · Review both sides of a garment fold
+
+On Remora and Ennix the first winter knit revision to clear the source
+meshes still crossed itself at the turned hat cuff and underarms. Sharing
+the cuff return edge and relaxing the lowered sleeve join cleared the
+screen. Remora's collar still projected too far in profile after the
+intersection count reached zero. Retain side and three-quarter views and
+record which old outfit surfaces a trial replaces. Ennix's coat already
+supplies upper-arm coverage, so hiding it limits what a fit check can prove.
+
 ## 2026-12-16 · Look for lacquer on weathered metal
 
 The Raider's earlier outfit mask assigned some painted brown weathering on
@@ -3977,6 +4079,7 @@ and replacing stretched inherited microdetail removed horizontal lines.
 The coat needed separate painted strap and fitting regions. A whole-slot
 weave had spread over both.
 
+
 ### 2026-12-16 - Ennix modeling review
 
 The largest projected brow patch came from behind the facial surface.
@@ -4118,3 +4221,58 @@ The strict RAC reader caught the mismatch. Set the byte length after all
 accessors and paint have been written, reopen the GLB and inspect the
 last index stream. A private corrected copy kept the original payload
 unchanged. The source and in-progress studio work remain untouched.
+
+### 2026-12-18 - Brighter is not lighter skin
+
+The artist asked for a brighter, lighter-hearted palette. Applying the clothing grade (more
+chroma, lightness gamma 0.84, less yellow) to Ennix's skin turned his tan pale pink. Skin tone
+belongs to the artwork, so grade skin separately and only gently, and compare it with the
+artwork crop before posting. Shadow on tan skin reads right as warm red-brown with a saturated
+red edge, not mauve.
+
+### 2026-12-18 - Neck shadow is the jaw's cast, not a zone
+
+Shading the whole neck below the jaw line, and treating any surface with little sky above it as
+a crevice, turned Ennix's neck and chest into one dark panel ("the neck and down are all dark").
+The drawing has a lit neck carrying only the jaw's cast shadow, deep under the chin and shallow
+at the sides. Keep occlusion-based crevice shading on the face; a collar or shirt encloses the
+chest without making it a crevice.
+
+### 2026-12-18 - Expression controls go through Google's converter
+
+GNM v4 OPENXR_HEAD names the 68 XR_ANDROID_face_tracking controls, but its identity space has
+126 terms and the fitted Head identity has 253. Evaluating a fitted character in OPENXR_HEAD
+would lose the fit. Convert each control to Head expression coefficients with
+OpenXRToPCAConverter, then evaluate on the fitted identity. The result is linear to 0.03 mm.
+The converted shapes are weaker than the mean OpenXR head's (median 0.63): blinks get a 1.2
+gain, measured as the weight at which the lids cover the eye.
+
+### 2026-12-18 - Teeth through lips come from the shapes; mask them
+
+The artist saw teeth pushing through Ennix's lips. Google's own head fails the same check: 1,599
+tooth vertices in front of the lips over 95 poses and 7 views, against Ennix's 1,459. It is
+worst in smiles with an open jaw. Ennix's reshaped lips moved under 3 mm, so they are not the
+cause. Moving the teeth 2.5 mm back and narrowing them 6% gives 104. The live page then draws
+teeth only where the mouth bag is the skin behind them. Eyes are treated the same way: a squint
+pushed lid skin behind the front-cap eyeball and showed white outside the lids, so eyes draw
+only over their sockets. Do not weaken the lip shapes globally to hide this. An engine without
+the stencil masks needs a corrective or material equivalent.
+
+### 2026-12-18 - A blink stretches the socket paint
+
+K's view-independent paint put socket shadow on lid skin tucked into the fold. Closing the eyes
+stretched that strip up to 7× across the eye, and it read as a dark hole. A repaint of texels
+hidden at rest found only 2. Lightening texels by how far their triangle stretches when closed,
+toward that eye's own lid colour, fixed it and kept the lash line.
+
+### 2026-12-18 - The webcam tracker has no tongue
+
+MediaPipe Face Landmarker's blendshapes carry no usable tongue signal, so the rig's five tongue
+controls never moved. The page drives tongue_out from a held T key. A tongue needs another
+tracker or authored animation.
+
+### 2026-12-18 - Serve module pages with explicit types
+
+Python's http.server on Windows serves .mjs from the registry's MIME map as text/plain, and
+browsers refuse the module. rac face-live sets explicit types (.mjs, .wasm, .glb, .task) and
+serves only the page, its two pinned libraries, the rig and the model.

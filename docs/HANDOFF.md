@@ -9763,6 +9763,224 @@ accounting for layout offsets. All other portrait nodes are unchanged.
 Retained local comparisons and receipts are under
 `work/hair-ship-20261214/release/`. No rig, game asset or ledger change.
 
+## 2026-12-11 — Bounded scratch for new game reviews
+
+Agreed to keep less working data. [CLEANUP.md](CLEANUP.md) sets the default
+at one current build and one rollback. After a successful review, the runner
+registers the generated scratch and can retire verified intermediates and raw
+motion frames from older registered attempts. Use `-Keep` or `.rac-keep` to
+protect a working set. Other workflows use the manual checklist.
+
+`rac retention` found 32 finished and six incomplete or unrecognized Remora
+attempts. The read-only estimate was 5.16 GiB of older scratch, all from
+before the policy. The Frastown model tree had no matching reviews. No
+historical attempt was enrolled or edited and no asset gate changed.
+
+`scripts\verify.ps1` passed with 1,399 tests, 58 skipped and 217 passing
+subtests, plus lint, stage parsing, wheel build and isolated installation.
+The post-success hook rotated three disposable attempts under each of
+Windows PowerShell 5.1 and PowerShell 7. No new Blender or Unreal run.
+
+## 2026-12-14 — Mesh2Hair offline feasibility
+
+Tested upstream `c69c2dc` on the bundled masked Tripo bust. The headless
+generator ran with no network APIs or credentials exposed. The first Node
+VM harness timed out at 90 s. Caching JavaScript built-ins in the harness
+let the unchanged default pipeline finish twice with seed 1337. Both runs
+produced byte-identical Alembic files (`96fffa413e6e…`). Blender 5.3 read
+9,924 scalp and 3,800 moustache strands together plus 580 separate guides.
+The breakdown comes from the generator's JSON. See `work/mesh2hair-20261214/`
+for the harness, source archive, SHA-256 hashes, receipts and readback.
+No RAC character, Unreal import or approval was involved. RAC verification
+passed with 1,399 tests, 58 skips and 217 passing subtests.
+
+## 2026-12-14 — Mesh2Hair character comparison and upstream fix
+
+Tested copies of Remora face89 skin and Ennix R14 close-up in a separate
+local Framewright library. Retain the originals. The first comparison
+narrowed the strips and changed tracing settings. Repeated from upstream
+`c69c2dc` with its defaults, then explicit scalp and style selection, then
+Dense Braids on Remora and Anime on Ennix. Also checked Flow Field, two
+overlay methods, the upstream WebGPU material and actual Blender 5.3
+Alembic curves with simulation guides hidden. Remora lost the braid and
+Ennix lost the clean fringe. Surface detail barely helped. No acceptance,
+asset replacement, Unreal import, runtime test or compiler change.
+
+The separate mesh-2-hair checkout has commit `e9acf09` on
+`codex/align-strand-winding`. [Draft PR 1](https://github.com/vibegameengine/mesh-2-hair/pull/1)
+corrects face winding and normal reconstruction on sculpt restore and CPU
+skinning. All 10 new tests failed before and passed after. Type checking
+and build passed. The two bundled examples and both local comparisons
+kept byte-identical Alembics. Only code, synthetic tests and public sample
+measurements went upstream. RAC verification passed with 1,399 tests,
+58 skips and 217 passing subtests.
+
+See `work/mesh2hair-20261214/characters/REVIEW.md`, `results.json` and
+`audit_winding.json` in the same directory. The local comparison is pinned.
+Removed 50 exact duplicates from the patch runs after size and SHA-256
+verification. Retained the distinct index buffers, inputs, renders and
+receipts. See `cleanup.json` for the 380,787,837 bytes accounted for.
+
+## 2026-12-14 — Material and flyaway trial on the existing hair
+
+Used the hash-checked static controls from Remora face89 skin and Ennix
+R14 close-up. The original acquisitions remain pinned. Four local material
+passes used the sculpt to guide hair grain and highlights. The first two
+left a bright patch near the crown. Retain `fine03` for rollback and
+`fine04` for review. No third-party provider or Mesh2Hair generation
+was needed. No character, game, compiler or ledger changes.
+
+Both pairs share non-hair meshes and preserve the original hair triangles.
+Remora adds 28 tapered flyaways (1,792 triangles) and Ennix adds 29
+(1,856 triangles). Front hair mask overlap was 99.64% and 99.71%
+respectively. Reviewed five matched Cycles angles and both live GLBs
+in the local RAC Hair Study library. Verified served bytes and reopened
+the packed scenes offline in Blender 5.3. Both review decisions remain
+pending. Check the part on Remora and angular crown joins on Ennix.
+Motion, Unreal appearance and performance remain untested.
+
+See `work/hair-materials-20261214/REVIEW.md` and `results.json` for
+paths, source hashes, rejected trials and verification. The study is
+pinned. Retired six temporary transfer files totaling 12,698,928 bytes
+after exact reconstruction from retained archives, recorded in
+`cleanup.json`. RAC verification passed with 1,399 tests, 58 skips
+and 217 passing subtests.
+
+## 2026-12-14 — Charbaby facial fitting review
+
+Tested public snapshot `047e164` on CPU. Kept the existing RAC geometry,
+facial rigs and approval states. The benchmark used Remora C and the full
+reshape as inputs, the face89 D basis as the target and matched views at
+0° and ±40°. Retained the clipped-chin diagnosis and reran with the
+adjacent neck primitive. The two fits were independent. Neither was an
+end-to-end character build.
+
+The stage 2B landmark fit introduced 1.818 mm mean drift on D itself.
+The final identity correction held D and the two-view Ennix R14 control
+unchanged. On the two earlier Remora shapes it reduced RMS distance
+by 3.0% and 6.3% with mixed mean error. Its separate feature report
+identified the direction of both jaw discrepancies. The proposed blinks
+lacked sufficient edge samples on Remora and exceeded the maximum
+closure gap on Ennix's eye meshes. Keep the originals.
+
+The study, dependencies and comparison evidence are pinned in
+`work/charbaby-review-20261214/`. See `REVIEW.md` and `results.json`.
+Charbaby's selected tests had 26 passes and 21 missing-fixture skips.
+RAC verification passed with 1,399 tests, 58 skips and 217 passing
+subtests. No remote inference, character uploads or project integration.
+
+## 2026-12-14 · Ennix only, Charbaby face reconstruction
+
+Tested Charbaby `047e164` through its face fit using the two SHA-verified
+R01 source images. The front portrait carries identity. The interpreted
+left profile guides depth. The isolated MPFB male base, both local Marigold
+maps, 120 refinement steps and 67 transferred morphs were verified. The
+control reused the same base and maps with the 90° profile camera retained.
+The earlier incomplete installation is excluded from the comparison.
+
+The original mapped head, R14, full fit and control showed mean visible eye
+widths of 131, 146, 76 and 78 pixels against 143.5 after registration.
+Mean side contour errors were 3.4, 4.3, 18.6 and 12.6 pixels. RAC used
+traced guides, so these checks favor the guided method by design.
+Both candidates failed the lower-face check. Keep R14 and review its lid
+margins and cheek transitions separately. No skin, hair, rig or game work.
+
+The separate head-only scoring render crashed in `nvcuda64.dll` after the
+fits completed. Preserved the log and crash dump without a retry. Used
+Charbaby feature measurements on matched CPU clay views instead. The
+offline comparison passed its browser checks. RAC verification passed
+with 1,508 tests, 59 skips and 217 passing subtests. Pinned the sources,
+diagnostic, camera control, local model dependencies, evidence and receipts
+in `work/ennix-charbaby-20261214/` under `REVIEW.md`, `review/index.html`
+and `results.json`. No scratch retired or production changes made.
+
+## 2026-12-14 · Close the Charbaby trial and retain the comparison
+
+Keep the RAC heads, original blinks and existing creation pipeline.
+`scripts/compare_face_landmarks.py` reads matched front-view MediaPipe 478
+or DWPose 68 receipts. It records signed differences in reference pixels
+and leaves its inputs unchanged. See the optional review in
+[Character front end](CHARACTER_FRONT_END.md#optional-front-view-likeness-check).
+The six saved head comparisons reproduced the recorded eye and mouth spans
+within rounding. R14's image-right mouth corner lift was 5.28 reference
+pixels short by the detector. Review visually before any expression work.
+
+Removed the rejected candidate files, isolated downloads and test-only
+installs after checking ownership and hashes. The removal record in
+`work/ennix-charbaby-20261214/retirement.json` supersedes the original
+scratch retention note. Preserved the original images, R14, neural input
+maps, landmark evidence, logs, view comparisons and source. After cleanup
+the offline viewer and all six comparisons worked without the installs.
+RAC verification passed with 1,508 existing tests, 59 skips and 217
+subtests. The six new comparison tests passed separately. No character,
+approval, ledger or game changes.
+
+## 2026-12-16 · Humanoit scan fitting and interactive comparison
+
+Pinned upstream 0ec53f4 in the ignored work/humanoit-20261216 trial.
+After the owner's package review, installed the required character
+groups and studio hair through the verified Companion converters. Kept
+the private packages, editable study projects and evidence under
+~/Humanoit outside Git. No SAFE-Hair, external character upload or
+acceptance of the separate export agreement. System Python failed the
+initial tool check. Companion's private Python worked.
+
+Compared the retained Remora and Ennix fine04 heads against the aligned
+Humanoit template, the face pass and the refined pass. Applied each
+refined identity in the editor on Petite. Both local study projects
+reopened in clean Chromium sessions with their face and two garments.
+The viewer pairs both meshes under the same lighting and includes the
+real editor captures, single-surface scan check, waist trial and shake
+comparison. The original hair stayed in place for the standalone motion
+test. No new head or hairstyle recommended. Visual review pending.
+No changes to RAC assets, ledgers, Framewright, Blender or Unreal projects.
+
+Run work/humanoit-20261216/Open-Study.ps1 for the offline comparison
+or pass -View Remora or -View Ennix to open the private project.
+Review.html SHA-256 ab1df93924d55884adbfe650aea7db104f5a132043e689e65d51576a86bff5d3.
+See REVIEW.md and SHA256.json in the trial. Pinned evidence and retained
+the active checkout and one current study. Stopped the obsolete test
+server. The local review editor uses loopback port 5850.
+
+RAC verification passed with 1,514 tests, 59 skips and 217 subtests.
+Humanoit drafts #2, #3 and #4 address local Windows version conflicts,
+public test portability and Vite watching absent preview files. The
+combined branch ran 117 public tests successfully, 20 skipped and eight
+failed when Windows denied symlink creation. Both preview tests and
+the source audit passed. The optional cloth solver was unavailable.
+
+## 2026-12-16 · Original portrait measurements and upstream review
+
+The owner rejected the Humanoit face fits. Retained the comparison above
+and kept the original Remora and Ennix heads. Moved azakhary/humanoit
+PRs #2, #3 and #4 to ready for review and verified all three open.
+
+Added a private offline headwear comparison at
+`~/Humanoit/RAC-20261216/Headwear.html` with SHA-256
+`bc51375095ee3353890f26034a21f33a130a10ee4362e7c45a01d2a1f4aee8f3`.
+It uses Humanoit's tape functions on the original fine04 GLBs. Browser
+controls and downloads passed. Independent triangle cuts and Qhull
+matched 54 CSV entries within rounding and six exported SVG outlines
+within 0.005 mm for spans and perimeter. Scope, replay and hashes are in
+`work/humanoit-20261216/measure/{RESULT.md,hashes.json}`. Kept one local
+build in the pinned study. No adoption, collision test or game changes.
+
+## 2026-12-16 · Winter wardrobe on original full-body characters
+
+Adapted Humanoit's knitCrew and beanie patterns to Remora face89 and
+Ennix R14 in the pinned local study. The first and revised geometry,
+fixed views, receipts and replay are indexed under
+`work/humanoit-20261216/wardrobe/{RESULT.md,hashes.json}`. Open the private
+`~/Humanoit/RAC-20261216/Wardrobe.html` (SHA-256
+`342788cd9ab8b745da593655d4e3bdf9db2053868d8bae151ca8f7f4ed65e9a9`).
+The full-body source hashes were unchanged. Rechecked the rest-pose fits
+using Three MeshBVH and independently with Blender. Both counted zero
+revised garment triangles crossing visible source meshes. The beanie kept
+the full outfits. The sweater replaced Ennix's outer coat pieces. The
+browser controls and linked views passed. RAC verification passed with
+1,514 tests, 59 skipped and 217 subtests. Visual decision remains open.
+No skinning, motion, Unreal, asset ledger or authority changes.
+
 ### 2026-12-16 — Raider glove material comparison
 
 The current Raider recipe reproduced the November 3 studio GLB byte for
@@ -10046,6 +10264,7 @@ Verified two scenes, 14 camera pairs, body geometry and non-hair base
 paint. Skin samples outside the first UV tile were excluded from fitting.
 No rig edits, Unreal import or promotion. Visual acceptance is open.
 
+
 ### 2026-12-16 - Ennix C from the original A-pose and portrait
 
 The artist liked the prior finish and requested a fresh character with a
@@ -10074,6 +10293,25 @@ SOAP weights were not downloaded. Its two model listings alone exceed
 the available disk headroom before deduplication. Next decision remains
 whether a head-only reconstruction matches the illustrated identity.
 
+
+### 2026-12-16 - Project storage cleanup
+
+Free space on C went from 7.80 GB to 35.34 GB during the session, including
+concurrent disk activity. Removed 670 generated Unreal compiler files.
+All 5,262 losslessly compressed frames and text files passed SHA-256 checks.
+Ennix B, C and the lighting study also passed verification. No assets or
+model installations were retired. See `work/space-review-20261216/Cleanup.md`.
+
+
+### 2026-12-16 - RAC and Frastown duplicate cleanup
+
+Second storage pass recorded in `work/space-review-20261216/phase2/Cleanup.md`.
+Kept the newest Remora reviews and two independent rig builds. Retired 1,022
+generated intermediates and raw frames from older completed attempts after
+hash checks. Rechecked all 32 reviews, both Ennix models and the lighting
+study. Verified 127 RAC reduction and 90 Frastown paint duplicates against
+their retained models. Use the local pair manifests and Verify-Copies.ps1
+if a historical tool needs an old staging path. No asset approvals changed.
 
 ### 2026-12-16 - Ennix SOAP head trial
 
@@ -10214,3 +10452,71 @@ in that directory's parent for the 12 local Framewright preview checks.
 The new writer fixes I's short buffer declaration. Keep the selected G jaw
 and the H rejection. Newer paint is independent work. No new approval,
 game import, rig change or release of private portraits.
+
+### 2026-12-18 - Ennix painted look J
+
+The artist set the direction for Ennix and the game: Arcane, lighter-hearted and brighter, with
+painted game textures. His references were a recent Borderlands character render and an
+Arcane-style painting. J starts from G:
+- every colour texture gets a palette lift and a Kuwahara brush filter, and bump maps are scaled
+  to 0.35 (0.25 on the skin);
+- the skin uses its own grade, a warm shadow with a red edge on I's view-independent rules,
+  warmth on the nose, cheeks and ears, a cool under-eye shade and peach painted light;
+- the hair is posterised into four tone bands;
+- I's hull outline and crease ink are recoloured warm dark brown, with no hatching.
+
+Rev 6 lightened and de-yellowed the skin until it read pale pink, drifting from the artwork's
+tan. It was superseded by rev 7 the same morning. Two independent builds gave af6716bf. Scenes
+17 and 18 and seven stored-asset views are verified. See `work/ennix-paint-20261218/README.md`.
+Visual review is next. No rig, motion or game change.
+
+### 2026-12-18 - Ennix face planes K
+
+The artist asked for J's face planes, and said "the neck and down are all dark though". J's neck
+was dark because two of I's rules overreached. The neck rule shaded everything from the jaw line
+to the collar, and the crevice rule read the chest, enclosed by the collar, as a crevice.
+
+K (`work/ennix-planes-20261218/planes.py`) keeps J and adds three painted plane values from one
+symmetric design light, using 24-step smoothed normals (8-step near the features). The neck below
+the jaw line becomes one half-tone carrying only the jaw's own shadow: 30 mm deep under the chin,
+10 mm at the sides.
+
+Revision 8 drew a thin red line down the cheek in profile, so revision 9 softened the turn the
+same hour. The preview and full builds both gave 9a382e0d. Scenes 19 and 20 and seven
+stored-asset views are verified. Visual review is next. No rig, motion or game change.
+
+### 2026-12-18 - Ennix live face and rac face-rig
+
+The artist asked whether Google's GNM could map his webcam expressions onto Ennix live. He then
+asked for it to be ready, and for RAC to handle it out of the box.
+
+Prototype (`work/ennix-face-20261218`):
+- bake.py converted GNM v4's 68 OPENXR_HEAD controls to Head PCA with Google's converter, on
+  Ennix's fitted identity B. They are linear to 0.03 mm.
+- match.py matched K's skin to GNM exactly through E (8,046 vertices) and grew 2,622 more.
+- rig.py wrote the sparse morphs.
+- lidpaint.py fixed blinks that showed painted socket shadow.
+- MediaPipe Face Landmarker drove the morphs in index.html and live.js, served locally on 5288.
+  The headless fake-webcam test tracked on the GPU at about 50 fps.
+
+The artist's first test found awful eyes and teeth, no tongue and dark outline bands in the mouth.
+Measured with teethcheck.py:
+- Google's own head pushes teeth through the lips in the same poses: 1,599 vertices flagged
+  against Ennix's 1,459.
+- Teeth 2.5 mm back and 6% narrower brought this down to 104.
+- A stencil mask draws teeth only over the mouth bag and eyes only over their sockets.
+
+Other fixes: the mouth bag was painted dark red, teeth got vertex-coloured enamel and gums, the
+outline was trimmed around the lips and eyes, and T now drives the tongue.
+
+RAC now has:
+- `rac face-rig` (face_rig.py, face_rig_worker.py), which solves the placement, finds the parts
+  and writes the receipt;
+- `rac face-live`, which serves scripts/face_live with pinned three 0.181.2 and
+  @mediapipe/tasks-vision 0.10.35;
+- tests/test_face_rig.py and docs/FACE_RIG.md.
+
+Its Ennix replay (rac3) matches the prototype: placement within 0.01 mm, identical matches, masks,
+outline trim and paint, and the same renders. It tracked through face-live at about 55 fps.
+K's buffer length is understated, as I's was; face-rig corrects it only in its own output.
+The artist's second live test is pending.
