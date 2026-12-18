@@ -117,6 +117,34 @@ def test_root_motion_left_in_the_pose_is_not_extracted():
     assert report['consumers']['engine']['clips']['Reach']['root_extraction']['extracted_travel_cm'] == [0, 400, 0]
 
 
+def _packet_exporter(monkeypatch):
+    """scripts/blender/animation_packet.py, loaded without Blender for its pure helpers."""
+    import importlib.util
+    import sys
+    import types
+    from pathlib import Path
+    mathutils = types.ModuleType('mathutils')
+    mathutils.Matrix = types.SimpleNamespace(Diagonal=lambda values: values)
+    mathutils.Quaternion = mathutils.Vector = object
+    monkeypatch.setitem(sys.modules, 'bpy', types.ModuleType('bpy'))
+    monkeypatch.setitem(sys.modules, 'mathutils', mathutils)
+    monkeypatch.setattr(sys, 'path', list(sys.path))
+    path = Path(__file__).resolve().parents[1] / 'scripts/blender/animation_packet.py'
+    spec = importlib.util.spec_from_file_location('animation_packet_under_test', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_native_root_bone_stays_the_fbx_top_bone_so_unreal_can_extract_its_travel(monkeypatch):
+    exporter = _packet_exporter(monkeypatch)
+    # Unreal makes any other top node a new, motionless root bone and takes root motion
+    # from it; "Armature" is the one name it drops (G01: Roll_RM kept all 499 cm in the pose).
+    assert exporter.fbx_root_name(['root', 'DEF-hips', 'DEF-hand.L'], 'Rig') == 'Armature'
+    # A synthetic packet root is the armature object's own animation: it must stay a bone.
+    assert exporter.fbx_root_name(['DEF-hips', 'DEF-hand.L'], 'Rig') == 'Rig'
+
+
 def test_traces_are_validated_before_comparison():
     bad = trace()
     bad['schema'] = 'something else'

@@ -31,6 +31,19 @@ def save(path, value):
         json.dump(value, stream, indent=2, allow_nan=False)
 
 
+def fbx_root_name(names, current):
+    """The name the armature object carries into the FBX.
+
+    Unreal turns any top FBX node not named "Armature" into a new root bone and
+    takes root motion from that bone. When the native skeleton has its own root
+    bone, that bone carries the travel and the armature object above it is static,
+    so the object is exported as "Armature" and Unreal drops it. Otherwise the
+    object keeps its name: a synthetic packet root is the object's own animation,
+    and it must stay the top bone.
+    """
+    return 'Armature' if 'root' in names else current
+
+
 def from_ue(values):
     x, y, z, qx, qy, qz, qw = values
     m = Quaternion((qw, qx, qy, qz)).to_matrix().to_4x4()
@@ -259,12 +272,22 @@ def main():
         rig.animation_data.action = actions[wanted[0]]
         scene.frame_set(0)
         fbx = args.out / 'animated.fbx'
-        bpy.ops.export_scene.fbx(filepath=str(fbx), object_types={'ARMATURE','MESH'},
-            add_leaf_bones=False, bake_anim=True, bake_anim_use_all_actions=True,
-            bake_anim_use_nla_strips=False, bake_anim_simplify_factor=0.0,
-            apply_scale_options='FBX_SCALE_ALL', axis_forward='-Z', axis_up='Y')
+        own_name, fbx_root = rig.name, fbx_root_name(names, rig.name)
+        try:
+            rig.name = fbx_root
+            if rig.name != fbx_root:
+                raise ValueError(f'another object is already named {fbx_root!r}; the FBX root would be wrong')
+            bpy.ops.export_scene.fbx(filepath=str(fbx), object_types={'ARMATURE','MESH'},
+                add_leaf_bones=False, bake_anim=True, bake_anim_use_all_actions=True,
+                bake_anim_use_nla_strips=False, bake_anim_simplify_factor=0.0,
+                apply_scale_options='FBX_SCALE_ALL', axis_forward='-Z', axis_up='Y')
+        finally:
+            rig.name = own_name
         receipt.update(native_fingerprint_before=before, native_fingerprint_after=after,
-                       root_contract='Synthetic packet root is armature-object animation; native bone hierarchy is preserved. Unreal root extraction still needs destination verification.',
+                       fbx_armature_name=fbx_root,
+                       root_contract='Synthetic packet root is armature-object animation; native bone hierarchy is preserved. '
+                                     'A native root bone stays the FBX top bone: the armature object above it is exported as '
+                                     '"Armature", which Unreal drops. Unreal 5.8 Interchange extraction verified for a native root only.',
                        exports=[{"path": str(f), "sha256": sha(f)} for f in (native, glb, fbx)])
         bpy.ops.wm.read_factory_settings(use_empty=True)
         bpy.context.scene.render.fps = round(next(iter(rates)))

@@ -144,6 +144,12 @@ one-shot action does not certify its end-to-start seam. Video files come from th
 reimported GLB, not an unexported control rig. The native `.blend` keeps editable
 actions. Synthetic packet roots become armature-object animation without changing
 the native bone hierarchy; verify destination root extraction before installation.
+A native `root` bone stays the FBX top bone: the armature object above it is
+exported as `Armature`, which Unreal drops instead of adding a motionless root
+bone. In Unreal 5.8.4 (Interchange, headless) this extracts all of the CC0 UAL1
+`Roll_RM` clip's 499.14 cm of travel, where none was extracted before. Unreal's
+reference pose is still not the authored rest: Interchange reports the FBX bind
+poses invalid and rebinds the skin to the first take's time-zero pose.
 
 An independent fresh-source bake can be invoked with `bake-library`, the inspected
 recipe, `--blender`, `--output`, and optional `--clips`. This replays the current
