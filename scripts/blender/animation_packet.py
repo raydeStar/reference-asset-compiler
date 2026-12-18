@@ -17,7 +17,10 @@ import bpy
 from mathutils import Matrix, Quaternion, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'anim'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'src'))
 from rotation_metrics import rotation_error_degrees  # noqa: E402
+from reference_asset_compiler.glb_rest_pose import (  # noqa: E402
+    animated_non_joints, document_of, read_chunks, restore_rest_pose)
 
 AXES = Matrix.Diagonal((1., -1., 1., 1.))
 
@@ -42,6 +45,17 @@ def fbx_root_name(names, current):
     and it must stay the top bone.
     """
     return 'Armature' if 'root' in names else current
+
+
+def armature_carries_root(names, clips):
+    """Whether the armature object has to be keyed: only when it stands in for a root bone.
+
+    A packet root track on a skeleton without a root bone is the armature object's
+    own animation. A skeleton with its own root bone carries travel on that bone, so
+    the armature object is never keyed: a consumer that binds clips to skeleton bones
+    would otherwise meet a channel on a node that is not a bone.
+    """
+    return 'root' not in names and any('root' in clip['tracks'] for clip in clips)
 
 
 def from_ue(values):
@@ -170,6 +184,8 @@ def main():
     p.add_argument('--motion-fps', type=int, choices=(0, 12, 24, 30), default=0)
     p.add_argument('--ffmpeg', help='Explicit local FFmpeg executable for review videos')
     p.add_argument('--motion-width', type=int, choices=(180, 360), default=180)
+    p.add_argument('--rest-source', type=Path,
+                   help='The GLB the native skeleton was imported from; the exported GLB keeps its rest pose exactly')
     args = p.parse_args(sys.argv[sys.argv.index('--') + 1:])
     args.out = args.out.resolve()
     if args.motion_fps and (not args.render_views or not args.ffmpeg):
@@ -216,6 +232,7 @@ def main():
             b.rotation_mode = 'QUATERNION'
         scene = bpy.context.scene
         actions, expected = {}, {}
+        object_root = armature_carries_root(names, [packet['clips'][n] for n in wanted])
         rates = {packet["clips"][n]["fps"] for n in wanted}
         if len(rates) != 1:
             raise ValueError("export one sample rate per bundle")
@@ -228,12 +245,13 @@ def main():
             rig.animation_data_create()
             rig.animation_data.action = action
             for f in range(c["frames"]):
-                # This existing rig's armature object becomes the UE export root.
-                # Key identity on in-place clips too, so another action's travel cannot leak.
-                root = from_ue(c['tracks']['root'][f]) if 'root' in c['tracks'] and 'root' not in names else Matrix.Identity(4)
-                rig.matrix_world = object_rest @ root
-                for prop in ('location', 'rotation_quaternion', 'scale'):
-                    rig.keyframe_insert(data_path=prop, frame=f)
+                if object_root:
+                    # This rig has no root bone: its armature object becomes the UE export root.
+                    # Key identity on in-place clips too, so another action's travel cannot leak.
+                    root = from_ue(c['tracks']['root'][f]) if 'root' in c['tracks'] else Matrix.Identity(4)
+                    rig.matrix_world = object_rest @ root
+                    for prop in ('location', 'rotation_quaternion', 'scale'):
+                        rig.keyframe_insert(data_path=prop, frame=f)
                 for bone in rig.pose.bones:
                     if bone.name not in c["tracks"]:
                         continue
@@ -269,6 +287,11 @@ def main():
         bpy.ops.export_scene.gltf(filepath=str(glb), export_format='GLB', export_animations=True,
             export_animation_mode='ACTIONS', export_frame_range=False, export_force_sampling=True,
             export_cameras=False, export_lights=False)
+        if args.rest_source:
+            # Blender re-derives joint rest transforms from bone matrices; put the source's back.
+            receipt['glb_rest_pose'] = restore_rest_pose(glb, args.rest_source.resolve())
+        receipt['armature_object_keyed'] = object_root
+        receipt['glb_animated_non_joints'] = animated_non_joints(document_of(read_chunks(glb)))
         rig.animation_data.action = actions[wanted[0]]
         scene.frame_set(0)
         fbx = args.out / 'animated.fbx'
@@ -285,7 +308,8 @@ def main():
             rig.name = own_name
         receipt.update(native_fingerprint_before=before, native_fingerprint_after=after,
                        fbx_armature_name=fbx_root,
-                       root_contract='Synthetic packet root is armature-object animation; native bone hierarchy is preserved. '
+                       root_contract='Synthetic packet root is armature-object animation, keyed only on a rig without a '
+                                     'root bone; native bone hierarchy is preserved. '
                                      'A native root bone stays the FBX top bone: the armature object above it is exported as '
                                      '"Armature", which Unreal drops. Unreal 5.8 Interchange extraction verified for a native root only.',
                        exports=[{"path": str(f), "sha256": sha(f)} for f in (native, glb, fbx)])

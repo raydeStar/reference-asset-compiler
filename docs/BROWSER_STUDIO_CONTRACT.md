@@ -751,7 +751,12 @@ the mesh and bind data unchanged. The receipt
 anchor and calibration, the contact interval, each event's source and shot time,
 and the measured drift and penetration. `run-stage --list` names the request
 version the stage `accepts`. An anchor the limb cannot reach is refused, with
-distances, before anything is written. The full schema is in
+distances, before anything is written. The candidate GLB carries exactly the
+skeleton of the library GLB the recipe binds (joint names, order, parents, rest
+values, inverse bind matrices and the `rac-skeleton-v1` fingerprint), and its
+clip keys only those joints, never the armature node; the stage refuses an
+export that does not, so a studio's exact-skeleton binding rule accepts the
+candidate on the library's actor without loosening. The full schema is in
 [ANIMATION_INTERACTION.md](ANIMATION_INTERACTION.md).
 
 ### 16. An inspected recipe from a licensed library

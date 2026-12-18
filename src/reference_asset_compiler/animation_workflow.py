@@ -41,6 +41,28 @@ def bound_path(record, base):
     return path
 
 
+NATIVE_PRODUCER = 'scripts/blender/library_motion_trace.py native'
+
+
+def skeleton_source(recipe, packet, base):
+    """The GLB a native-route packet's skeleton was imported from, as the recipe binds it, or None.
+
+    The native route imports one licensed library GLB into Blender and keeps its rig
+    as the authority. That GLB, not Blender's re-derivation of it, is the skeleton a
+    consumer identifies, so an export of this packet restores its rest pose from it.
+    """
+    provenance = packet.get('provenance') or {}
+    library = provenance.get('library')
+    if provenance.get('producer') != NATIVE_PRODUCER or not isinstance(library, dict):
+        return None
+    for component in (recipe.get('provider') or {}).get('components') or []:
+        artifact = component.get('artifact') or {}
+        if component.get('role') == 'motion' and artifact.get('sha256') == library.get('sha256'):
+            path = bound_path(artifact, base)
+            return path if path.suffix.lower() == '.glb' else None
+    return None
+
+
 def load_recipe(path):
     path = Path(path).resolve()
     recipe = read_json(path)

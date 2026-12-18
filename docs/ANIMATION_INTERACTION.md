@@ -73,14 +73,23 @@ The steps run in this order:
    - *penetration* is depth through the surface, along the normal.
 
    This is done for the baseline and for the candidate.
-5. **Export both clips** through `animation_pipeline.py export`. Each export
-   reopens its GLB and FBX in Blender and compares every named bone at every
+5. **Export both clips** through `animation_pipeline.py export`. The export
+   keys skeleton bones only, never the armature node, and puts the library GLB's
+   joint rest transforms and inverse bind matrices back into the exported GLB
+   (Blender re-derives them with a few parts in a million of drift). Each export
+   then reopens its GLB and FBX in Blender and compares every named bone at every
    source frame.
-6. **Reopen the candidate GLB and FBX again** and measure the same contact point
+6. **Check the skeleton.** Each exported GLB must carry exactly the skeleton of
+   the library GLB the recipe binds: the same joints in the same order, the same
+   parents, the same rest values and inverse bind matrices, the same
+   `rac-skeleton-v1` fingerprint, and no animation channel on a node that is not
+   a joint. A studio binds a clip to an object by these, so a mismatch is refused
+   here rather than there.
+7. **Reopen the candidate GLB and FBX again** and measure the same contact point
    in each file, at source, 60 and 120 Hz.
-7. **Compare the two exported GLB models** with `compare-models`: mesh, UVs,
+8. **Compare the two exported GLB models** with `compare-models`: mesh, UVs,
    weights, skin bind data, materials and images must be identical.
-8. **Write the results.** Copy the candidate GLB to `--output` and write the
+9. **Write the results.** Copy the candidate GLB to `--output` and write the
    receipt to `--report`.
 
 Everything else stays in `<output-stem>-interaction-attempt###` beside the
@@ -105,6 +114,7 @@ their logs. A failed attempt keeps its folder and adds `failure.json`.
 | `untouched_bones` | `only_chain_changed` and the list of any other bones that changed. |
 | `exports` | Baseline and candidate GLB, FBX and `.blend` hashes; their round-trip errors; whether the native fingerprint is unchanged. |
 | `model_comparison` | `model_preserved` and both model fingerprints. |
+| `skeleton_identity` | The library GLB, its `rac-skeleton-v1` fingerprint, `equal` (both exports keep its skeleton exactly), `animated_non_joints` (always empty), and per export what `rest_restored` copied back and how far it had drifted. |
 | `output`, `attempt_directory`, `toolchain`, `elapsed_seconds` | Where the result is, and what made it. |
 | `contact_passed` | True only if the packet and both reopened files hold the contact within tolerance. |
 | `human_approved`, `production_ready`, `gameplay_tested` | Always false. |
@@ -123,6 +133,10 @@ writes no output and no receipt. Refusals include:
 - contact events outside the clip, or in the wrong order;
 - no room to ease the contact;
 - an output or report that already exists;
+- a recipe that does not bind the library GLB its skeleton was imported from;
+- an exported GLB whose skeleton is not that GLB's exactly, or whose clip keys a
+  node that is not a joint (P04 blocker 1: Framewright refused a candidate that
+  keyed the armature node `Rig` and had drifted 2.3e-6 in rest scale);
 - an anchor the limb cannot reach.
 
 The last refusal names the anchor and the effector. It also gives the time the

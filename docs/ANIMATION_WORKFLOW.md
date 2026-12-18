@@ -150,6 +150,17 @@ bone. In Unreal 5.8.4 (Interchange, headless) this extracts all of the CC0 UAL1
 `Roll_RM` clip's 499.14 cm of travel, where none was extracted before. Unreal's
 reference pose is still not the authored rest: Interchange reports the FBX bind
 poses invalid and rebinds the skin to the first take's time-zero pose.
+The armature object is keyed only when it stands in for a missing root bone; a
+skeleton with its own root bone never has its armature node animated, so a GLB
+consumer that binds clips to bones meets no channel on a non-bone. When the
+packet came from the native route (`library_motion_trace.py native`) and the
+recipe binds that library GLB, `export` passes it as `--rest-source`: the
+exported GLB gets the library's joint rest values and inverse bind matrices back
+exactly (`src/reference_asset_compiler/glb_rest_pose.py`), after a check that the
+two skins name the same joints with the same parents and differ only by float
+drift (at most 1e-5, or 1e-4 for an inverse bind matrix). A real skeleton change
+is refused and the file left alone. The receipt records `glb_rest_pose`,
+`armature_object_keyed` and `glb_animated_non_joints`.
 
 An independent fresh-source bake can be invoked with `bake-library`, the inspected
 recipe, `--blender`, `--output`, and optional `--clips`. This replays the current

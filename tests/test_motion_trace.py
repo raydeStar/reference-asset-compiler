@@ -288,3 +288,17 @@ def test_the_unreal_trace_refuses_a_project_without_the_sandbox_marker(tmp_path,
 def _script_path(relative):
     from pathlib import Path
     return Path(__file__).resolve().parents[1] / relative
+
+
+def test_the_armature_object_is_keyed_only_when_it_stands_in_for_a_root_bone(monkeypatch):
+    exporter = _packet_exporter(monkeypatch)
+    rooted = ['root', 'DEF-hips', 'DEF-hand.L']
+    # P04 blocker 1: a skeleton with its own root bone keyed its armature node "Rig" with
+    # constant identity channels, and Framewright refused the clip for moving a non-bone.
+    assert exporter.armature_carries_root(rooted, [{'tracks': {'root': [], 'DEF-hips': []}}]) is False
+    # Without a root bone a packet root track is the armature object's own animation, and
+    # every clip in the bundle keys it so one clip's travel cannot leak into another.
+    rootless = ['DEF-hips', 'DEF-hand.L']
+    assert exporter.armature_carries_root(rootless, [{'tracks': {'DEF-hips': []}},
+                                                     {'tracks': {'root': [], 'DEF-hips': []}}]) is True
+    assert exporter.armature_carries_root(rootless, [{'tracks': {'DEF-hips': []}}]) is False

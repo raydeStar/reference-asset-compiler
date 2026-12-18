@@ -29,7 +29,8 @@ sys.path.insert(0, str(ROOT / 'src'))
 from reference_asset_compiler.animation_interaction import (  # noqa: E402
     OPERATION, RECEIPT_SCHEMA, InteractionRefused, contact_report, derive_interaction, validate_request)
 from reference_asset_compiler.animation_workflow import (  # noqa: E402
-    binding, bound_path, compare_models, load_recipe, toolchain)
+    binding, bound_path, compare_models, load_recipe, skeleton_source, toolchain)
+from reference_asset_compiler.glb_rest_pose import skeleton_identity  # noqa: E402
 from reference_asset_compiler.io import read_json, write_retained_json  # noqa: E402
 
 CONTRACT_VERSION = 1
@@ -83,6 +84,23 @@ def reopened_contact(path: Path, request: dict, record: dict, fps: int, blender:
             'scope': 'contact point followed in the reopened file by Blender at source, 60 and 120 Hz'}
 
 
+def kept_skeleton(exported: dict[str, Path], source: Path) -> dict:
+    """Each exported GLB must carry the source GLB's skeleton exactly and animate only its joints.
+
+    A consumer binds a clip to an object by its bones and identifies the skeleton
+    exactly; a clip that keys the armature node or drifts in its rest pose is refused
+    there, so it is refused here first.
+    """
+    checked = {}
+    for label, path in exported.items():
+        identity = skeleton_identity(path, source)
+        if not identity['equal']:
+            raise InteractionRefused(f'the {label} GLB does not keep the source skeleton: '
+                                     + '; '.join(identity['problems']))
+        checked[label] = identity
+    return checked
+
+
 def contact_passed(record: dict, reopened: dict) -> bool:
     """The candidate holds only if the packet and every reopened file hold the contact."""
     return bool(record['candidate_contact']['passed'] and reopened
@@ -97,6 +115,9 @@ def run(source: Path, output: Path, report: Path, blender: str) -> dict:
     if skeleton is None:
         raise InteractionRefused('the recipe has no inspected skeleton; run animation_pipeline.py inspect first')
     baseline, candidate, record = derive_interaction(packet, skeleton, request)
+    if skeleton_source(recipe, packet, recipe_path.parent) is None:
+        raise InteractionRefused('the recipe does not bind the GLB its skeleton was imported from, '
+                                 'so the candidate could not show it keeps that skeleton')
     if output.exists() or report.exists():
         raise InteractionRefused('choose a fresh output and report; earlier candidates are immutable')
     attempt = attempt_beside(output)
@@ -122,6 +143,9 @@ def finish(source, output, report, blender, request, recipe_path, recipe, packet
         write_retained_json(attempt / label / 'clips.json', value)
     exports = {label: export(recipe_path, attempt / label / 'clips.json', clip, blender, attempt / f'{label}-export')
                for label in ('baseline', 'candidate')}
+    source_glb = skeleton_source(recipe, packet, recipe_path.parent)
+    skeletons = kept_skeleton({label: attempt / f'{label}-export/animated.glb' for label in ('baseline', 'candidate')},
+                              source_glb)
     fps = packet['clips'][clip]['fps']
     reopened = {fmt: reopened_contact(attempt / f'candidate-export/animated.{fmt}', request, record, fps, blender,
                                       attempt / f'candidate-reopened-{fmt}.trace.json') for fmt in ('glb', 'fbx')}
@@ -150,6 +174,13 @@ def finish(source, output, report, blender, request, recipe_path, recipe, packet
                             == exports[label]['native_fingerprint_after']}
                     for label in ('baseline', 'candidate')},
         'reopened_contact': reopened,
+        'skeleton_identity': {'source': binding(source_glb),
+                              'fingerprint': skeletons['candidate']['source_fingerprint'],
+                              'equal': all(s['equal'] for s in skeletons.values()),
+                              'animated_non_joints': sorted({n for s in skeletons.values()
+                                                             for n in s['animated_non_joints']}),
+                              'rest_restored': {label: exports[label].get('glb_rest_pose') for label in skeletons},
+                              'scope': skeletons['candidate']['scope']},
         'model_comparison': {'model_preserved': models['model_preserved'],
                              'baseline_model_fingerprint': models['baseline_model_fingerprint'],
                              'candidate_model_fingerprint': models['candidate_model_fingerprint'],

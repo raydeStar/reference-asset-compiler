@@ -272,3 +272,40 @@ def test_an_existing_output_or_report_is_never_replaced(tmp_path):
     assert result['ok'] is False and 'choose a fresh output and report' in result['error']
     assert sorted(p.name for p in out.iterdir()) == ['receipt.json']
     assert (out / 'receipt.json').read_text() == 'an earlier receipt'
+
+
+def test_the_stage_hands_over_only_a_glb_on_the_source_skeleton_keying_only_its_joints(tmp_path):
+    # P04 blocker 1: Framewright refused the real candidate for keying "Rig" and for a
+    # rest pose 2.3e-6 away from the library's. The stage now refuses both itself.
+    from animation_fixtures import leg_glb
+    stage = _stage_script()
+    source = tmp_path / 'library.glb'
+    source.write_bytes(leg_glb())
+    good, rig, drifted = tmp_path / 'good.glb', tmp_path / 'rig.glb', tmp_path / 'drifted.glb'
+    good.write_bytes(leg_glb())
+    rig.write_bytes(leg_glb(extra_targets=('Rig',)))
+    drifted.write_bytes(leg_glb(rest={'pelvis': {'translation': [0.0, 0.0200023, 0.0]}}))
+    checked = stage.kept_skeleton({'baseline': good, 'candidate': good}, source)
+    assert checked['candidate']['equal'] is True and checked['candidate']['animated_non_joints'] == []
+    with pytest.raises(InteractionRefused, match='candidate GLB does not keep the source skeleton: '
+                                                 'animation moves nodes that are not joints, starting with Rig'):
+        stage.kept_skeleton({'baseline': good, 'candidate': rig}, source)
+    with pytest.raises(InteractionRefused, match='baseline GLB does not keep the source skeleton: rest transforms'):
+        stage.kept_skeleton({'baseline': drifted, 'candidate': good}, source)
+
+
+def test_a_recipe_without_its_library_glb_is_refused_before_any_export(tmp_path):
+    recipe = write_recipe(tmp_path)
+    data = json.loads(recipe.read_text())
+    data['provider']['components'][0]['artifact'] = binding(tmp_path / 'clips.json')
+    recipe.write_text(json.dumps(data))
+    source = tmp_path / 'request.json'
+    source.write_text(json.dumps(request(binding(recipe))))
+    out = tmp_path / 'out'
+    out.mkdir()
+    blender = tmp_path / 'blender.exe'
+    blender.write_text('never started: refused before any export')
+    result = run_stage(OPERATION, source, out / 'candidate.glb', out / 'receipt.json', repo_root=ROOT,
+                       blender=str(blender))
+    assert result['ok'] is False and 'does not bind the GLB its skeleton was imported from' in result['error']
+    assert list(out.iterdir()) == []
