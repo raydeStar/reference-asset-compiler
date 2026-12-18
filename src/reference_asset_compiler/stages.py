@@ -55,6 +55,16 @@ run_command = run_bounded
 """An hour. A stage that has not finished by then is a stage to investigate."""
 
 STAGES: dict[str, dict[str, Any]] = {
+    "animation-recipe": {
+        "runner": "python", "script": "scripts/anim/animation_recipe.py",
+        "arguments": ("source", "output", "report"), "options": (), "output_suffix": ".json",
+        "prepare": "interaction", "needs": ("blender",),
+        # The recipe interaction-candidate reads, built from a licensed library GLB,
+        # so a studio sends hashes and clip names rather than native files.
+        "accepts": ("reference-asset-compiler.animation-recipe-request.v1",),
+        "summary": "Bind one licensed library GLB as a native authority and inspect its animation recipe.",
+        "produces": "reference-asset-compiler.animation-recipe-receipt.v1",
+    },
     "interaction-candidate": {
         "runner": "python", "script": "scripts/anim/interaction_candidate.py",
         "arguments": ("source", "output", "report"), "options": (), "output_suffix": ".glb",
@@ -734,7 +744,7 @@ def run_stage(
         executable = resolve_blender(blender)
         context = {"arguments": ["--blender", executable], "payload": {"blender": executable}}
     elif prepare == "interaction":
-        # The stage exports and reopens through Blender itself; it is told which.
+        # The stage runs Blender itself (to bind, inspect, export or reopen); it is told which.
         executable = resolve_blender(blender)
         context = {"arguments": ["--blender", executable], "payload": {"blender": executable}}
     elif prepare == "compress-textures":

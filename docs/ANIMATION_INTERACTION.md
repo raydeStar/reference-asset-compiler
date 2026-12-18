@@ -37,7 +37,7 @@ request. The compiler checks every hash it is given. Unknown fields are refused.
 | --- | --- |
 | `schema` | `reference-asset-compiler.interaction-request.v1` |
 | `request_id` | The caller's attempt ID, echoed in the receipt. |
-| `recipe` | `{path, sha256}` of an inspected animation recipe. The recipe binds the packet, the native character and the skeleton by hash. A relative path resolves beside the request. |
+| `recipe` | `{path, sha256}` of an inspected animation recipe. The recipe binds the packet, the native character and the skeleton by hash. A relative path resolves beside the request. A studio without one asks `animation-recipe` ([ANIMATION_RECIPE.md](ANIMATION_RECIPE.md)) to build it from a licensed library. |
 | `clip` | One clip in the packet. Version 1 refuses root-motion clips. |
 | `effector` | `name`; `chain`, three consecutive bones with the root side first; `offset_cm`, the contact point in the last bone's UE-local axes; optional `pole`. |
 | `anchor` | `id`; `surface_normal`, pointing out of the surface toward the actor; `calibration` (see below). |

@@ -754,6 +754,25 @@ version the stage `accepts`. An anchor the limb cannot reach is refused, with
 distances, before anything is written. The full schema is in
 [ANIMATION_INTERACTION.md](ANIMATION_INTERACTION.md).
 
+### 16. An inspected recipe from a licensed library
+
+```
+rac run-stage animation-recipe --source <request.json> --output <recipe.json> --report <r.json>
+```
+
+An interaction request names an inspected animation recipe, which binds files a
+studio does not hold. The request for this stage
+(`reference-asset-compiler.animation-recipe-request.v1`) names one library GLB and
+its license text by hash, the license ID, the clips, a whole-frame rate and any
+declared events. The stage binds the library as the native authority, writes the
+recipe, inspects it and copies the inspected recipe to the output. The receipt
+(`reference-asset-compiler.animation-recipe-receipt.v1`) carries every hash, the
+recipe's path relative to the receipt, the skeleton (bone count, ordered names,
+units, coordinates) and each clip's duration, frame count, rate, root-motion flag
+and events. A missing clip, a second armature, missing license evidence and a hash
+mismatch are refused by name. The full schema is in
+[ANIMATION_RECIPE.md](ANIMATION_RECIPE.md).
+
 ### The worked example both repositories assert
 
 Two joints, supplied out of order, with a rotation that is not the identity and

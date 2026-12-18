@@ -31,9 +31,11 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'src'))
+from reference_asset_compiler.animation_recipe import library_recipe, native_command  # noqa: E402
 from reference_asset_compiler.motion_trace import compare_dispatch, compare_traces, simulate_turn  # noqa: E402
 
 SANDBOX_SCHEMA = 'reference-asset-compiler.ue-sandbox.v1'
+BINDER = ROOT / 'scripts/blender/library_motion_trace.py'
 
 
 def binding(path):
@@ -97,21 +99,12 @@ def run(args):
                'events': binding(args.events), 'human_approved': False, 'gameplay_tested': False,
                'cooked': False}
     try:
-        receipt['steps']['native'] = step(out / 'native.log', [*blender, 'native', '--library', args.library,
-            '--clips', args.clips, '--fps', str(args.fps), '--events', args.events, '--out', out / 'native'])
-        recipe = {'schema': 'reference-asset-compiler.animation-recipe.v1', 'asset': args.asset,
-                  'packet': binding(out / 'native/clips.json'), 'character': binding(out / 'native/native.blend'),
-                  'coordinates': {'units': 'cm', 'up': 'Z', 'rotation': 'xyzw', 'space': 'UE-local'},
-                  'pose_intent': 'Baseline only: preserve the library clips exactly as authored; no edit, no artistic claim.',
-                  'provider': {'kind': 'licensed-library', 'dependencies_complete': True, 'components': [
-                      {'name': 'library', 'role': 'motion', 'license': args.license_id,
-                       'artifact': binding(args.library), 'license_evidence': binding(args.license)},
-                      {'name': 'library_motion_trace.py', 'role': 'code', 'license': 'MIT',
-                       'artifact': binding(ROOT / 'scripts/blender/library_motion_trace.py'),
-                       'license_evidence': binding(ROOT / 'LICENSE')}]},
-                  'mapping': [], 'skeleton': None, 'operations': [],
-                  'benchmark': {name: {'contacts': []} for name in args.clips.split(',')},
-                  'review': {'status': 'pending', 'gameplay_tested': False}}
+        # The same binder and recipe the animation-recipe stage uses, so a baseline and a
+        # studio's recipe for the same library are built one way.
+        receipt['steps']['native'] = step(out / 'native.log', native_command(
+            args.blender, BINDER, args.library, args.clips.split(','), args.fps, args.events, out / 'native'))
+        recipe = library_recipe(args.asset, out / 'native', args.library, args.license_id, args.license,
+                                args.clips.split(','), BINDER, ROOT / 'LICENSE')
         (out / 'recipe.json').write_text(json.dumps(recipe, indent=1), encoding='utf-8')
         pipeline = [sys.executable, str(ROOT / 'scripts/anim/animation_pipeline.py')]
         receipt['steps']['inspect'] = step(out / 'inspect.out', [*pipeline, 'inspect', out / 'recipe.json',
