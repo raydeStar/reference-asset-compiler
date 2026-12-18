@@ -17,6 +17,10 @@ session; numbers in the receipt support that judgement and never replace it.
 .\scripts\run_game_review.ps1 -Recipe .\work\<asset>\game-review.json -OutputDirectory .\work\<asset>\game\attempt01 -Play
 ```
 
+- `-Keep` preserves all scratch for this attempt. By default, new reviews under `work/.../attemptNN` keep the
+  latest two complete sets of intermediate rigs and raw motion frames per character, project and series.
+  Older finishes, exports, comparison views, sheets and receipts stay. See [retention](CLEANUP.md) for
+  pins and the read-only `rac retention` preview.
 - `-ReuseFrom <earlier attempt>`: take steps 01-04 from an earlier attempt when nothing they read changed (same
   source hash, materials, bind, head weights, scatter mask, baked morphs). A look-only change then takes minutes.
 - `-Compare <earlier attempt>`: also writes `07-closeups/compare.jpg`, BEFORE above AFTER, face and body.

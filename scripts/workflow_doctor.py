@@ -96,6 +96,11 @@ def collect(profile="all", legacy_root=None, comfy_root=None, blender=None,
     component("comfy.node.Hunyuan3DWrapper", comfy_root, "custom_nodes/ComfyUI-Hunyuan3DWrapper",
               (), "RAC_COMFY_ROOT")
     add("wsl", shutil.which("wsl"), (), "Optional texture challengers")
+    component("face_live.libraries", ROOT, "scripts/face_live/node_modules/@mediapipe/tasks-vision",
+              (), "repository: npm ci --prefix scripts/face_live (rac face-live)")
+    model = os.environ.get("RAC_FACE_LANDMARKER")
+    add("face_live.model", model and Path(model).is_file(), (),
+        model or "Set RAC_FACE_LANDMARKER to MediaPipe's face_landmarker.task (docs/FACE_RIG.md)")
     add("nvidia-smi", shutil.which("nvidia-smi"), ("geometry", "texture"),
         "Required by inference launch guards; GPU ownership is checked at launch")
     for identifier, script, prefix in (

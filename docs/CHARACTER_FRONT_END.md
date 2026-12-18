@@ -68,6 +68,10 @@ for one isolated proportion, jaw or line treatment. The input must
 already contain the assembled, registered meshes. A GNM OBJ alone
 cannot supply the clothing, hair, eye materials or neck join.
 
+To make that face move, [`rac face-rig`](FACE_RIG.md) bakes GNM's 68
+expression controls onto the finished character from the same fit, and
+`rac face-live` drives them from a webcam.
+
 ## What you start with
 
 | Picture | Frame | Notes |

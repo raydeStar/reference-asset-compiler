@@ -1,0 +1,9 @@
+{
+  "name": "rac-face-live",
+  "private": true,
+  "description": "Libraries for rac face-live: three.js (MIT) renders the rig, MediaPipe Tasks Vision (Apache-2.0) tracks the webcam.",
+  "dependencies": {
+    "@mediapipe/tasks-vision": "0.10.35",
+    "three": "0.181.2"
+  }
+}

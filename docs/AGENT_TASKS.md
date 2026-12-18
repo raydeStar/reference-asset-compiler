@@ -14,6 +14,27 @@ crash, never kill GPU processes) apply to every task below.
 
 ## No GPU needed
 
+### Face rig follow-ups (2026-12-18)
+
+[`rac face-rig`](FACE_RIG.md) and `rac face-live` work for Ennix. These remain:
+
+- **Unreal.** Import the rig's morph targets onto Ennix's skeletal mesh. Map
+  Live Link Face's ARKit curves onto the OpenXR names, as the page's `MAP` in
+  `scripts/face_live/live.js` does. Add a stencil or custom-depth material that
+  draws teeth and eyes only over the mouth bag and sockets.
+  Accept: a cooked build shows a blink, a grin, talking and gaze from the
+  front, three-quarter and side, with no teeth or eye white outside the lips
+  and lids.
+- **Teeth without masks.** Add corrective shapes for smiles with an open jaw,
+  where `face-rig.json`'s teeth check still flags vertices. Accept: the check
+  reaches zero, and the closed smirk and the grin look unchanged at the fixed
+  views.
+- **Tongue.** Drive it from something other than a key, or author it in clips.
+- **Size.** Keep the rig under Framewright's 65 MiB, for example by using
+  resized atlases, so it can be posted for review.
+
+Nothing is approved until the artist has tested it live.
+
 ### Pictures the stretch guard stops in models already made (2026-12-01)
 
 `sharpen-reference` now stops a picture whose detail runs much finer one way

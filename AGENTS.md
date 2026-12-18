@@ -19,6 +19,9 @@ the operational notes it does not carry.
 
 ## Operating notes
 
+- Follow [retention and cleanup](docs/CLEANUP.md) at the end of each iteration.
+  Keep current and rollback scratch, pin pending work and external dependencies,
+  and preserve approved assets, sources, ledgers and review evidence.
 - Legacy generated outputs under `${RAC_LEGACY_ROOT}` are evidence, not source
   code to copy wholesale. Preserve dirty worktrees and open creative
   applications. Do not use linked worktrees.

@@ -148,6 +148,12 @@ Nonhumanoid rigs require a named skeleton profile and their own deformation
 suite. Do not route spiders, quadrupeds, or mechanical assemblies through a
 humanoid profile for convenience.
 
+A head built from a placed GNM fit can take facial expressions with
+[`rac face-rig`](FACE_RIG.md): 68 OpenXR-named morph targets, eye gaze and
+masks, reviewed live on a webcam with `rac face-live`. Review the mouth and
+lids in motion from front, three-quarter and side; the teeth check is evidence,
+not approval.
+
 ## 7. Runtime proof
 
 Import into a clean UE destination, bind to the expected skeleton, assign the

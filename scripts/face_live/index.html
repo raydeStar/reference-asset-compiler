@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Live face</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+ :root{--bg:#0d1118;--panel:rgba(16,21,30,.86);--ink:#ece6da;--muted:#96a0ac;--gold:#d6a860;--line:#2c3542}
+ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.4 "Segoe UI",system-ui,sans-serif;overflow:hidden}
+ #stage{position:fixed;inset:0}
+ #panel{position:fixed;top:16px;left:16px;width:280px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;backdrop-filter:blur(6px)}
+ h1{font:600 22px Georgia,serif;margin:0 0 2px}
+ .sub{color:var(--gold);font-size:12px;letter-spacing:.06em;text-transform:uppercase;margin-bottom:10px}
+ #status{color:var(--muted);font-size:13px;min-height:1.4em;margin-bottom:10px}
+ #status.ok{color:#9fd49a} #status.bad{color:#e48a7c}
+ label{display:block;margin:8px 0 2px;color:var(--muted);font-size:12px}
+ label span{float:right;color:var(--ink)} label em{font-style:normal}
+ input[type=range]{width:100%;accent-color:var(--gold)}
+ .row{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+ button{flex:1;background:#1d2531;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:7px 8px;font:inherit;font-size:12px;cursor:pointer}
+ button:hover{border-color:var(--gold)} button.on{border-color:var(--gold);color:var(--gold)}
+ #cam{position:fixed;right:16px;bottom:16px;width:240px;border-radius:8px;border:1px solid var(--line);transform:scaleX(-1);background:#000}
+ #bars{position:fixed;right:16px;top:16px;width:240px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12px}
+ .bar{display:flex;align-items:center;gap:8px;margin:3px 0} .bar b{font-weight:400;width:150px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .bar i{display:block;height:6px;background:var(--gold);border-radius:3px}
+ .hint{color:var(--muted);font-size:11px;margin-top:10px}
+</style>
+<script type="importmap">
+{"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="stage"></div>
+<div id="panel">
+ <h1 id="name">Live face</h1>
+ <div class="sub">Live face · webcam</div>
+ <div id="status">Loading…</div>
+ <label>Expressiveness <span id="vgain">1.20</span></label><input id="gain" type="range" min="0.5" max="2.5" step="0.05" value="1.2">
+ <label>Smoothing <span id="vsmooth">0.45</span></label><input id="smooth" type="range" min="0" max="0.9" step="0.05" value="0.45">
+ <label><em id="restlabel">Sculpted expression at rest</em> <span id="vsmirk">0.25</span></label><input id="smirk" type="range" min="0" max="1" step="0.05" value="0.25">
+ <label>Head motion <span id="vhead">0.85</span></label><input id="head" type="range" min="0" max="1.2" step="0.05" value="0.85">
+ <div class="row"><button id="calib" title="Hold a relaxed face, then click">Calibrate neutral</button><button id="mirror" class="on">Mirror</button></div>
+ <div class="row"><button id="swap" title="Use if a wink lands on the wrong side">Swap sides</button><button id="view">Reset view</button></div>
+ <div class="hint">Drag to orbit, right-drag to pan, wheel to zoom. Hold <b>T</b> to stick the tongue out (webcams can't see tongues). Nothing leaves this computer.</div>
+</div>
+<div id="bars"></div>
+<video id="cam" playsinline muted></video>
+<script type="module" src="./live.js"></script>
+</body>
+</html>

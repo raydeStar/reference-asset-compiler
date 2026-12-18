@@ -1,0 +1,915 @@
+"""Webcam-ready facial expression rigs for GNM-registered heads, and their local live page.
+
+``rac face-rig`` bakes Google GNM v4's XR_ANDROID_face_tracking controls (63 face, 5
+tongue) onto a finished character whose head was built from a placed GNM Head fit, as
+glTF morph targets on the skin, its ink outline, teeth, tongue and eye gaze. ``rac
+face-live`` serves a local page that drives them from a webcam with MediaPipe Face
+Landmarker. Coordinates are metres. Nothing leaves the computer.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from urllib.parse import unquote, urlsplit
+
+import numpy as np
+
+from .io import sha256_file, write_json
+from .polish_glb import accessor, append_accessor, faces, read_glb, write_glb
+
+EPS = 1e-5  # metres; smaller morph offsets are dropped from the sparse targets
+EXACT = 2e-5  # metres; a registration vertex this close to a placed GNM vertex is that vertex
+ROLES = {"skin": "g_skin", "eyes": "g_eyes", "upper_teeth": "g_upper_teeth_and_gums",
+         "lower_teeth": "g_lower_teeth_and_gums", "tongue": "g_tongue"}
+MOUTH_COLOURS = dict(enamel=[.52, .45, .34], gum=[.19, .045, .04], tongue=[.20, .042, .036])
+PAGE = Path(__file__).resolve().parents[2] / "scripts" / "face_live"
+MIME = {".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript",
+        ".wasm": "application/wasm", ".glb": "model/gltf-binary", ".json": "application/json",
+        ".task": "application/octet-stream", ".png": "image/png", ".data": "application/octet-stream"}
+
+
+def add_cli(commands) -> None:
+    rig = commands.add_parser("face-rig", help="Bake webcam-ready expression morphs onto a GNM head")
+    rig.add_argument("character", type=Path, help="Finished character GLB")
+    rig.add_argument("output", type=Path, help="New review directory")
+    rig.add_argument("--identity", type=Path, help="GNM fit parameters.npz (its identity)")
+    rig.add_argument("--rest-head", type=Path,
+                     help="head.npz holding the pose the character's head was built from")
+    rig.add_argument("--rest-key", default="expr", choices=("expr", "neutral"))
+    rig.add_argument("--shapes", type=Path, help="Reuse a baked shapes.npz instead of running GNM")
+    rig.add_argument("--registration", type=Path,
+                     help="Earlier GLB with the same vertices whose head still sits on GNM")
+    rig.add_argument("--placement", type=Path,
+                     help="JSON {scale, source_origin, target_origin}; solved when omitted")
+    rig.add_argument("--node", action="append", default=[], metavar="ROLE=NAME",
+                     help="Name a part: skin, eyes, upper_teeth, lower_teeth, tongue")
+    rig.add_argument("--blink-gain", type=float, default=1.2)
+    rig.add_argument("--gaze", type=float, nargs=2, default=(16.0, 12.0),
+                     metavar=("ACROSS", "UP_DOWN"), help="Eye rotation in degrees at weight 1")
+    rig.add_argument("--teeth-back-mm", type=float, default=2.5)
+    rig.add_argument("--teeth-scale", type=float, default=.94, help="Teeth width and depth")
+    rig.add_argument("--keep-mouth-materials", action="store_true")
+    rig.add_argument("--no-lid-paint", action="store_true")
+    rig.add_argument("--mouth-paint", type=int, nargs=3, default=(86, 30, 26), metavar=("R", "G", "B"))
+    rig.add_argument("--no-mouth-paint", action="store_true")
+    rig.add_argument("--rest-label", default="Sculpted expression at rest")
+    rig.add_argument("--python", default=sys.executable, help="GNM prediction interpreter")
+    rig.add_argument("--gnm-root", type=Path, help="Optional Google GNM checkout")
+    rig.add_argument("--cache-dir", type=Path, help="GNM weights cache")
+    live = commands.add_parser("face-live", help="Serve the local webcam page for a face rig")
+    live.add_argument("glb", type=Path, help="A face-rig GLB")
+    live.add_argument("--model", type=Path,
+                      help="MediaPipe face_landmarker.task (default: RAC_FACE_LANDMARKER)")
+    live.add_argument("--port", type=int, default=5288)
+    live.add_argument("--no-browser", action="store_true")
+
+
+# ---------------------------------------------------------------- glTF helpers
+
+def _matrix(node):
+    if "matrix" in node:
+        return np.asarray(node["matrix"], float).reshape(4, 4).T
+    x, y, z, w = node.get("rotation", [0, 0, 0, 1])
+    r = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                  [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                  [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+    m = np.eye(4)
+    m[:3, :3] = r * np.asarray(node.get("scale", [1, 1, 1]), float)
+    m[:3, 3] = node.get("translation", [0, 0, 0])
+    return m
+
+
+def _world(doc):
+    world, parent = {}, {}
+    for i, node in enumerate(doc["nodes"]):
+        for child in node.get("children", []):
+            parent[child] = i
+
+    def get(i):
+        if i not in world:
+            world[i] = (get(parent[i]) if i in parent else np.eye(4)) @ _matrix(doc["nodes"][i])
+        return world[i]
+
+    return {i: get(i) for i in range(len(doc["nodes"]))}
+
+
+def _read(raw, notes, label):
+    """read_glb, correcting only an understated buffer length that every view still fits."""
+    try:
+        return read_glb(raw)
+    except ValueError as exc:
+        if "one complete embedded buffer" not in str(exc):
+            raise
+    import struct
+
+    size, _ = struct.unpack_from("<II", raw, 12)
+    doc = json.loads(raw[20:20 + size])
+    binary_size, kind = struct.unpack_from("<II", raw, 20 + size)
+    stated = doc.get("buffers", [{}])[0].get("byteLength", 0)
+    ends = max((v.get("byteOffset", 0) + v["byteLength"] for v in doc.get("bufferViews", [])), default=0)
+    if kind != 0x004E4942 or len(doc["buffers"]) != 1 or not stated < ends <= binary_size:
+        raise ValueError("Expected one complete embedded buffer")
+    doc["buffers"][0]["byteLength"] = binary_size
+    notes.append("%s: buffer byteLength %d understated; its views reach %d (corrected in the rig)"
+                 % (label, stated, ends))
+    return read_glb(write_glb(doc, raw[28 + size:28 + size + binary_size]))
+
+
+def _mesh_nodes(doc):
+    return {n["name"]: i for i, n in enumerate(doc["nodes"])
+            if "mesh" in n and n.get("name") and len(doc["meshes"][n["mesh"]]["primitives"]) == 1}
+
+
+def _acc(doc, buf, index):
+    doc["buffers"][0]["byteLength"] = len(buf)  # appended views must stay readable
+    return accessor(doc, buf, index)
+
+
+def _faces(doc, buf, primitive):
+    doc["buffers"][0]["byteLength"] = len(buf)
+    return faces(doc, buf, primitive)
+
+
+def _primitive(doc, i):
+    return doc["meshes"][doc["nodes"][i]["mesh"]]["primitives"][0]
+
+
+def _points(doc, buf, i, world):
+    local = _acc(doc, buf, _primitive(doc, i)["attributes"]["POSITION"]).astype(float)
+    m = world[i]
+    return local, local @ m[:3, :3].T + m[:3, 3]
+
+
+def _weld(points):
+    """Position-welded vertex ids. A portrait-finish ink hull's vertex j is welded vertex j."""
+    _, first, inverse = np.unique(np.round(points * 1e7).astype("i8"), axis=0,
+                                  return_index=True, return_inverse=True)
+    return inverse.reshape(-1), first
+
+
+def _sparse(doc, buf, delta):
+    delta = np.asarray(delta, "<f4")
+    ids = np.nonzero(np.abs(delta).max(1) > EPS)[0].astype("<u4")
+
+    def view(raw):
+        buf.extend(b"\0" * (-len(buf) % 4))
+        doc["bufferViews"].append(dict(buffer=0, byteOffset=len(buf), byteLength=len(raw)))
+        buf.extend(raw)
+        return len(doc["bufferViews"]) - 1
+
+    spec = dict(componentType=5126, count=len(delta), type="VEC3",
+                min=delta.min(0).tolist(), max=delta.max(0).tolist())
+    if len(ids):
+        spec["sparse"] = dict(count=len(ids), indices=dict(bufferView=view(ids.tobytes()),
+                                                           componentType=5125),
+                              values=dict(bufferView=view(delta[ids].tobytes())))
+    doc["accessors"].append(spec)
+    return len(doc["accessors"]) - 1
+
+
+def _set_targets(doc, buf, i, targets):
+    mesh = doc["meshes"][doc["nodes"][i]["mesh"]]
+    names = [n for n, v in targets.items() if np.abs(v).max() > EPS]
+    primitive = mesh["primitives"][0]
+    primitive["targets"] = [{"POSITION": _sparse(doc, buf, targets[n])} for n in names]
+    mesh["weights"] = [0.0] * len(names)
+    mesh.setdefault("extras", {})["targetNames"] = names
+    return names
+
+
+def _set_indices(doc, buf, primitive, triangles):
+    big = triangles.max() >= 65535
+    primitive["indices"] = append_accessor(doc, buf, triangles.ravel(), "SCALAR",
+                                           5125 if big else 5123, 34963)
+
+
+def _replace_views(doc, buf, replacements):
+    out = bytearray()
+    for k, view in enumerate(doc["bufferViews"]):
+        start = view.get("byteOffset", 0)
+        raw = replacements.get(k, bytes(buf[start:start + view["byteLength"]]))
+        out.extend(b"\0" * (-len(out) % 4))
+        view["byteOffset"], view["byteLength"] = len(out), len(raw)
+        out.extend(raw)
+    doc["buffers"][0]["byteLength"] = len(out)
+    return out
+
+
+def _smooth(a, b, x):
+    t = np.clip((np.asarray(x, float) - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def _rotation(axis, degrees):
+    a = np.radians(degrees)
+    c, s = np.cos(a), np.sin(a)
+    x, y, z = axis
+    return np.array([[c + x * x * (1 - c), x * y * (1 - c) - z * s, x * z * (1 - c) + y * s],
+                     [y * x * (1 - c) + z * s, c + y * y * (1 - c), y * z * (1 - c) - x * s],
+                     [z * x * (1 - c) - y * s, z * y * (1 - c) + x * s, c + z * z * (1 - c)]])
+
+
+def _adjacency(triangles, count):
+    from scipy.sparse import coo_matrix
+
+    rows, cols = triangles.ravel(), np.roll(triangles, -1, 1).ravel()
+    a = coo_matrix((np.ones(rows.size), (rows, cols)), shape=(count, count)).tocsr()
+    return ((a + a.T) > 0).astype(float)
+
+
+# ---------------------------------------------------------------- placement and matching
+
+def place(points, placement):
+    scale = np.asarray(placement["scale"], float)
+    return (np.asarray(points, float) - placement["source_origin"]) * scale + placement["target_origin"]
+
+
+def solve_placement(gnm, groups, registration_points, eye_points):
+    """Per-axis scale and offset taking the rest GNM head onto the registration mesh."""
+    from scipy.spatial import cKDTree
+
+    tree = cKDTree(registration_points)
+    eyes = gnm[groups["g_eyes"]]
+    scale = np.ones(3)
+    offset = eye_points.mean(0) - eyes.mean(0)
+    source = gnm[np.union1d(groups["g_skin"], groups["g_eyes"])]
+    enough = max(12, min(100, len(source) // 4))
+    for threshold in (.03, .015, .008, .004, .002, .001, 5e-4, 2e-4, 1e-4, 5e-5, 5e-5):
+        for _ in range(3):
+            dist, j = tree.query(source * scale + offset)
+            keep = dist < threshold
+            if keep.sum() < enough:
+                raise ValueError("Could not place the GNM head on the registration mesh")
+            for k in range(3):
+                a = np.c_[source[keep, k], np.ones(keep.sum())]
+                (scale[k], offset[k]), *_ = np.linalg.lstsq(a, registration_points[j[keep], k],
+                                                            rcond=None)
+    dist, _ = tree.query(source * scale + offset)
+    return dict(scale=scale.tolist(), source_origin=[0.0, 0.0, 0.0], target_origin=offset.tolist(),
+                solved=True, exact_share=float((dist < EXACT).mean()))
+
+
+def assign_roles(doc, buf, world, placed, groups, named):
+    from scipy.spatial import cKDTree
+
+    trees = {role: cKDTree(placed[groups[g]]) for role, g in ROLES.items() if g in groups}
+    scores, roles = {}, dict(named)
+    for name, i in _mesh_nodes(doc).items():
+        if name.endswith("ink outline"):
+            continue
+        _, p = _points(doc, buf, i, world)
+        for role, tree in trees.items():
+            dist, _ = tree.query(p)
+            scores[(role, name)] = (float((dist < EXACT).mean()), float(np.median(dist)))
+    for role in trees:
+        if role in roles:
+            continue
+        if role == "skin":
+            best = max((s[0], n) for (r, n), s in scores.items() if r == role)
+            ok = best[0] > .05
+        else:
+            best = min((s[1], n) for (r, n), s in scores.items() if r == role
+                       and n not in roles.values())
+            ok = best[0] < 1e-3
+        if ok:
+            roles[role] = best[1]
+    if "skin" not in roles or "eyes" not in roles:
+        raise ValueError("Could not find the GNM skin and eyes; name them with --node")
+    return roles
+
+
+def match_skin(reg_points, char_points, triangles, placed, groups):
+    """GNM vertex for each character skin vertex, or -1: exact first, then grown above the neck."""
+    from scipy.spatial import cKDTree
+
+    # The mouth bag is its own GNM group but part of the same closed skin surface.
+    skin = np.union1d(groups["g_skin"], groups.get("g_mouth_sock", np.zeros(0, int)))
+    dist, j = cKDTree(placed[skin]).query(reg_points)
+    exact = np.where(dist < EXACT, skin[j], -1)
+    weld, first = _weld(char_points)
+    count = weld.max() + 1
+    gw = np.full(count, -1)
+    gw[weld[exact >= 0]] = exact[exact >= 0]
+    heights = char_points[first, 1]
+    floor = float(char_points[exact >= 0, 1].min()) - 2e-4
+    adj = _adjacency(weld[triangles], count)
+    gnm_adj = _adjacency(groups["faces"], len(placed))
+    allowed = np.zeros(len(placed), bool)
+    allowed[skin] = True
+    used = np.zeros(len(placed), bool)
+    used[gw[gw >= 0]] = True
+    seeds = int((gw >= 0).sum())
+    indptr, indices = adj.indptr, adj.indices
+    gptr, gind = gnm_adj.indptr, gnm_adj.indices
+    for _ in range(400):
+        grew = 0
+        for u in np.nonzero((gw < 0) & (heights >= floor))[0]:
+            known = gw[indices[indptr[u]:indptr[u + 1]]]
+            known = known[known >= 0]
+            if len(known) < 2:
+                continue
+            candidates = set(gind[gptr[known[0]]:gptr[known[0] + 1]])
+            for g in known[1:]:
+                candidates &= set(gind[gptr[g]:gptr[g + 1]])
+            candidates = [g for g in candidates if allowed[g] and not used[g]
+                          and np.linalg.norm(placed[g] - char_points[first[u]]) < .025]
+            if len(candidates) == 1:
+                gw[u] = candidates[0]
+                used[candidates[0]] = True
+                grew += 1
+        if not grew:
+            break
+    offset = np.linalg.norm(char_points[first][gw >= 0] - placed[gw[gw >= 0]], axis=1) * 1e3
+    return gw, weld, floor, dict(exact=int((exact >= 0).sum()), seeds=seeds,
+                                 grown=int((gw >= 0).sum()) - seeds, welded=int(count),
+                                 offset_mm_p95=round(float(np.percentile(offset, 95)), 2),
+                                 offset_mm_max=round(float(offset.max()), 2),
+                                 growth_floor_m=round(floor, 4))
+
+
+def fill(gw, weld, char_points, triangles, deltas, pin_height):
+    """Matched welded vertices carry GNM deltas; the rest relax smoothly to zero below the pin."""
+    count = weld.max() + 1
+    points = np.zeros((count, 3))
+    points[weld] = char_points
+    adj = _adjacency(weld[triangles], count)
+    degree = np.maximum(np.asarray(adj.sum(1)).ravel(), 1)
+    known = gw >= 0
+    pin = (points[:, 1] < pin_height) & ~known
+    free = ~known & ~pin
+    names = list(deltas)
+    x = np.zeros((count, 3 * len(names)), np.float32)
+    x[known] = np.concatenate([deltas[n][gw[known]] for n in names], 1)
+    for _ in range(400):
+        x[free] = (adj @ x)[free] / degree[free, None]
+    out = {n: x[:, 3 * k:3 * k + 3].astype(float) for k, n in enumerate(names)}
+    return out, dict(gnm=int(known.sum()), filled=int(free.sum()), pinned=int(pin.sum()))
+
+
+# ---------------------------------------------------------------- paint
+
+def _raster(uv, triangles, size):
+    q = uv[triangles] * size - .5
+    low = np.maximum(np.ceil(q.min(1)).astype(int), 0)
+    high = np.minimum(np.floor(q.max(1)).astype(int), size - 1)
+    span = np.maximum(0, high - low + 1)
+    total = np.r_[0, np.cumsum(span.prod(1))]
+    face = np.full((size, size), -1, np.int32)
+    for start in range(0, total[-1], 250_000):
+        linear = np.arange(start, min(start + 250_000, total[-1]))
+        ids = np.searchsorted(total[1:], linear, side="right")
+        local = linear - total[ids]
+        x = low[ids, 0] + local % span[ids, 0]
+        y = low[ids, 1] + local // span[ids, 0]
+        a, b, c = q[ids].transpose(1, 0, 2)
+        v, w = b - a, c - a
+        det = v[:, 0] * w[:, 1] - v[:, 1] * w[:, 0]
+        valid = abs(det) > 1e-10
+        det = np.where(valid, det, 1.0)
+        u = ((x - a[:, 0]) * w[:, 1] - (y - a[:, 1]) * w[:, 0]) / det
+        t = (v[:, 0] * (y - a[:, 1]) - v[:, 1] * (x - a[:, 0])) / det
+        yes = valid & (u >= -1e-7) & (t >= -1e-7) & (u + t <= 1 + 1e-7)
+        face[y[yes], x[yes]] = ids[yes]
+    return face
+
+
+def repaint(atlas, uv, triangles, points, deltas, weld, bag, lid, mouth_rgb):
+    """Lighten lid texels a blink stretches; paint the mouth bag a dark red. Returns new atlas."""
+    from scipy.ndimage import gaussian_filter
+
+    size = atlas.shape[0]
+    face = _raster(uv, triangles, size)
+    yy, xx = np.nonzero(face >= 0)
+    f = face[yy, xx]
+    lo = gaussian_filter(atlas, (6, 6, 0))
+    detail = np.clip(atlas - lo, -18, 18)
+    new, report = atlas.copy(), {}
+
+    def area(x):
+        return np.linalg.norm(np.cross(x[triangles[:, 1]] - x[triangles[:, 0]],
+                                       x[triangles[:, 2]] - x[triangles[:, 0]]), axis=1)
+
+    for side in ("l", "r") if lid else ():
+        dv = deltas["eyes_closed_" + side][weld]
+        ratio = area(points + dv) / np.maximum(area(points), 1e-12)
+        moved = np.linalg.norm(dv[triangles].mean(1), axis=1)[f]
+        skin = (moved > 4e-4) & (ratio[f] > 1.05) & (ratio[f] < 1.4)
+        if skin.sum() < 20:
+            continue
+        cols = atlas[yy[skin], xx[skin]]
+        lum = cols.mean(1)
+        ref = np.median(cols[lum >= np.percentile(lum, 50)], 0)
+        a = np.zeros(face.shape, np.float32)
+        a[yy, xx] = _smooth(1.35, 3.2, ratio[f]) * .8
+        a = gaussian_filter(a, 2.0) * (face >= 0)
+        lift = np.maximum(np.clip(ref + .5 * detail, 0, 255), new)
+        new = new * (1 - a[..., None]) + lift * a[..., None]
+        report[side] = dict(lid_colour=ref.round(1).tolist(), texels=int((a > .05).sum()),
+                            max_stretch=round(float(ratio.max()), 2))
+    if mouth_rgb is not None and bag.any():
+        share = bag[triangles].mean(1)
+        depth = points[:, 2].max() - points[triangles, 2].mean(1)
+        a = np.zeros(face.shape, np.float32)
+        a[yy, xx] = np.clip(share[f] * 1.5 - .25, 0, 1)
+        a = gaussian_filter(a, 1.5) * (face >= 0)
+        dz = np.zeros(face.shape, np.float32)
+        dz[yy, xx] = depth[f]
+        deep = np.clip((dz - np.percentile(depth[share > .9], 10)) / .015, 0, 1)[..., None]
+        dark = np.clip(np.asarray(mouth_rgb, np.float32) * (1 - .45 * deep) + .35 * detail, 0, 255)
+        new = new * (1 - a[..., None]) + dark * a[..., None]
+        report["mouth"] = dict(colour=list(mouth_rgb), texels=int((a > .5).sum()))
+    return new, report
+
+
+# ---------------------------------------------------------------- the teeth check
+
+def _first_hits(origins, direction, tri, max_t=.03):
+    v0 = tri[:, 0]
+    e1, e2 = tri[:, 1] - v0, tri[:, 2] - v0
+    p = np.cross(direction, e2)
+    det = (e1 * p).sum(1)
+    ok = np.abs(det) > 1e-14
+    inv = np.where(ok, 1 / np.where(ok, det, 1), 0)
+    best = np.full(len(origins), -1)
+    for s in range(0, len(origins), 128):
+        tv = origins[s:s + 128, None, :] - v0[None]
+        u = (tv * p[None]).sum(2) * inv
+        qv = np.cross(tv, e1[None])
+        v = (qv * direction).sum(2) * inv
+        t = (qv * e2[None]).sum(2) * inv
+        t = np.where(ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 1e-7) & (t < max_t), t, np.inf)
+        i = t.argmin(1)
+        best[s:s + 128] = np.where(np.isfinite(t[np.arange(len(i)), i]), i, -1)
+    return best
+
+
+def check_poses(names):
+    mouth = [n for n in names if any(k in n for k in ("lip", "mouth", "jaw", "chin", "cheek",
+                                                       "dimpler"))]
+    poses = {n: {n: 1.0} for n in mouth}
+    smile = {"lip_corner_puller_l": 1, "lip_corner_puller_r": 1}
+    for jaw in (.2, .4, .7):
+        poses["smile+jaw%.1f" % jaw] = dict(smile, jaw_drop=jaw)
+    poses["grin"] = dict(smile, upper_lip_raiser_l=.6, upper_lip_raiser_r=.6,
+                         lower_lip_depressor_l=.5, lower_lip_depressor_r=.5, jaw_drop=.2)
+    poses["press+smile"] = dict(smile, lip_pressor_l=1, lip_pressor_r=1)
+    return {k: {n: w for n, w in v.items() if n in names} for k, v in poses.items()}
+
+
+def teeth_check(points, triangles, outer, skin_deltas, teeth, rest_weight):
+    """Tooth vertices in front of the outer skin (through a lip), over mouth poses and 3 views."""
+    # Only the skin around the teeth can cover them: their box grown by 15 mm.
+    every = np.concatenate([p for p, _ in teeth.values()])
+    low, high = every.min(0) - .015, every.max(0) + .015
+    near = ((points[triangles] > low) & (points[triangles] < high)).all(2).any(1)
+    tri, out = triangles[near], outer[near]
+    # Every second tooth vertex is plenty to find a lip pressed through.
+    teeth = {k: (p[::2], {n: d[::2] for n, d in ds.items()}) for k, (p, ds) in teeth.items()}
+    views = {"front": 0, "left": 35, "right": -35}
+    result, total = {}, 0
+    for pose, weights in check_poses(list(skin_deltas)).items():
+        weights = dict(weights)
+        if "rest_neutral" in skin_deltas:
+            weights["rest_neutral"] = rest_weight
+        skin = points + sum(skin_deltas[n] * w for n, w in weights.items())
+        corners = skin[tri]
+        normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        flagged = 0
+        for p, tooth_deltas in teeth.values():
+            q = p + sum(tooth_deltas[n] * w for n, w in weights.items() if n in tooth_deltas)
+            hit_any = np.zeros(len(q), bool)
+            for degrees in views.values():
+                a = np.radians(degrees)
+                view = np.array([np.sin(a), 0, np.cos(a)])
+                i = _first_hits(q, -view, corners)
+                ok = i >= 0
+                bad = np.zeros(len(q), bool)
+                bad[ok] = out[i[ok]] & (normals[i[ok]] @ view > 0)
+                hit_any |= bad
+            flagged += int(hit_any.sum())
+        if flagged:
+            result[pose] = flagged
+        total += flagged
+    worst = dict(sorted(result.items(), key=lambda kv: -kv[1])[:8])
+    return dict(poses=len(check_poses(list(skin_deltas))), poses_with_pokes=len(result),
+                poking_vertices=total, worst=worst)
+
+
+# ---------------------------------------------------------------- the rig
+
+def _load_shapes(path):
+    with np.load(path, allow_pickle=False) as shapes:
+        data = {k: shapes[k] for k in shapes.files}
+    names = [str(n) for n in data["names"]]
+    if data["delta"].shape != (len(names),) + data["base"].shape:
+        raise ValueError("shapes.npz deltas do not match its names and base")
+    data["names"] = names
+    return data
+
+
+def _bake(args, out):
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES="-1", JAX_PLATFORMS="cpu")
+    env.pop("PYTHONPATH", None)
+    if args.gnm_root:
+        root = args.gnm_root.resolve(strict=True)
+        if not (root / "gnm" / "shape" / "conversion" / "openxr").is_dir():
+            raise ValueError("Expected a Google GNM checkout with gnm/shape/conversion/openxr")
+        env["PYTHONPATH"] = str(root)
+    if args.cache_dir:
+        env["GNM_CACHE_DIR"] = str(args.cache_dir.resolve())
+    worker = Path(__file__).with_name("face_rig_worker.py").resolve()
+    rest = str(args.rest_head.resolve(strict=True)) if args.rest_head else "-"
+    command = [args.python, "-P", str(worker), str(args.identity.resolve(strict=True)), rest,
+               args.rest_key, str(out)]
+    with (out / "bake.log").open("xb") as log:
+        subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+    return out / "shapes.npz", sha256_file(worker)
+
+
+def build(character, shapes, settings, registration=None, placement=None, named=None):
+    """Return (glb bytes, report). ``settings`` holds the command-line choices."""
+    from PIL import Image
+
+    raw = Path(character).read_bytes()
+    notes = []
+    doc, data = _read(raw, notes, "character")
+    buf = bytearray(data)
+    reg_doc, reg_buf = (_read(Path(registration).read_bytes(), notes, "registration")
+                        if registration else (doc, data))
+    world, reg_world = _world(doc), _world(reg_doc)
+    names = shapes["names"]
+    report = {"controls": len(names), "input_notes": notes}
+
+    rest = shapes["rest"].astype(float)
+    if placement is None:
+        guesses = [i for n, i in _mesh_nodes(reg_doc).items() if "eye" in n.lower()]
+        if not guesses:
+            raise ValueError("No node named like 'eye' to start placement; pass --placement")
+        _, eye_points = _points(reg_doc, reg_buf, guesses[0], reg_world)
+        everything = np.vstack([_points(reg_doc, reg_buf, i, reg_world)[1]
+                                for n, i in _mesh_nodes(reg_doc).items()
+                                if not n.endswith("ink outline")])
+        placement = solve_placement(rest, shapes, everything, eye_points)
+    scale = np.asarray(placement["scale"], float)
+    placed = place(rest, placement)
+    report["placement"] = placement
+    groups = {k: v for k, v in shapes.items() if k.startswith("g_")}
+    groups["faces"] = shapes["faces"]
+    roles = assign_roles(reg_doc, reg_buf, reg_world, placed, groups, named or {})
+    report["parts"] = roles
+    node = {n: i for n, i in _mesh_nodes(doc).items()}
+    if any(r not in node for r in roles.values()):
+        raise ValueError("The character and registration GLBs name different parts")
+
+    gains = {"eyes_closed_l": settings["blink_gain"], "eyes_closed_r": settings["blink_gain"]}
+    deltas = {n: shapes["delta"][k].astype(float) * scale * gains.get(n, 1)
+              for k, n in enumerate(names)}
+    relax = (shapes["neutral"].astype(float) - rest) * scale
+    if np.abs(relax).max() > EPS:
+        deltas["rest_neutral"] = relax
+    controls = list(deltas)
+
+    # Skin: GNM vertex per character vertex, deltas filled toward the neck.
+    i_skin = node[roles["skin"]]
+    skin_prim = _primitive(doc, i_skin)
+    local, char_points = _points(doc, buf, i_skin, world)
+    _, reg_points = _points(reg_doc, reg_buf, _mesh_nodes(reg_doc)[roles["skin"]], reg_world)
+    if len(reg_points) != len(char_points):
+        raise ValueError("The registration skin does not have the character's vertices")
+    triangles = _faces(doc, buf, skin_prim).astype(int)
+    gw, weld, floor, report["skin_match"] = match_skin(reg_points, char_points, triangles,
+                                                       placed, groups)
+    pin = floor - .035
+    skin_deltas, report["skin_fill"] = fill(gw, weld, char_points, triangles, deltas, pin)
+    rot = world[i_skin][:3, :3]
+    inverse = np.linalg.inv(rot)
+
+    # Paint first: replacing an image view rewrites the buffer layout.
+    bag = np.isin(gw[weld], shapes["g_mouth_sock"]) & (gw[weld] >= 0)
+    paint = not settings["no_lid_paint"] or not settings["no_mouth_paint"]
+    material = doc["materials"][skin_prim["material"]] if "material" in skin_prim else {}
+    texture = material.get("pbrMetallicRoughness", {}).get("baseColorTexture")
+    if paint and texture and "TEXCOORD_0" in skin_prim["attributes"]:
+        image = doc["images"][doc["textures"][texture["index"]]["source"]]
+        view = doc["bufferViews"][image["bufferView"]]
+        start = view.get("byteOffset", 0)
+        with Image.open(BytesIO(bytes(buf[start:start + view["byteLength"]]))) as atlas:
+            fmt = atlas.format
+            pixels = np.asarray(atlas.convert("RGB"), np.float32)
+        if pixels.shape[0] == pixels.shape[1]:
+            uv = _acc(doc, buf, skin_prim["attributes"]["TEXCOORD_0"]).astype(float)
+            new, report["paint"] = repaint(
+                pixels, uv, triangles, char_points, skin_deltas, weld, bag,
+                not settings["no_lid_paint"],
+                None if settings["no_mouth_paint"] else settings["mouth_paint"])
+            out = BytesIO()
+            image_out = Image.fromarray(np.clip(new + .5, 0, 255).astype("u1"))
+            if fmt == "PNG":
+                image_out.save(out, "PNG")
+            else:
+                image_out.save(out, "JPEG", quality=92)
+            buf = _replace_views(doc, buf, {image["bufferView"]: out.getvalue()})
+
+    def local_deltas(d):
+        return d @ inverse.T
+
+    _set_targets(doc, buf, i_skin, {n: local_deltas(skin_deltas[n][weld]) for n in controls})
+    hull = [c for c in doc["nodes"][i_skin].get("children", [])
+            if doc["nodes"][c].get("name", "").endswith("| ink outline") and "mesh" in doc["nodes"][c]]
+    report["outline"] = None
+    welded_count = weld.max() + 1
+    if hull and _acc(doc, buf, _primitive(doc, hull[0])["attributes"]["POSITION"]).shape[0] == welded_count:
+        _set_targets(doc, buf, hull[0], {n: local_deltas(skin_deltas[n]) for n in controls})
+        # Around the lips and eyes the pushed-out hull shows as dark bands once they move.
+        near = np.zeros(len(rest), bool)
+        for g in ("g_upper_lip", "g_lower_lip", "g_mouth_sock", "g_eye_sockets", "g_eyelid_shrinkwrap"):
+            if g in shapes:
+                near[shapes[g]] = True
+        bad = (gw >= 0) & near[np.maximum(gw, 0)]
+        adj = _adjacency(weld[triangles], welded_count)
+        for _ in range(2):
+            bad |= adj @ bad.astype(float) > 0
+        hull_prim = _primitive(doc, hull[0])
+        hull_tri = _faces(doc, buf, hull_prim).astype(int)
+        keep = ~bad[hull_tri].any(1)
+        _set_indices(doc, buf, hull_prim, hull_tri[keep])
+        report["outline"] = dict(node=doc["nodes"][hull[0]]["name"], trimmed_triangles=int((~keep).sum()))
+
+    # Mouth bag, then eye sockets, last in the skin's index list: a stenciling viewer shows teeth
+    # only over the bag and eyes only over the sockets, so lips and lids always cover them.
+    tri_g = gw[weld[triangles]]
+    bag_tri = (tri_g >= 0).all(1) & np.isin(tri_g, shapes["g_mouth_sock"]).all(1)
+    eye_tri = ((tri_g >= 0).all(1) & np.isin(tri_g, shapes.get("g_eye_sockets", [])).all(1)
+               & ~bag_tri)
+    _set_indices(doc, buf, skin_prim, np.vstack([triangles[~bag_tri & ~eye_tri],
+                                                 triangles[bag_tri], triangles[eye_tri]]))
+    first = int((~bag_tri & ~eye_tri).sum() * 3)
+    masks = dict(mouth=dict(first=first, count=int(bag_tri.sum() * 3)),
+                 eyes=dict(first=first + int(bag_tri.sum() * 3), count=int(eye_tri.sum() * 3)))
+
+    # Teeth and tongue: nearest GNM vertex of the same part, set back and narrowed together.
+    from scipy.spatial import cKDTree
+
+    mouth_parts = [(r, g) for r, g in (("upper_teeth", "g_upper_teeth_and_gums"),
+                                       ("lower_teeth", "g_lower_teeth_and_gums"),
+                                       ("tongue", "g_tongue")) if r in roles and g in shapes]
+    centre = placed[np.concatenate([shapes[g] for r, g in mouth_parts[:2]])].mean(0) if mouth_parts else None
+    fit = np.array([settings["teeth_scale"], 1, settings["teeth_scale"]])
+    teeth_for_check = {}
+    for role, group in mouth_parts:
+        i = node[roles[role]]
+        loc, p = _points(doc, buf, i, world)
+        _, j = cKDTree(placed[shapes[group]]).query(p)
+        gv = shapes[group][j]
+        moved = (p - centre) * fit + centre - [0, 0, settings["teeth_back_mm"] / 1e3]
+        m = world[i]
+        new_local = (moved - m[:3, 3]) @ np.linalg.inv(m[:3, :3]).T
+        prim = _primitive(doc, i)
+        prim["attributes"]["POSITION"] = append_accessor(doc, buf, new_local, "VEC3")
+        part = {n: deltas[n][gv] * fit for n in controls}
+        _set_targets(doc, buf, i, {n: v @ np.linalg.inv(m[:3, :3]).T for n, v in part.items()})
+        if role != "tongue":
+            teeth_for_check[role] = (moved, part)
+        if not settings["keep_mouth_materials"]:
+            front = moved[:, 2].max()
+            shade = 1 - .7 * _smooth(0, .014, front - moved[:, 2])
+            if role == "tongue":
+                colour = np.tile(MOUTH_COLOURS["tongue"], (len(moved), 1))
+            else:
+                edge = moved[moved[:, 2] > front - .003, 1]
+                h = moved[:, 1] - edge.min() if role == "upper_teeth" else edge.max() - moved[:, 1]
+                g = _smooth(.0085, .0105, h)[:, None]
+                colour = np.asarray(MOUTH_COLOURS["enamel"]) * (1 - g) + np.asarray(MOUTH_COLOURS["gum"]) * g
+            prim["attributes"]["COLOR_0"] = append_accessor(doc, buf, colour * shade[:, None], "VEC3")
+            mat = copy.deepcopy(doc["materials"][prim["material"]]) if "material" in prim else {}
+            mat["name"] = "%s (face rig)" % roles[role]
+            pbr = mat.setdefault("pbrMetallicRoughness", {})
+            pbr.pop("baseColorTexture", None)
+            pbr.update(baseColorFactor=[1, 1, 1, 1], metallicFactor=0,
+                       roughnessFactor=.45 if role == "tongue" else .55)
+            if "KHR_materials_specular" in mat.get("extensions", {}):
+                mat["extensions"]["KHR_materials_specular"]["specularFactor"] = .25
+            doc["materials"].append(mat)
+            prim["material"] = len(doc["materials"]) - 1
+
+    # Eyes: rotation morphs about each eye joint, in the placement's stretched space.
+    i_eyes = node[roles["eyes"]]
+    _, pe = _points(doc, buf, i_eyes, world)
+    eyes = shapes["g_eyes"]
+    _, j = cKDTree(placed[eyes]).query(pe)
+    joints = {str(n): p for n, p in zip(shapes["joint_names"], shapes["joints"])}
+    left_positive = float(place(joints["left_eye"][None], placement)[0, 0]) > float(
+        place(joints["right_eye"][None], placement)[0, 0])
+    middle = (place(joints["left_eye"][None], placement)[0, 0]
+              + place(joints["right_eye"][None], placement)[0, 0]) / 2
+    gaze = {}
+    centres = {}
+    across, updown = settings["gaze"]
+    stretch = np.diag(scale) @ np.eye(3)
+    for side in ("l", "r"):
+        sel = (pe[:, 0] > middle) == (left_positive == (side == "l"))
+        joint = joints["left_eye" if side == "l" else "right_eye"]
+        c = place(joint[None], placement)[0] + (pe[sel] - placed[eyes[j[sel]]]).mean(0)
+        centres[side] = c.round(5).tolist()
+        for look, axis, deg in (("left", (0, 1, 0), across), ("right", (0, 1, 0), -across),
+                                ("up", (1, 0, 0), -updown), ("down", (1, 0, 0), updown)):
+            r = stretch @ _rotation(axis, deg) @ np.linalg.inv(stretch)
+            t = np.zeros_like(pe)
+            t[sel] = (pe[sel] - c) @ r.T + c - pe[sel]
+            gaze["eyes_look_%s_%s" % (look, side)] = t
+    m = world[i_eyes][:3, :3]
+    _set_targets(doc, buf, i_eyes, {n: v @ np.linalg.inv(m).T for n, v in gaze.items()})
+
+    neck, head = (place(joints[k][None], placement)[0] for k in ("neck", "head"))
+    # The page turns these with the head: parts centred above the head pivot (hair, not a
+    # collar), plus the GNM parts. Ink outlines follow their parent node.
+    head_parts = set(roles.values())
+    for i, n in enumerate(doc["nodes"]):
+        if "mesh" not in n or not n.get("name") or n["name"].endswith("ink outline"):
+            continue
+        ys = [(_acc(doc, buf, pr["attributes"]["POSITION"]) @ world[i][:3, :3].T + world[i][:3, 3])[:, 1]
+              for pr in doc["meshes"][n["mesh"]]["primitives"]]
+        if np.concatenate(ys).mean() > head[1] - .01:
+            head_parts.add(n["name"])
+    head_parts = sorted(head_parts)
+    eye_mid = (np.asarray(centres["l"]) + np.asarray(centres["r"])) / 2
+    doc.setdefault("extras", {})["rac_face_rig"] = dict(
+        version=1, character=Path(character).stem, source_sha256=sha256(raw),
+        controls="XR_ANDROID_face_tracking (GNM v4 OPENXR_HEAD names)"
+        + (" + rest_neutral" if "rest_neutral" in deltas else ""),
+        rest_label=settings["rest_label"], gains=gains,
+        gaze_degrees=dict(horizontal=across, vertical=updown), eye_centres=centres,
+        head_pivot=head.round(4).tolist(), neck_pivot=neck.round(4).tolist(),
+        head_weights=dict(neck=[round(neck[1] - .085, 4), round(neck[1] + .015, 4)],
+                          head=[round(neck[1] + .025, 4), round(head[1] + .024, 4)]),
+        head_parts=head_parts,
+        view_target=[round(float(eye_mid[0]), 4), round(float(eye_mid[1] - .026), 4),
+                     round(float(eye_mid[2] + .003), 4)],
+        mouth_mask=dict(node=roles["skin"], teeth=[roles[r] for r in ("upper_teeth", "lower_teeth")
+                                                   if r in roles], **masks["mouth"]),
+        eye_mask=dict(node=roles["skin"], eyes=[roles["eyes"]], **masks["eyes"]),
+        teeth_fit=dict(back_mm=settings["teeth_back_mm"], scale_xz=settings["teeth_scale"]),
+        note="Morph weight 1 = full control. Gaze rotates the eyeballs; GNM eyes_look shapes move the lids.")
+    report.update(masks=masks, eye_centres=centres, head_parts=head_parts, targets=len(controls))
+
+    if len(teeth_for_check) == 2:
+        outer = ~bag[triangles].all(1)
+        sk = {n: skin_deltas[n][weld] for n in controls}
+        report["teeth_check"] = teeth_check(char_points, triangles, outer, sk, teeth_for_check, .75)
+    doc["buffers"][0]["byteLength"] = len(buf)
+    return write_glb(doc, buf), report
+
+
+def sha256(raw):
+    import hashlib
+
+    return hashlib.sha256(raw).hexdigest()
+
+
+def run(args: argparse.Namespace) -> dict:
+    character = args.character.resolve(strict=True)
+    out = args.output.resolve()
+    if not args.shapes and not args.identity:
+        raise ValueError("Give --identity (a GNM fit) or reuse a baked --shapes file")
+    named = {}
+    for item in args.node:
+        role, _, name = item.partition("=")
+        if role not in ROLES or not name:
+            raise ValueError("--node takes ROLE=NAME with ROLE one of " + ", ".join(ROLES))
+        named[role] = name
+    placement = None
+    if args.placement:
+        placement = json.loads(args.placement.read_text(encoding="utf-8"))
+        for key in ("scale", "source_origin", "target_origin"):
+            if np.asarray(placement.get(key, []), float).shape != (3,):
+                raise ValueError("Placement needs three-value scale, source_origin and target_origin")
+    out.mkdir(parents=True, exist_ok=False)
+    (out / ".rac-keep").write_text("Pending face review\n", encoding="utf-8")
+    receipt = out / "face-rig.json"
+    report = dict(character=str(character), character_sha256=sha256_file(character),
+                  status="running", approved=False, output=str(out))
+    write_json(receipt, report)
+    try:
+        if args.shapes:
+            shapes_path = args.shapes.resolve(strict=True)
+        else:
+            shapes_path, report["worker_sha256"] = _bake(args, out)
+            report["identity"] = str(args.identity.resolve())
+            report["identity_sha256"] = sha256_file(args.identity)
+            if args.rest_head:
+                report["rest_head"] = [str(args.rest_head.resolve()), args.rest_key,
+                                       sha256_file(args.rest_head)]
+        report["shapes_sha256"] = sha256_file(shapes_path)
+        settings = dict(blink_gain=args.blink_gain, gaze=tuple(args.gaze),
+                        teeth_back_mm=args.teeth_back_mm, teeth_scale=args.teeth_scale,
+                        keep_mouth_materials=args.keep_mouth_materials,
+                        no_lid_paint=args.no_lid_paint, no_mouth_paint=args.no_mouth_paint,
+                        mouth_paint=tuple(args.mouth_paint), rest_label=args.rest_label)
+        report["settings"] = settings
+        glb, built = build(character, _load_shapes(shapes_path), settings,
+                           args.registration.resolve(strict=True) if args.registration else None,
+                           placement, named)
+        target = out / (character.stem + "-face.glb")
+        target.write_bytes(glb)
+        report.update(built, glb=str(target), sha256=sha256(glb), bytes=len(glb))
+    except Exception as exc:
+        report.update(status="failed", error=str(exc))
+        write_json(receipt, report)
+        raise ValueError("Face rig failed (%s). See %s" % (exc, receipt)) from exc
+    report["status"] = "pending_visual_review"
+    report["next"] = "rac face-live %s" % report["glb"]
+    write_json(receipt, report)
+    return report
+
+
+# ---------------------------------------------------------------- the live page
+
+def page_files(page=None):
+    vendor = (page or PAGE) / "node_modules"
+    return {"/three/": vendor / "three", "/mediapipe/": vendor / "@mediapipe" / "tasks-vision"}
+
+
+def resolve(path, glb, model, page=None):
+    """The file a page URL serves, or None. Only the page, its two libraries, rig and model."""
+    page = page or PAGE
+    path = unquote(urlsplit(path).path)
+    if path in ("/", "/index.html"):
+        return page / "index.html"
+    if path == "/live.js":
+        return page / "live.js"
+    if path == "/face.glb":
+        return Path(glb)
+    if path == "/model/face_landmarker.task":
+        return Path(model)
+    for prefix, root in page_files(page).items():
+        prefix = "/vendor" + prefix
+        if path.startswith(prefix):
+            root = root.resolve()
+            candidate = (root / path[len(prefix):]).resolve()
+            if candidate.is_relative_to(root) and candidate.is_file():
+                return candidate
+    return None
+
+
+def _handler(glb, model, page):
+    class Handler(SimpleHTTPRequestHandler):
+        def send_head(self):
+            target = resolve(self.path, glb, model, page)
+            if target is None or not target.is_file():
+                self.send_error(404, "Not part of the face page")
+                return None
+            data = target.open("rb")
+            self.send_response(200)
+            self.send_header("Content-Type", MIME.get(target.suffix.lower(), "application/octet-stream"))
+            self.send_header("Content-Length", str(target.stat().st_size))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return data
+
+        def log_message(self, *args):
+            pass
+
+    return Handler
+
+
+def live(args: argparse.Namespace, serve=True) -> dict:
+    glb = args.glb.resolve(strict=True)
+    doc, _ = read_glb(glb.read_bytes())
+    if "rac_face_rig" not in doc.get("extras", {}):
+        raise ValueError("Not a face-rig GLB; build one with rac face-rig")
+    model = args.model or (Path(os.environ["RAC_FACE_LANDMARKER"]) if os.environ.get(
+        "RAC_FACE_LANDMARKER") else None)
+    if model is None or not Path(model).is_file():
+        raise ValueError("Give --model face_landmarker.task or set RAC_FACE_LANDMARKER "
+                         "(MediaPipe Face Landmarker; see docs/FACE_RIG.md)")
+    missing = [str(p) for p in page_files(PAGE).values() if not p.is_dir()]
+    if missing:
+        raise ValueError("Page libraries missing; run: npm ci --prefix scripts/face_live")
+    url = "http://127.0.0.1:%d/index.html" % args.port
+    report = dict(url=url, glb=str(glb), model=str(Path(model).resolve()),
+                  model_sha256=sha256_file(model))
+    if not serve:
+        return report
+    server = ThreadingHTTPServer(("127.0.0.1", args.port),
+                                 partial(_handler(glb, Path(model).resolve(), PAGE)))
+    print(json.dumps(report, indent=2), flush=True)
+    if not args.no_browser:
+        import webbrowser
+
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return report
