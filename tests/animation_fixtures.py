@@ -65,8 +65,11 @@ def packet_fixture():
     return packet, skeleton
 
 
-def write_recipe(tmp_path):
-    packet, skeleton = packet_fixture()
+def write_recipe(tmp_path, packet=None, skeleton=None):
+    """An inspected recipe on the native route; the leg packet unless another packet and skeleton are given."""
+    if packet is None:
+        packet, skeleton = packet_fixture()
+    packet.setdefault('provenance', {})
     character = tmp_path / 'authority.blend'
     character.write_bytes(b'unchanged native authority')
     library = tmp_path / 'library.glb'
@@ -87,7 +90,8 @@ def write_recipe(tmp_path):
                 {'name': 'adapter', 'role': 'code', 'license': 'MIT',
                  'artifact': binding(tmp_path/'license.txt'), 'license_evidence': binding(tmp_path/'license.txt')}]},
             'mapping': [], 'skeleton': binding(tmp_path/'skeleton.json'), 'operations': [],
-            'benchmark': {'idle': {'contacts': [{'bone': 'foot', 'interval_s': [0, 1], 'floor_z_cm': 0}]}}}
+            'benchmark': {'idle': {'contacts': [{'bone': 'foot', 'interval_s': [0, 1], 'floor_z_cm': 0}]}}
+            if 'idle' in packet['clips'] else {name: {'contacts': []} for name in packet['clips']}}
     path = tmp_path / 'recipe.json'
     path.write_text(json.dumps(data))
     return path

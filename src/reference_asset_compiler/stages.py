@@ -65,6 +65,17 @@ STAGES: dict[str, dict[str, Any]] = {
         "summary": "Bind one licensed library GLB as a native authority and inspect its animation recipe.",
         "produces": "reference-asset-compiler.animation-recipe-receipt.v1",
     },
+    "animation-sequence": {
+        "runner": "python", "script": "scripts/anim/animation_sequence.py",
+        "arguments": ("source", "output", "report"), "options": (), "output_suffix": ".json",
+        "prepare": "interaction", "needs": ("blender",),
+        # One continuous clip from a studio's ordered plan of spans, bound as a new
+        # inspected recipe so interaction-candidate can hold a contact on it.
+        "accepts": ("reference-asset-compiler.animation-sequence-request.v1",),
+        "summary": "Assemble a recipe's clips into one continuous clip from an ordered plan of spans; "
+                   "measure every transition, export and reopen it.",
+        "produces": "reference-asset-compiler.animation-sequence-receipt.v1",
+    },
     "interaction-candidate": {
         "runner": "python", "script": "scripts/anim/interaction_candidate.py",
         "arguments": ("source", "output", "report"), "options": (), "output_suffix": ".glb",

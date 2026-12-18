@@ -1,0 +1,209 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://reference-asset-compiler.dev/schemas/animation-sequence-request.schema.json",
+  "title": "Animation sequence request, version 1",
+  "description": "The shape of a reference-asset-compiler.animation-sequence-request.v1. The stage checks more than a schema can: the recipe hash and every clip in it, that the rate is the recipe's, that spans start in order with the first at frame 0, that each pair overlaps by exactly the later span's blend_in_frames (1 to round(0.5 s x fps) frames, no gap, touch, nesting or third span), that events lie in their span, and every transition's measured tolerances.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "request_id",
+    "recipe",
+    "rate",
+    "spans",
+    "root",
+    "feet",
+    "clip"
+  ],
+  "properties": {
+    "schema": {
+      "const": "reference-asset-compiler.animation-sequence-request.v1"
+    },
+    "request_id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "recipe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "rate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "numerator",
+        "denominator"
+      ],
+      "properties": {
+        "numerator": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "denominator": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "clip": {
+      "type": "string",
+      "pattern": "^[^,|]*\\S[^,|]*$"
+    },
+    "root": {
+      "enum": [
+        "in_place",
+        "root_driven"
+      ]
+    },
+    "feet": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "bone"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "bone": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "offset_cm": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number"
+            }
+          }
+        }
+      }
+    },
+    "spans": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "action",
+          "clip",
+          "source_in_frame",
+          "source_out_frame",
+          "start_frame"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "action": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "clip": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "source_in_frame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "source_out_frame": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "start_frame": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "blend_in_frames": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "events": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "source_s"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "source_s": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "tolerances": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "seam_cm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "velocity_jump_cm_s": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "foot_slide_cm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "plant_speed_cm_s": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "root_gap_cm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "heading_gap_deg": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "loop_seam_cm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    }
+  }
+}

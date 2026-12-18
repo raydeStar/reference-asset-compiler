@@ -16,6 +16,11 @@ between two declared events. For example, keep a palm on a door handle from
 
 It does not retime, guess a target, move another limb or approve anything.
 
+The clip can be one library clip, or a whole planned performance that
+[`animation-sequence`](ANIMATION_SEQUENCE.md) assembled into one clip. For the
+second, name the sequence's recipe and clip with `clip_start_frame` 0: the clip
+already starts on the performance's first frame.
+
 ## Version negotiation
 
 `rac run-stage --list` lists `interaction-candidate`. Its entry has

@@ -796,6 +796,30 @@ integer arithmetic; a cancellation wins over an event on its own tick. The
 schema is `schemas/motion-package.schema.json`; the format, the firing rule, the
 Unreal consumer and its plugin are in [MOTION_PACKAGE.md](MOTION_PACKAGE.md).
 
+### 18. A planned performance, as one continuous clip
+
+```
+rac run-stage animation-sequence --source <request.json> --output <recipe.json> --report <r.json>
+```
+
+A studio that plans a performance as overlapping action spans sends the plan
+(`reference-asset-compiler.animation-sequence-request.v1`): an inspected recipe by
+hash, made at the output rate, and the ordered spans, each with its clip, source
+frames, start on the output timeline and blend, which must equal the overlap with
+the span before (1 to round(0.5 s × fps) frames; no gap, touch or nesting). The
+stage crossfades each overlap (smoothstep, quaternion slerp per bone), keeps every
+span's own frames outside its blends, keeps the root in place or carries travel
+and heading on, and measures every transition: pose gap, worst joint velocity jump,
+slide of each foot both clips hold planted, and root continuity. A transition
+beyond its tolerances is refused, naming the pair and the number, and nothing is
+written. The output is a new inspected `animation-recipe.v1` binding the one
+assembled clip on the same character and skeleton, exported and reopened, its GLB
+carrying exactly the library skeleton; `interaction-candidate` names it with
+`clip_start_frame` 0, so every event lands on the performance's own frame. The
+receipt (`reference-asset-compiler.animation-sequence-receipt.v1`) carries every
+hash, the spans as placed, the events in output frames and the measurements. The
+full schema is in [ANIMATION_SEQUENCE.md](ANIMATION_SEQUENCE.md).
+
 ### The worked example both repositories assert
 
 Two joints, supplied out of order, with a rotation that is not the identity and
