@@ -778,6 +778,24 @@ and events. A missing clip, a second armature, missing license evidence and a ha
 mismatch are refused by name. The full schema is in
 [ANIMATION_RECIPE.md](ANIMATION_RECIPE.md).
 
+### 17. A motion package for a game engine
+
+```
+py -3.12 scripts/anim/motion_package.py build --spec <build.json> --output <package> --blender <exe>
+```
+
+`framewright.motion-package/1` is a separately versioned, opt-in folder that hands
+clips to a game engine: the rig with its true rest pose as a rest-only FBX, each
+clip as FBX and GLB with its exact rate, root policy and root travel, events at
+exact fractional times, contacts with their limb, anchor and weight curve, curves
+key for key, every compiler receipt and the licence evidence. All paths are
+package-relative and every file is named with its sha256 and size. A reimport
+skips identical clips, lands a changed clip beside the old revision, and refuses
+an unrelated replacement by name. Events fire on `start + ceil(time * Hz)` in
+integer arithmetic; a cancellation wins over an event on its own tick. The
+schema is `schemas/motion-package.schema.json`; the format, the firing rule, the
+Unreal consumer and its plugin are in [MOTION_PACKAGE.md](MOTION_PACKAGE.md).
+
 ### The worked example both repositories assert
 
 Two joints, supplied out of order, with a rotation that is not the identity and

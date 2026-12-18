@@ -148,8 +148,12 @@ A native `root` bone stays the FBX top bone: the armature object above it is
 exported as `Armature`, which Unreal drops instead of adding a motionless root
 bone. In Unreal 5.8.4 (Interchange, headless) this extracts all of the CC0 UAL1
 `Roll_RM` clip's 499.14 cm of travel, where none was extracted before. Unreal's
-reference pose is still not the authored rest: Interchange reports the FBX bind
-poses invalid and rebinds the skin to the first take's time-zero pose.
+reference pose is still not the authored rest when the clip FBX itself carries the
+mesh: Interchange reports the FBX bind poses invalid and rebinds the skin to the
+first take's time-zero pose. A motion package avoids this by shipping the rig as a
+rest-pose FBX with no animation and each clip as animation only onto it; Unreal's
+reference pose then matches the authored rest within 0.02 mm at every bone
+([MOTION_PACKAGE.md](MOTION_PACKAGE.md)).
 The armature object is keyed only when it stands in for a missing root bone; a
 skeleton with its own root bone never has its armature node animated, so a GLB
 consumer that binds clips to bones meets no channel on a non-bone. When the
