@@ -4450,3 +4450,16 @@ a cover lies outward of the vertex. Four measures of "outward" failed on Ennix b
 bones, from the skin, each surface's own depth, surfaces crossed to open air), and one diagnostic misled: sorting the
 coat's normals by direction from the body's axis counted 135 "lining" vertices that were mostly coat surfaces lying
 correctly under his shirt's collar points. Classify a surface by the closed stand-in, not by a guessed centre.
+
+### 2026-12-19 - Measure secondary motion before tuning it, and cap weights rather than scale them
+
+Ennix's coat physics looked plausible in a contact sheet of single frames and wrong in sequence: the skirt flipped
+flat at a jump's take-off for a few frames between sampled ones. Measured from the chains' own roots and tips, the
+game's tuning lifted the side and back chains 79-106 degrees in ordinary runs and jumps, and they moved 10 degrees
+with him standing still. Record what a physics layer does each frame before judging a tuning by eye, and compare
+tunings on the same moves.
+
+A weight correction that later passes can undo has to be re-runnable without compounding. The first upper-arm reach
+scaled weights by a factor; `layer_follow` copied covers' weights back and `limb_enclosure`'s refill smoothed
+neighbours' back, and running the factor twice would have squared it. As a cap (at most this share at this
+distance) it runs again after them and changes nothing the first run already settled.
