@@ -33,10 +33,10 @@ def test_defaults_are_the_remora_fixes(tmp_path):
                                 "scatter": 1.0, "scatter_mask": True}
     assert job["hair_look"] == {"shading": "hair", "roughness": 0.55, "specular": 0.3, "scatter": 0.5}
     assert job["scatter_mask_m"] == [0.02, 0.05]
-    assert job["bind"] == {"method": "voxel_heat", "voxel_m": 0.006, "hip_release_cm": 20.0, "hip_release_take": 0.75,
-                           "layer_follow_mm": 20.0, "armhole_hold_cm": 4.0,      # not the rig's envelope fallback; the
-                           "limb_enclosure_cm": 15.0}                            # buttock, layer, armhole and
-    #                                                                              hand-on-coat fixes
+    assert job["bind"] == {"method": "voxel_heat", "voxel_m": 0.006, "hole_cap_ratio": 0.5,   # not the rig's envelope
+                           "hip_release_cm": 20.0, "hip_release_take": 0.75,       # fallback; holes capped; the
+                           "layer_follow_mm": 20.0, "armhole_hold_cm": 4.0,        # buttock, layer, armhole and
+                           "limb_enclosure_cm": 15.0}                              # hand-on-coat fixes
     assert job["arm_joints"] == "measured_shoulder"                 # elbow, wrist and shoulder found on the mesh
     assert job["hair_motion"]["enabled"] and job["hair_motion"]["sway_m"] == 0.035
     assert "Eye_Lashes" in job["rigid_head_materials"] and "teeth" in job["rigid_head_materials"]
@@ -114,6 +114,8 @@ def test_material_kinds(tmp_path):
     ({"bind": {"method": "rig", "armhole_hold_cm": 4}}, "use method voxel_heat"),
     ({"bind": {"limb_enclosure_cm": 40}}, "bind.limb_enclosure_cm"),
     ({"bind": {"method": "rig", "limb_enclosure_cm": 15}}, "use method voxel_heat"),
+    ({"bind": {"hole_cap_ratio": 2}}, "bind.hole_cap_ratio"),
+    ({"bind": {"method": "rig", "hole_cap_ratio": 0.5}}, "use method voxel_heat"),
     ({"arm_joints": "guessed"}, "arm_joints must be one of"),
     ({"unreal": {"glider_grip": "yes"}}, "glider_grip must be true or false"),
     ({"unreal": {"climb_reach": {}}}, "at least one of"),

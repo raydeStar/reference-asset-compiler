@@ -4431,3 +4431,22 @@ reported looked right, because it counted what it took, not what came back. Two 
 a vertex may not come back to it by any refill or smoothing (`weight_fill.refill`, tested without Blender), and a
 finger's weight stays only on a piece that also wraps the hand. When a bind pass removes weight, measure the result
 against the invariant (no weight beyond the bone's reach), not the pass's own counts.
+
+## 2026-12-19 - Measure a stand-in against what it stands for
+
+Two bind faults hid behind reports that looked healthy. The voxel stand-in lost Ennix's forearms: his hand skin is a
+tube open at the elbow and split by the export into 342 pieces at its UV seams, and a voxel remesh keeps only what a
+surface encloses. The skin then copied the coat's weights, and every bent elbow squeezed his forearms into strings,
+while the report said 100% heat coverage: it measured the stand-in against itself. And the layer pass, told that an
+ink outline is no layer, stopped its search at the first one; every piece of an inked character wears its own, so 95%
+of its searches ended there and it reported 275 vertices without complaint, and his shirt broke through his coat.
+Rules now: weld seams and cap holes before a remesh; report each material's distance to the stand-in
+(`stand_in_gaps`), not only the stand-in's own state; and when a rule leaves a material out, decide separately
+whether a search passes through it. A test fixture has to carry the export's real topology: with one seam the elbow
+was capped either way, and only a tube cut into pieces showed the weld matters.
+
+Once the search passed through ink it also reached inward from the insides of garments, so the pass now asks whether
+a cover lies outward of the vertex. Four measures of "outward" failed on Ennix before one held (distance from the
+bones, from the skin, each surface's own depth, surfaces crossed to open air), and one diagnostic misled: sorting the
+coat's normals by direction from the body's axis counted 135 "lining" vertices that were mostly coat surfaces lying
+correctly under his shirt's collar points. Classify a surface by the closed stand-in, not by a guessed centre.

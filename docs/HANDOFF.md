@@ -10657,3 +10657,39 @@ Left for the coat: in a long stride or a lunge his trousers come through the bac
 motion, not binding: chains with physics (the game's `Tools/CoatPhysics.py`, switched off for Character02 after it
 clipped) or coat motion baked into the clips (`clip_retarget.py`'s coat-follow, which Character02 ships). Not decided.
 The rig gate still fails only on the budget (137,012 triangles, outline shells; a decision for the artist).
+
+**attempt13 and attempt14** (`work/ennix-game-20261219/game/`, full runs). In attempt12's ChargedAttack the artist saw
+"string arms" and the jacket front with "mesh bleeding through". Both were the bind:
+
+- **String arms.** His hand-and-forearm skin is one tube, open at the elbow inside the rolled cuff and split by the
+  export into 342 pieces at its UV seams. A voxel remesh keeps only what a surface encloses, so the stand-in had no
+  forearm, and the hand was a loose piece the outer-surface step dropped: 90% of the hand skin lay more than 12 mm
+  from the stand-in (median 8.9 cm) and copied the coat's weights, half the upper arm's down the forearm, the wrist on
+  the thumb tip, nothing on the hand bone. Every bent elbow pinched the forearm to a string. The report said 100%
+  heat coverage: it measured the stand-in against itself. The bind now welds the stand-in's seams (0.1 mm) and caps
+  each open loop whose cap is at most half its piece's area (`bind.hole_cap_ratio`, default 0.5): 46 holes capped,
+  2 outlines left open (the insignia), 9 pieces dropped (779 before), the hand skin a median 0.9 mm from the stand-in.
+  The forearm rides the lower arm and its twist bones, the wrist half the hand, no thumb. A new report field,
+  `stand_in_gaps`, lists any material with over a quarter of its vertices more than two voxels from the stand-in.
+- **Shirt through the coat.** The layer pass stopped its search at the first ink outline, and every piece of an
+  inked character wears one a few millimetres out: 95% of the searches ended there, 275 vertices found a cover, and
+  the shirt kept its own weights under the coat's front panels. The search now passes through ink (1,943 covers
+  met), and a cover must lie outward of the vertex, two voxels past it shallower inside the stand-in than two voxels
+  behind the vertex, so a garment's inside does not take what lies within it (435 refused: the insides of his belt
+  and collar on his shirt, the buckle's back on the belt). Ennix: 1,508 covered (trousers 595, coat 311, shirt 281,
+  belt 163, collar 62).
+
+attempt13 had the caps and the ink pass-through; attempt14 adds the outward rule and matches the rebind (46 caps,
+1,508 covers, no stand-in gaps). In its ChargedAttack the forearms keep their shape and nothing comes through the
+coat (`work/ennix-rigfix-20261219/ba-a12-a14-attack.jpg`); the forearm skin rides lower arm and twist bones from
+elbow to wrist, the wrist 0.42 and 0.50 hand, no thumb, where attempt12's rode half the upper arm all the way down.
+The brown strap on his left coat edge is the paint noted above, there at rest too. Not yet seen by the artist.
+
+Tests: `tests/test_game_review_bind.py` gains an "open" figure built like his arms and chest (a forearm-and-hand
+tube cut into two pieces and open at the elbow inside a loose cuff, an inked shirt under a vest, a cape), with and
+without caps. Broken in place, each rule failed a test: no seam weld, ink stopping the search, a garment's inside
+taking what lies within, capping every loop. Four other measures of "outward" failed on Ennix (distance from the
+bones, from the skin, each surface's own depth, surfaces crossed to open air), and a diagnostic that sorted coat
+normals by direction from the body's axis counted 135 "lining" vertices that were mostly coat lying correctly under
+his shirt's collar points. Evidence: `work/ennix-rigfix-20261219/` (binds `bound-capfix`, `bound-both`,
+`bound-final`, `bound-pair`).

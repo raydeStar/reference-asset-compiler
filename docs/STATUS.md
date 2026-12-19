@@ -53,11 +53,14 @@ tried by him):
 - the vertex paint is kept and the ink stays dark;
 - `-FaceLive` drives the face from the webcam page in play mode, tongue camera included.
 
-The build is `work/ennix-game-20261219/game/attempt12` (recipe `game-review-v4.json`, a full run
+The build is `work/ennix-game-20261219/game/attempt14` (recipe `game-review-v4.json`, a full run
 on v4: rac5's jaw repair, paint-matched colours, game weight with ink shells). It has the new body
 rig: joints measured from inside the limbs, so a long coat is not read as legs or arms, and the
-limb pass keeps his hands and thumbs off the coat ([GAME_REVIEW.md](GAME_REVIEW.md)). Before and
-after: `work/ennix-rigfix-20261219/ba-a10-a12.jpg` and `motion-a11-a12.jpg`. The face pass finds
+limb pass keeps his hands and thumbs off the coat ([GAME_REVIEW.md](GAME_REVIEW.md)). The bind
+caps the stand-in's holes, so his forearms are no longer lost and pinched to strings, and the
+layer pass looks through ink outlines, so his shirt no longer comes through the coat. Before and
+after: `work/ennix-rigfix-20261219/ba-a10-a12.jpg`, `motion-a11-a12.jpg` and
+`ba-a12-a14-attack.jpg`. The face pass finds
 every morph the game drives, the smirk included. attempt07 (rac4, live face and tongue,
 `work/ennix-game-20261218`) is the last build the artist drove from the webcam. Not yet passed by
 the artist in the game.

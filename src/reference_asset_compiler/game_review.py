@@ -50,8 +50,8 @@ SKIN_LOOK = {"subsurface": True, "saturation": 0.82, "albedo": 0.92, "specular":
 HAIR_LOOK = {"shading": "hair", "roughness": 0.55, "specular": 0.3, "scatter": 0.5}
 """Unreal's hair shading along a flow map baked from the mesh. Mark picked it on Remora (2026-11-07) over the
 default-lit roughness 0.55 / specular 0.2, which read plastic; `"shading": "default"` in a look restores that."""
-BIND = {"method": "voxel_heat", "voxel_m": 0.006, "hip_release_cm": 20.0, "hip_release_take": 0.75,
-        "layer_follow_mm": 20.0, "armhole_hold_cm": 4.0, "limb_enclosure_cm": 15.0}
+BIND = {"method": "voxel_heat", "voxel_m": 0.006, "hole_cap_ratio": 0.5, "hip_release_cm": 20.0,
+        "hip_release_take": 0.75, "layer_follow_mm": 20.0, "armhole_hold_cm": 4.0, "limb_enclosure_cm": 15.0}
 """The landmark rig's own heat bind fails on a layered character and falls back to envelope capsules (Remora's
 arms split four ways, trousers and tunic flung out in every stride). voxel_heat rebinds on a watertight stand-in.
 The stand-in's heat then gives the buttock to the thigh and gives outfit layers a few millimetres apart slightly
@@ -64,9 +64,13 @@ limb_enclosure_cm keeps a forearm or hand from moving what it only touches in th
 resting on a coat into one surface, and Ennix's coat skirt and trousers swung out with his arms (2026-12-19). A
 garment keeps a forearm, hand or finger weight only where it wraps that bone (a sleeve within the distance, a cuff
 within 6 cm, a glove within 2 cm; a finger only on a garment that also wraps the hand), a weight taken away is not
-refilled back, and a hand keeps only its own arm's weights (0 = off)."""
-_VOXEL_ONLY = ("shoulder_release_cm", "hip_release_cm", "hip_release_take", "layer_follow_mm", "armhole_hold_cm",
-               "limb_enclosure_cm")
+refilled back, and a hand keeps only its own arm's weights (0 = off).
+hole_cap_ratio closes the stand-in's holes before the remesh, which keeps only what a surface encloses: Ennix's
+hand-and-forearm skin, a tube open at the elbow, was lost, and the skin copied the coat's weights (the forearms went
+to strings, 2026-12-19). Seams are welded, and an open loop is capped when its cap is at most this share of its
+piece's area (a limb's or sleeve's open end, not a patch's or a cape's outline; 0 = off)."""
+_VOXEL_ONLY = ("hole_cap_ratio", "shoulder_release_cm", "hip_release_cm", "hip_release_take", "layer_follow_mm",
+               "armhole_hold_cm", "limb_enclosure_cm")
 HAIR_MOTION = {"enabled": True, "sway_m": 0.035, "lift_m": 0.025, "free_from_m": 0.01, "free_at_m": 0.09}
 """Sway shapes on the loose hair in front of the ears (still within 1 cm of skin or scalp, free from 9 cm), which
 the review's play script drives with a spring from the head's acceleration."""
@@ -545,6 +549,8 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
             bind[key] = value
         elif key == "voxel_m":
             bind[key] = _number(value, "bind.voxel_m", 0.002, 0.02)
+        elif key == "hole_cap_ratio":           # the stand-in caps a hole up to this share of its piece (0 = off)
+            bind[key] = _number(value, "bind.hole_cap_ratio", 0, 1)
         elif key == "shoulder_release_cm":      # collarbone weight on the upper arm moves to the arm (0 = off)
             bind[key] = _number(value, "bind.shoulder_release_cm", 0, 10)
         elif key == "hip_release_cm":           # thigh weight on the buttock moves to the pelvis (0 = off)
@@ -562,8 +568,9 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
     if bind["method"] != "voxel_heat":
         asked = [key for key in _VOXEL_ONLY if key != "hip_release_take" and (recipe.get("bind") or {}).get(key)]
         if asked:
-            raise GameReviewError("bind.shoulder_release_cm, hip_release_cm, layer_follow_mm, armhole_hold_cm and "
-                                  "limb_enclosure_cm reshape the voxel_heat weights: use method voxel_heat")
+            raise GameReviewError("bind.hole_cap_ratio, shoulder_release_cm, hip_release_cm, layer_follow_mm, "
+                                  "armhole_hold_cm and limb_enclosure_cm reshape the voxel_heat weights: use method "
+                                  "voxel_heat")
         for key in _VOXEL_ONLY:      # the defaults are voxel_heat's; the rig's own weights are kept as they are
             bind.pop(key, None)
     motion = dict(HAIR_MOTION)

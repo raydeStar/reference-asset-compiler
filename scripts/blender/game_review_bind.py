@@ -5,8 +5,9 @@ blender -b <rigged.blend> --python game_review_bind.py -- <job.json> <out.blend>
 The landmark rig binds with Blender's heat weights, which fail on a character built of layers: a hair shell, eyes
 and mouth parts inside the head, an outfit over a body. Remora fell all the way back to envelope weights (capsules
 around each bone): the shoulders, arms and torso folded wrongly in every clip. Here the body and outfit (not hair,
-eyes or mouth, which ride the head in step 4) are voxel-remeshed into one closed surface, heat-weighted, and each
-vertex of the real mesh takes the weights of the nearest point on that surface. Layers that lie together therefore
+eyes or mouth, which ride the head in step 4) have their seams welded and their holes capped, are voxel-remeshed into
+one closed surface, heat-weighted, and each vertex of the real mesh takes the weights of the nearest point on that
+surface. Layers that lie together therefore
 move together: an outfit cannot swing through the body under it.
 
 Every other attribute of the mesh (shape keys, UVs, normals, materials) is untouched.
@@ -18,6 +19,7 @@ from pathlib import Path
 
 import bmesh
 import bpy
+from mathutils.bvhtree import BVHTree
 
 args = sys.argv[sys.argv.index('--') + 1:]
 job = json.loads(Path(args[0]).read_text(encoding='utf-8'))
@@ -51,6 +53,36 @@ doomed = [f for f in bm.faces if f.material_index in rigid]
 dropped = len(doomed)
 bmesh.ops.delete(bm, geom=doomed, context='FACES')
 bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
+# Close the holes first. The remesh keeps only what a surface encloses, and an open piece encloses nothing: Ennix's
+# hand-and-forearm skin is one tube, split at its UV seams and open at the elbow inside his rolled cuff, so the remesh
+# lost the forearm and left the hand a loose piece that the outer-surface step below threw away. The skin then copied
+# the weights of whatever lay nearest, the coat sleeve and skirt: half the upper arm's all down the forearm, the wrist
+# on the thumb tip and none on the hand bone, and every bent elbow squeezed the forearm into a string (2026-12-19).
+# Seams are welded, then each open loop is capped where it is a hole (its cap at most hole_cap_ratio of its piece's
+# area: the open end of a limb, a sleeve or a neck) and not a piece's outline (a patch, a cape), whose cap would
+# span the body.
+bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-4)       # an export splits the mesh at its UV seams
+cap_ratio = settings.get('hole_cap_ratio', 0.5)
+piece_of, piece_area = {}, {}
+for first in bm.faces:
+    if first in piece_of:
+        continue
+    piece_of[first], stack, area = first, [first], 0.0
+    while stack:
+        f = stack.pop()
+        area += f.calc_area()
+        for e in f.edges:
+            for g in e.link_faces:
+                if g not in piece_of:
+                    piece_of[g] = first
+                    stack.append(g)
+    piece_area[first] = area
+open_edges = [e for e in bm.edges if e.is_boundary]
+owner = {e: piece_of[e.link_faces[0]] for e in open_edges}
+caps = bmesh.ops.holes_fill(bm, edges=open_edges, sides=0)['faces'] if cap_ratio > 0 else []
+outlines = [f for f in caps if f.calc_area() > cap_ratio * piece_area[next(owner[e] for e in f.edges if e in owner)]]
+bmesh.ops.delete(bm, geom=outlines, context='FACES_ONLY')
+holes = {'open_edges': len(open_edges), 'capped': len(caps) - len(outlines), 'outlines_left_open': len(outlines)}
 bm.to_mesh(proxy.data)
 bm.free()
 bpy.ops.object.select_all(action='DESELECT')
@@ -88,6 +120,33 @@ bmesh.ops.delete(bm, geom=inner, context='VERTS')
 bm.to_mesh(proxy.data)
 bm.free()
 components = {'kept_vertices': len(parts[0]), 'dropped_parts': len(parts) - 1, 'dropped_vertices': len(inner)}
+# the stand-in's surface, the outside of body and outfit, kept for the passes below (the stand-in shares the body's
+# local space: same matrix, and the remesh works in local coordinates)
+envelope = BVHTree.FromPolygons([v.co.copy() for v in proxy.data.vertices],
+                                [tuple(f.vertices) for f in proxy.data.polygons])
+
+
+def stand_in_gaps():
+    """Materials with over a quarter of their vertices more than two voxels from the stand-in, and that share. A piece
+    the stand-in lost copies the weights of whatever lies nearest; the heat coverage below cannot see it, since it
+    measures the stand-in against itself (Ennix's hand skin: 90% of it, median 8.9 cm away, at 100% coverage)."""
+    unit = body.matrix_world.to_scale().x or 1.0
+    of = {}
+    for f in body.data.polygons:
+        for i in f.vertices:
+            of.setdefault(i, f.material_index)
+    far, count, limit = {}, {}, 2 * settings['voxel_m'] / unit
+    for v in body.data.vertices:
+        m = of.get(v.index)
+        if m is None or m in rigid:
+            continue
+        count[m] = count.get(m, 0) + 1
+        if envelope.find_nearest(v.co, limit)[0] is None:
+            far[m] = far.get(m, 0) + 1
+    return {mats[m]: round(n / count[m], 3) for m, n in sorted(far.items()) if n / count[m] > 0.25}
+
+
+gaps = stand_in_gaps()
 
 # heat weights on the stand-in, solved at 10x as Remora's accepted run was (weights do not depend on scale; the
 # scale alone did not cure the 0% failure, dropping the inner pockets above did)
@@ -108,7 +167,7 @@ bpy.context.view_layer.update()
 weighted = sum(1 for v in proxy.data.vertices if any(g.weight > 1e-5 for g in v.groups))
 coverage = weighted / max(1, len(proxy.data.vertices))
 report = {'voxel_m': settings['voxel_m'], 'rigid_faces_dropped': dropped, 'proxy_faces_after_remesh': faces_after_remesh,
-          'proxy_components': components,
+          'proxy_holes': holes, 'proxy_components': components, 'stand_in_gaps': gaps,
           'proxy_vertices': len(proxy.data.vertices), 'proxy_heat_coverage': round(coverage, 5)}
 assert coverage > 0.98, f'heat weights failed on the stand-in too: {report}'
 
@@ -654,8 +713,19 @@ def layer_follow(gap_m, passes=3):
     flap's lining) and stops at skin. Covered vertices keep up to eight influences: a blend of three cover vertices
     is often five or six bones, and trimming it to four put the marks straight back (V21). The reverse direction (the
     cover rides the layer beneath) left them too: a flap has far fewer vertices than what it covers. Skin, hair and
-    rigid head parts are left alone, and ink outlines are neither cover nor covered; mesh data other than weights is
-    not touched (the bmesh is read only)."""
+    rigid head parts are left alone, and ink outlines are neither cover nor covered: the search passes through them.
+    Every piece of an inked character wears its own outline a few millimetres out, and a search that stopped there
+    found a cover for 275 of Ennix's vertices (95% of every garment's searches met ink first), so his shirt rode its own
+    weights under the coat's front panels and broke through them whenever he raised his arms (2026-12-19). A cover
+    lies outward: two voxels past it is shallower inside the stand-in (the closed body-and-outfit volume) than two
+    voxels behind the vertex. A garment's inside faces into the body, and its search found what lies within: 435 of the
+    1,943 covers Ennix's search met, the insides of his belt and collar taking his shirt's weights and his buckle's back
+    the belt's, so one garment's two walls rode different bones; the rule keeps 1,211 of the 1,213 pairs whose surfaces
+    both face out. Distance from the bones failed where a torso layer rides an arm that hangs outside it, from the skin
+    where there is none under the clothes, the two surfaces' own depth where the open coat leaves the shirt the
+    outermost layer a centimetre away, and counting the surfaces a ray crosses to open air beside a hanging arm (it
+    refused 92 of the shirt's vertices under the coat).
+    Mesh data other than weights is not touched (the bmesh is read only)."""
     from mathutils.bvhtree import BVHTree
     from mathutils.interpolate import poly_3d_calc
     # an ink outline is no layer: it takes the weights of what it outlines later (game_review_finish), and as a cover
@@ -663,6 +733,8 @@ def layer_follow(gap_m, passes=3):
     garment = {i for i, m in enumerate(body.data.materials)
                if m and material_kind(m.name, job) is None and not is_hair(m.name, job)
                and 'ink outline' not in m.name.lower()}
+    ink = {i for i, m in enumerate(body.data.materials) if m and 'ink outline' in m.name.lower()}
+
     unit = body.matrix_world.to_scale().x or 1.0
     step, reach = 0.0008 / unit, gap_m / unit
     bm = bmesh.new()
@@ -687,32 +759,47 @@ def layer_follow(gap_m, passes=3):
     tree = BVHTree.FromBMesh(bm)
     worn = {v.index for f in bm.faces if f.material_index in garment for v in f.verts}
 
+    probe, out = 2 * settings['voxel_m'] / unit, {}
+
+    def depth(point):
+        """How far point lies inside the stand-in (negative outside it)."""
+        nearest, normal = envelope.find_nearest(point)[:2]
+        return (nearest - point).dot(normal)
+
+    def outward(v, hit):
+        """Past the cover is shallower inside the stand-in than behind the vertex."""
+        if v.index not in out:
+            out[v.index] = depth(hit + v.normal * probe) < depth(v.co - v.normal * probe)
+        return out[v.index]
+
     def cover(v):
         origin, left = v.co + v.normal * step, reach
-        for _ in range(8):
+        for _ in range(12):
             hit, normal, index, dist = tree.ray_cast(origin, v.normal, left)
             if hit is None:
                 return None
             f = bm.faces[index]
-            if f.material_index not in garment:
+            if f.material_index not in garment and f.material_index not in ink:
                 return None
             facing = normal.dot(v.normal)
-            if (part[f.verts[0].index] != part[v.index] and facing > 0.2) or facing > 0.5:
+            if f.material_index in garment and (
+                    (part[f.verts[0].index] != part[v.index] and facing > 0.2) or facing > 0.5):
                 return f, hit
             origin, left = hit + v.normal * step, left - dist - step
             if left <= 0:
                 return None
         return None
 
+    material_of = {v.index: f.material_index for f in bm.faces for v in f.verts}
     changed = 0
     for _ in range(passes):
         snap = [{g.group: g.weight for g in v.groups} for v in body.data.vertices]
-        changed = 0
+        changed, by_material = 0, {}
         for v in bm.verts:
             if v.index not in worn:
                 continue
             found = cover(v)
-            if not found:
+            if not found or not outward(v, found[1]):
                 continue
             f, hit = found
             mixed = {}
@@ -725,12 +812,14 @@ def layer_follow(gap_m, passes=3):
                 elif g.index in snap[v.index]:
                     g.remove([v.index])
             changed += 1
+            name = body.data.materials[material_of[v.index]].name
+            by_material[name] = by_material.get(name, 0) + 1
     bm.free()
     bpy.ops.object.vertex_group_limit_total(group_select_mode='ALL', limit=8)
     bpy.ops.object.vertex_group_normalize_all(group_select_mode='ALL', lock_active=False)
     most = max(sum(1 for g in v.groups if g.weight > 0) for v in body.data.vertices)
-    return {'gap_mm': round(gap_m * 1000, 1), 'passes': passes, 'vertices': changed, 'connected_parts': parts,
-            'influence_cap': 8, 'most_influences': most}
+    return {'gap_mm': round(gap_m * 1000, 1), 'passes': passes, 'vertices': changed, 'by_material': by_material,
+            'connected_parts': parts, 'influence_cap': 8, 'most_influences': most}
 
 
 if settings.get('layer_follow_mm', 0) > 0:

@@ -16,12 +16,14 @@ crash, never kill GPU processes) apply to every task below.
 
 ### Ennix in the game (2026-12-19)
 
-The game review's build `work/ennix-game-20261219/game/attempt12` has his body rig measured from inside the limbs and
-his hands kept off the coat ([GAME_REVIEW.md](GAME_REVIEW.md)). These remain:
+The game review's build `work/ennix-game-20261219/game/attempt14` has his body rig measured from inside the limbs,
+his hands kept off the coat, his forearms kept in the stand-in and his shirt under the coat
+([GAME_REVIEW.md](GAME_REVIEW.md)). These remain:
 
 - **The artist's pass on hands and coat.** Play it (`run_game_review.ps1 -Recipe work/ennix-game-20261219/game-review-v4.json -OutputDirectory <a new
-  attempt> -ReuseFrom <attempt12> -Play`) and judge the
-  hands, the coat in attack and the Aether powers, and the idle. Accept: the artist's word; record it in HANDOFF.
+  attempt> -ReuseFrom <attempt14> -Play`) and judge the
+  hands, the forearms, the coat in attack and the Aether powers, and the idle. Accept: the artist's word; record it in
+  HANDOFF.
 - **Coat motion.** In long strides and lunges the trousers come through the back of the skirt
   (`work/ennix-rigfix-20261219/brown-patch.jpg`): the skirt is skinned to the hips. Either chains with physics (the
   game's `Tools/CoatPhysics.py`, an AnimDynamics post-process AnimBP; switched off for Character02 after it clipped)
