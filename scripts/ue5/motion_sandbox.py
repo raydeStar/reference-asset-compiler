@@ -17,11 +17,16 @@ RACMotionPlaytest game mode, the cook includes that map, and the window never ca
 or locks the mouse. It writes Config/DefaultEngine.ini and Config/DefaultInput.ini, so
 it refuses either if this tool did not write it.
 
+--check-plugin compares the sandbox's plugin copy with this checkout's, ignoring build
+output and line endings, and prints both digests; it exits 3 when they differ, so a build
+or cook is never run from a stale copy.
+
 Nothing here starts the editor or renders.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import shutil
 import sys
@@ -157,12 +162,39 @@ def prepare(folder: Path, playtest: bool = False) -> dict:
     return {'project': project.name, 'modules': [name], 'plugins': list(plugins), 'playtest': playtest}
 
 
+def plugin_digest(folder: Path) -> str:
+    """One digest of a RACMotion plugin tree: every file but build output and the copy marker, by
+    relative path, with CRLF read as LF (a Git checkout and a copy may differ only in that)."""
+    digest = hashlib.sha256()
+    files = sorted(path for path in folder.rglob('*') if path.is_file() and path.name != COPY_MARKER
+                   and not {'Binaries', 'Intermediate'} & set(path.relative_to(folder).parts))
+    for path in files:
+        digest.update(path.relative_to(folder).as_posix().encode('utf-8') + b'\0')
+        digest.update(path.read_bytes().replace(b'\r\n', b'\n') + b'\0')
+    return digest.hexdigest()
+
+
+def check_plugin(folder: Path) -> dict:
+    folder, _ = sandbox(folder)
+    copy = folder / 'Plugins' / 'RACMotion'
+    if not (copy / COPY_MARKER).is_file():
+        raise SandboxRefused('the sandbox has no RACMotion copy made by this tool; prepare it first')
+    checkout, copied = plugin_digest(PLUGIN), plugin_digest(copy)
+    return {'checkout_sha256': checkout, 'sandbox_sha256': copied, 'same': checkout == copied}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('sandbox', type=Path)
     parser.add_argument('--playtest', action='store_true', help='make the cooked game the motion playtest')
+    parser.add_argument('--check-plugin', action='store_true',
+                        help="compare the sandbox's plugin copy with this checkout's; change nothing")
     args = parser.parse_args(argv)
     try:
+        if args.check_plugin:
+            result = check_plugin(args.sandbox)
+            print(json.dumps(result))
+            return 0 if result['same'] else 3
         print(json.dumps(prepare(args.sandbox, args.playtest), indent=1))
     except SandboxRefused as error:
         print(f'refused: {error}', file=sys.stderr)

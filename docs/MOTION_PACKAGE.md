@@ -299,7 +299,10 @@ the newest revision with a contact), `-RACPlaytestScenarios=<a,b>`,
    `-run=pythonscript` (a commandlet places nothing). A failed run removes the map it made.
 4. `scripts/cook_motion_playtest.ps1 -Project <uproject> -MapReceipt <map receipt>
    -Archive <fresh folder>` runs BuildCookRun (Development, Win64, staged, pak) and
-   writes `<archive>.cook.json` naming the game executable. It does not launch it.
+   writes `<archive>.cook.json` naming the game executable, the plugin digest and the
+   checkout's revision. It refuses a sandbox whose `Plugins/RACMotion` copy is not this
+   checkout's (`motion_sandbox.py <sandbox> --check-plugin`), so a cooked game is never
+   built from stale code. It does not launch the game.
 5. `scripts/run_motion_playtest.ps1 -Archive <archive> -Output <fresh folder> -Package
    <zip>, <zip>` launches the game once per rate (30, 60, 120 Hz), one at a time,
    windowed, with an Unreal Insights trace (`-trace=cpu,gpu,frame,bookmark,log

@@ -48,6 +48,26 @@ $staging = "$archivePath-staging"
 if (Test-Path -LiteralPath $staging) { throw "Staging folder exists: $staging. Choose a fresh archive." }
 
 $compilerPython = & (Join-Path $PSScriptRoot 'resolve_python.ps1') -Python $CompilerPython
+# Never cook a stale plugin copy: the game must be built from this checkout's RACMotion.
+$previous = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try {
+    $pluginCheck = (& $compilerPython (Join-Path $PSScriptRoot 'ue5\motion_sandbox.py') $sandbox --check-plugin 2>&1 | Select-Object -Last 1)
+    $pluginCode = $LASTEXITCODE
+} finally {
+    $ErrorActionPreference = $previous
+}
+if ($pluginCode -ne 0) {
+    throw "The sandbox's RACMotion copy is not this checkout's ($pluginCheck). Run scripts/ue5/motion_sandbox.py <sandbox> --playtest and build the editor again."
+}
+$plugin = "$pluginCheck" | ConvertFrom-Json
+$repo = Split-Path -Parent $PSScriptRoot
+$revision = $null
+$dirty = $null
+if (Get-Command git -ErrorAction SilentlyContinue) {
+    $revision = (& git -C $repo rev-parse HEAD 2>$null | Select-Object -First 1)
+    $dirty = [bool](& git -C $repo status --porcelain -- integrations/unreal/RACMotion 2>$null)
+}
 $unrealCmd = (& $compilerPython (Join-Path $PSScriptRoot 'rac_env.py') --unreal-cmd) | Select-Object -Last 1
 if ($LASTEXITCODE -ne 0 -or -not $unrealCmd) { throw 'UnrealEditor-Cmd.exe could not be resolved; set RAC_UNREAL_CMD.' }
 # <Engine>/Binaries/Win64/UnrealEditor-Cmd.exe -> <Engine>/Build/BatchFiles/RunUAT.bat
@@ -93,6 +113,9 @@ $summary = [ordered]@{
     platform = 'Win64'
     archive = $archivePath
     executable = $exe
+    plugin_sha256 = $plugin.sandbox_sha256
+    checkout_revision = $revision
+    checkout_plugin_dirty = $dirty
     bytes = $bytes
     log = $log
     started_utc = $started.ToString('o')

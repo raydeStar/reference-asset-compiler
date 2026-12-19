@@ -527,6 +527,9 @@ def test_the_cook_wrapper_stages_the_game_offline_and_logs_utf8(tmp_path):
     (project.parent / 'Config').mkdir()
     (project.parent / 'Config' / 'DefaultEngine.ini').write_text(
         'GlobalDefaultGameMode=/Script/RACMotionPlaytest.RACMotionPlaytestGameMode\n', encoding='utf-8')
+    copy = project.parent / 'Plugins' / 'RACMotion'
+    shutil.copytree(sandbox_tool.PLUGIN, copy, ignore=shutil.ignore_patterns('Binaries', 'Intermediate'))
+    (copy / sandbox_tool.COPY_MARKER).write_text('{}', encoding='utf-8')
     map_receipt = tmp_path / 'map.json'
     map_receipt.write_text(json.dumps({'saved': True, 'map': '/Game/RACMotionPlaytest/Playtest'}), encoding='utf-8')
     archive = tmp_path / 'cook' / 'playtest'
@@ -549,8 +552,16 @@ def test_the_cook_wrapper_stages_the_game_offline_and_logs_utf8(tmp_path):
     assert 'stand-in uat NO_PROXY=localhost,127.0.0.1,::1,[::1]' in text
     receipt = json.loads(Path(f'{archive}.cook.json').read_text(encoding='utf-8'))
     assert receipt['configuration'] == 'Development' and receipt['executable'].endswith('Sandbox.exe')
+    assert receipt['plugin_sha256'] == sandbox_tool.plugin_digest(sandbox_tool.PLUGIN)
     again = cook()
     assert again.returncode != 0 and 'Archive exists' in again.stdout + again.stderr
+    # A copy that is not this checkout's is refused before anything is built.
+    header = copy / 'Source' / 'RACMotionPlaytest' / 'Public' / 'RACMotionPlaytestDirector.h'
+    header.write_bytes(header.read_bytes() + b'// stale\n')
+    archive = tmp_path / 'cook' / 'second'
+    stale = cook()
+    assert stale.returncode != 0 and 'is not this checkout' in stale.stdout + stale.stderr
+    assert not Path(f'{archive}.cook.log').exists() and not archive.exists()
 
 
 def test_a_csv_profile_without_frame_times_is_a_problem_not_a_pass(played):
@@ -560,3 +571,24 @@ def test_a_csv_profile_without_frame_times_is_a_problem_not_a_pass(played):
     receipt, _ = playtest.build_receipt(runs, [package_root])
     rate = receipt['rates'][0]
     assert not rate['passed'] and 'the CSV profile holds no frame times' in rate['problems']
+
+
+def test_the_plugin_check_ignores_build_output_and_line_endings_but_not_content(tmp_path):
+    folder = tmp_path / 'Sandbox'
+    folder.mkdir()
+    (folder / 'rac-sandbox.json').write_text(json.dumps({'schema': sandbox_tool.MARKER_SCHEMA}), encoding='utf-8')
+    (folder / 'Sandbox.uproject').write_text('{}', encoding='utf-8')
+    with pytest.raises(sandbox_tool.SandboxRefused, match='no RACMotion copy'):
+        sandbox_tool.check_plugin(folder)
+    copy = folder / 'Plugins' / 'RACMotion'
+    shutil.copytree(sandbox_tool.PLUGIN, copy, ignore=shutil.ignore_patterns('Binaries', 'Intermediate'))
+    (copy / sandbox_tool.COPY_MARKER).write_text('{}', encoding='utf-8')
+    (copy / 'Binaries').mkdir()
+    (copy / 'Binaries' / 'module.dll').write_bytes(b'built')
+    source = copy / 'Source' / 'RACMotionPlaytest' / 'Private' / 'RACMotionPlaytestModule.cpp'
+    source.write_bytes(source.read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n'))
+    assert sandbox_tool.check_plugin(folder)['same']
+    assert sandbox_tool.main([str(folder), '--check-plugin']) == 0
+    source.write_bytes(source.read_bytes() + b'// edited\r\n')
+    assert not sandbox_tool.check_plugin(folder)['same']
+    assert sandbox_tool.main([str(folder), '--check-plugin']) == 3
