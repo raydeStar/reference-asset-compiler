@@ -51,6 +51,7 @@ from render_turnaround import (  # noqa: E402
     place_camera,
     setup_world,
 )
+from single_sided import cull_back_faces, single_sided  # noqa: E402
 
 SCHEMA = "reference-asset-compiler.appearance-views.v1"
 PASSES = ("beauty", "albedo")
@@ -170,6 +171,8 @@ def main() -> int:
     view.look = profile["look"]
     view.exposure = profile["exposure"]
     normalize_pbr_inputs(meshes)
+    # Cycles draws both sides of every face; the game skips single-sided back faces (an ink hull's near side).
+    culled = sorted(cull_back_faces(single_sided({slot.material for obj in meshes for slot in obj.material_slots})))
 
     out_dir.mkdir(parents=True, exist_ok=True)
     files = []
@@ -194,6 +197,7 @@ def main() -> int:
         "framing_borrowed": args.framing is not None,
         "display": dict(profile),
         "device": device,
+        "back_faces_culled": culled,
         "passes": list(PASSES),
         "views": files,
         "seconds": round(time.monotonic() - started, 1),

@@ -4268,11 +4268,185 @@ toward that eye's own lid colour, fixed it and kept the lash line.
 ### 2026-12-18 - The webcam tracker has no tongue
 
 MediaPipe Face Landmarker's blendshapes carry no usable tongue signal, so the rig's five tongue
-controls never moved. The page drives tongue_out from a held T key. A tongue needs another
-tracker or authored animation.
+controls never moved. The page drives the tongue from a held T key or an on-screen button that
+lights while held, so a key lost to another window is visible. tongue_out alone at 1 with the
+jaw at 0.45 barely cleared the lower teeth and read as an open mouth from the front. Out 1.3
+plus tongue_down 0.4 with the jaw at 0.5 reads as a tongue from the front and the side. A
+tracked tongue needs another tracker or authored animation.
 
 ### 2026-12-18 - Serve module pages with explicit types
 
 Python's http.server on Windows serves .mjs from the registry's MIME map as text/plain, and
 browsers refuse the module. rac face-live sets explicit types (.mjs, .wasm, .glb, .task) and
 serves only the page, its two pinned libraries, the rig and the model.
+
+### 2026-12-18 - In Unreal, bridge names and a small depth offset, not a stencil
+
+The game's face component drives MakeHuman morph names; a face rig carries OpenXR controls. The
+game review adds each MakeHuman name the component uses as a mix of OpenXR controls at export,
+so tuning a mix reuses the rig steps. The mixes were tuned to Remora's MakeHuman peak motion. A
+first table made mouth-compression 2.5 mm against her 9.2 and mouth-corner-puller 16.8 against
+13.4. The tuned table lands at 70-100% of hers on every name. Nostril flare has no OpenXR
+control and stays unset.
+
+The page's stencil (teeth drawn only over the mouth bag) has no equivalent on one skeletal mesh
+in Unreal, so the teeth take a pixel depth offset. Measured on Ennix over the mouth poses from
+the front and both three-quarters:
+- Front-view pokes stay under 1.3 mm.
+- The bag sits within 2 mm behind 3-6% of the teeth, and within 5 mm behind 9-14%.
+- Eyes have their socket under 1 mm behind 9% of the eye.
+
+The teeth take 2 mm, the eyes none, and the tongue none, since it is meant to come out over the
+lips. Wide smiles with the jaw open put the upper canines 7-18 mm through the lip corners from
+three-quarter views; no offset reaches that without the bag swallowing the teeth. That needs a
+corrective teeth shape on those combinations, not a bigger offset.
+
+Unreal reads only the first FBX colour layer, which the road uses for the scatter mask. The
+export copies the rig's painted mouth colour into it on the teeth and tongue.
+
+Slot names from a face rig carry `|`, brackets and spaces. Windows refuses `|` in a texture
+file name, and the first export failed there, so texture files take a safe name while
+textures.json keeps the slot name.
+
+The same one-layer limit was dropping more than the mouth. Blender's glTF importer multiplies
+the base colour by COLOR_0. Ennix's skin carries K's painted planes there (down to 0.31 on the
+throat), and three hair-card materials take their whole colour from it. The export had kept only
+the texture, or Blender's default 0.8 grey. The export now bakes texture x colour into a copy of
+the texture (10 s for Ennix's 3072 skin, 625 of 5.65M texels overlapped). Colour alone becomes
+the material's base factor. The glTF unlit outline had no Principled BSDF and was skipped
+outright, which would have left a grey shell in Unreal; it is now exported as an unlit entry.
+
+The first in-game face pass then showed four more things:
+- **No expression moved.** Since 2026-12-11 the game's face component drives the installed hero
+  head's names, `Blink`, `Speak` and `Ennix signature smirk`, not MakeHuman's. The bridge now
+  carries both conventions. The smirk is a face rig's rest, baked out by `bake_morphs`, so it
+  is reported missing rather than faked. The game treats a mesh with all three names as its own
+  fitted hero and restyles named materials, so the bridge must not add the smirk name without
+  meaning it.
+- **The teeth and tongue rendered white.** The material multiplied base by
+  `VertexColor` 'RGB', but VertexColor's outputs are unnamed, so the link returned False and the
+  input stayed 1. Every link in the import now raises on False.
+- **The ink outline was pale lilac.** It was unlit emissive, so the tomb's exposure and warm
+  white balance lifted its dark brown. It is now a lit surface with no specular, which stays
+  dark ink under any light.
+- **Close-ups were not close.** The character's tick now reframes the boom every frame, so play
+  mode's face close-ups (the line, the webcam) pause the actor tick while they last, as closeups
+  always did.
+
+### 2026-12-18 - The tongue from GNM's landmark uncertainty
+
+Mark saw tongue-out face tracking everywhere after Google released GNM Prediction. MediaPipe still
+has none, but GNM's GLR landmark model puts 30 of its 729 points on the tongue tip. Where those
+points sit was not enough: below the lower lip's inner edge caught a straight tongue in three of
+GNM's four sample clips but missed a tongue lying on the lip and every sideways lick (AUC 0.72).
+GLR's own uncertainty on the tip points separated tongue out from tongue in at AUC 0.997 on all
+four clips, closed, smiling, puckered and wide-open mouths included. Out is counted from that
+sigma against a running baseline; where the points sit gives only the side. The large GLR model
+followed side licks no better and took 3.2 s a frame on the CPU, so the 33 MB edge model runs
+in face-live's GNM worker. GNM's OpenXR mapper also has a tongue step, but it needs GNM's fitted
+expression, which needs the large regressor or the fitter: not live on a CPU.
+
+Two things cost speed. LiteRT's default thread count ran 130 ms a crop on the 14900K, against
+40 ms on 4 threads, and its GPU path did not load (dxcompiler.dll). Then the browser's canvas
+JPEG encoder took a second a crop while the face tracker kept the page busy (toBlob and
+OffscreenCanvas alike), so crops go to 127.0.0.1 as raw RGB (2-3 ms to capture).
+
+Once tracked, the old held-key mix looked weak: out 1.3 and down 0.4 stopped well short of a
+real tongue-out, and the tongue was painted for the inside of the mouth (dark by 14 mm back), so
+what came out was liver-dark. The pose is now out 1.7 and down 0.6, and the rig keeps the
+tongue's colour over its front 14 mm, darkening by 34 mm (rac4). A brighter base made the
+tongue glow inside a talking mouth, so the colour stops short of that.
+
+### 2026-12-19 - Reduce a finished character part by part, not as one mesh
+
+A finished character is many parts with different needs: a face with 69 morphs and hand-placed UV seams, garments
+whose paint can be re-baked, card hair whose anisotropy maps need its own UVs. `rac game-weight` gives each part its
+own goal and route. MeshLab with every seam point locked keeps the face's vertices, so its morphs, UVs and colours are
+read back exactly (the non-inclusive vertex-to-face selection let 123 of 355 seam points move; the inclusive one
+holds them all). Garments that cannot meet the budget with seams locked (Ennix's coat stopped at 45,408 triangles)
+collapse freely and are re-baked from the dense part onto a fresh atlas. Hair goes to Blender's seam-delimited
+collapse, whose UVs are then held to the part's own range: on curved cards the interpolated UV landed past the
+island (u 1.0085) and sampled the far side of the atlas.
+
+### 2026-12-19 - An ink shell follows the surface it outlines
+
+An inverted-hull outline is its own mesh a few millimetres out. The bind weighted it as its own surface and the
+finish step then rewrote the neck's weights under it, and the face rig's shape keys moved the skin but not the shell.
+When Ennix turned his head, throat and shell parted and the shell's near side came through as a black wedge under the
+jaw. Each shell vertex now takes the weights and shape-key deltas of the nearest point that is not ink. Renders must
+also clear single-sided back faces as the game does; Cycles ignores the material flag, and without it the shell's
+near side covers the whole character.
+
+### 2026-12-19 - A line traced in one view is defined only where it was traced
+
+Ennix K's neck rules read "below the jaw" from G's jaw line, traced on the artwork's front view as a height per angle
+round the neck, -1.35 to 1.27 rad. `np.interp` holds its end values, so past those angles the side and back of the
+neck counted as under the jaw, and the neck half-tone and the jaw's shadow ran straight back to the nape at 1.57 m.
+From any angle that showed the side the jaw read as broken; the artist saw it as a busted chin and jaw on the left.
+Front-view checks could not show it. Past its ends the line now rises to the ear and the jaw's shadow thins to nothing
+at the jaw angle. Check painted rules unlit from the side as well as the front, and treat any interpolated feature
+line as undefined outside its samples.
+
+### 2026-12-19 - Garment colours come from the authority, measured
+
+Ennix's painted look lifted every texture's chroma by 1.3. That turned the turnaround's slate coat into a saturated
+navy, and the garments stayed darker than the artwork (coat linear luminance 0.035 against 0.043). `rac paint-match`
+reads each garment's colour from swatches on the authority image and grades its texture to match. Lightness moves by
+a power curve, so painted contrast keeps its order. Colour shifts only near the material's own colour, so copper
+edging and teal patches keep their hue. All eight garments landed within dE 0.5 of the artwork. Swatches avoid
+patches, seams and buttons, and the median is taken between the 10th and 90th lightness percentiles. A material
+tinted by vertex colour or a base-colour factor is refused, because grading its texture alone would miss what it
+shows. Off-colour detail that the authority lacks (cyan stitching across Ennix's coat) is not this stage's job.
+
+### 2026-12-19 - Measure a limb from inside it
+
+The landmark step sliced the point cloud and took each slice's middle. On Ennix's knee-length coat, with its closed
+back, flared skirt and hands resting against it, that read the coat as body. The crotch was found at the back vent,
+27 cm low. The legs ran down the skirt 22 cm out from the middle. The left elbow was placed 6 cm outside the forearm,
+and a puffy sleeve's bend was taken for the right elbow, two-thirds of the way to the wrist. In game he bent
+mid-thigh, mid-shin and mid-forearm, and much of what read as poor animation was this. Rays cast out from a point
+inside a limb meet the limb's own surface first. A ray counts only where it leaves through a surface facing away, and
+it passes through surfaces facing it, so a gap between a hand and a coat is not a limb. The crotch is the first surface
+above the floor between the legs, and the legs and a merged arm are followed from inside. An elbow must fit two lines
+well and lie where an elbow can be. Before blaming a character's animation, check its joints against its body.
+
+### 2026-12-19 - A voxel stand-in welds what touches
+
+The bind's voxel stand-in closes gaps under 6 mm. Ennix's hands rest on his coat skirt, so hand and skirt became one
+surface and the heat weights flowed both ways: the skirt and trousers followed the hands and the hands followed the
+thighs. A later pass made it worse, because layer-follow treated the hands' ink outlines and nails as garment layers
+and copied their thumb weights onto the cloth beneath. Now the last pass keeps a forearm, hand or finger weight only
+on what wraps that bone within a sleeve's, cuff's or glove's reach, and a hand moves only with its arm. Ink outlines
+are no longer layers. A first-surface rule was dropped: it changed nothing on Ennix and would free a flap sewn on a
+sleeve. Make the test fixture reproduce the fault without the fix (here the skirt followed the hands at up to 100%)
+before trusting that the fix removes it.
+
+## 2026-12-19 - A refill must not bring back what a pass took away
+
+The limb pass took the hands' weight off Ennix's coat, then refilled and smoothed the vertices it had changed from
+their neighbours. 27 coat vertices folded round his thumb tip had kept the thumb's weight by the wrap rule, and the
+refill and 40 smoothing passes carried it to 1,490 more across the coat's back, up to 30 cm from the thumb; in the
+game the back panel swung through his body with his left arm (the artist saw it first). Every count the pass
+reported looked right, because it counted what it took, not what came back. Two rules now: a weight a pass takes from
+a vertex may not come back to it by any refill or smoothing (`weight_fill.refill`, tested without Blender), and a
+finger's weight stays only on a piece that also wraps the hand. When a bind pass removes weight, measure the result
+against the invariant (no weight beyond the bone's reach), not the pass's own counts.
+
+## 2026-12-19 - Measure a stand-in against what it stands for
+
+Two bind faults hid behind reports that looked healthy. The voxel stand-in lost Ennix's forearms: his hand skin is a
+tube open at the elbow and split by the export into 342 pieces at its UV seams, and a voxel remesh keeps only what a
+surface encloses. The skin then copied the coat's weights, and every bent elbow squeezed his forearms into strings,
+while the report said 100% heat coverage: it measured the stand-in against itself. And the layer pass, told that an
+ink outline is no layer, stopped its search at the first one; every piece of an inked character wears its own, so 95%
+of its searches ended there and it reported 275 vertices without complaint, and his shirt broke through his coat.
+Rules now: weld seams and cap holes before a remesh; report each material's distance to the stand-in
+(`stand_in_gaps`), not only the stand-in's own state; and when a rule leaves a material out, decide separately
+whether a search passes through it. A test fixture has to carry the export's real topology: with one seam the elbow
+was capped either way, and only a tube cut into pieces showed the weld matters.
+
+Once the search passed through ink it also reached inward from the insides of garments, so the pass now asks whether
+a cover lies outward of the vertex. Four measures of "outward" failed on Ennix before one held (distance from the
+bones, from the skin, each surface's own depth, surfaces crossed to open air), and one diagnostic misled: sorting the
+coat's normals by direction from the body's axis counted 135 "lining" vertices that were mostly coat surfaces lying
+correctly under his shirt's collar points. Classify a surface by the closed stand-in, not by a guessed centre.

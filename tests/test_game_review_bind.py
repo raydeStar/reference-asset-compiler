@@ -1,0 +1,331 @@
+"""Optional real-Blender check: the game review's voxel-heat bind and its limb pass (game_review_bind.py).
+
+Ennix (2026-12-19) wears a knee-length coat with his hands resting on its skirt. The bind's voxel stand-in welded
+each hand to the skirt, so the heat weights flowed both ways: the skirt and trousers took weight from the hands and
+forearms, the hands took weight from the thighs, and every stride swung the coat out with the arms. The fixture is a
+small figure built the same way: a coat hanging from a waistband, sleeves from the upper arms over the elbows, and
+hands that touch the skirt. The bind runs once with the limb pass and once without it, so the test also shows the fixture
+reproduces the fault.
+
+The left thumb is pressed into the skirt, with a fold of the skirt round its tip, one piece with the skirt (Ennix,
+attempt11: the fold kept the thumb's weight and the refill spread it over the coat's back).
+
+A second figure is built as Ennix's arms and chest are: each forearm and hand is one skin tube, cut lengthwise into two pieces at
+its UV seams (unwelded, as an export leaves them: Ennix's hand skin is 342 pieces before welding) and open at the elbow
+inside a loose rolled cuff, and a single-layer cape patch hangs behind the torso. A shirt wears an ink outline under a
+vest (every piece of Ennix wears one, and the layer search stopped at it: his shirt broke through the coat's front). The remesh lost the open tubes,
+and the skin copied the weights of the sleeve and skirt beside it (attempt12: half the upper arm's all down the
+forearm, the wrist on the thumb tip, and every bent elbow squeezed the forearm into a string).
+"""
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+BLENDER = os.environ.get('RAC_BLENDER')
+pytestmark = pytest.mark.skipif(not BLENDER, reason='Set RAC_BLENDER for real Blender checks')
+
+MAKE = r'''
+import bpy, math, sys
+import numpy as np
+from mathutils import Vector
+out = sys.argv[sys.argv.index('--') + 1]
+variant = sys.argv[sys.argv.index('--') + 2]
+bpy.ops.wm.read_factory_settings(use_empty=True)
+verts, faces, mats = [], [], []
+MATERIALS = ['Body skin', 'Hand skin', 'Coat', 'Cape', 'Shirt', 'Vest', 'Comic ink outline']
+
+
+def frame(axis):
+    axis = axis / np.linalg.norm(axis)
+    u = np.cross(axis, [0, 1, 0] if abs(axis[1]) < 0.9 else [1, 0, 0])
+    u /= np.linalg.norm(u)
+    return axis, u, np.cross(axis, u)
+
+
+def ring(centre, u, v, r, around):
+    return [tuple(centre + r * (math.cos(2 * math.pi * k / around) * u + math.sin(2 * math.pi * k / around) * v))
+            for k in range(around)]
+
+
+def tube(start, end, r, material, around=16, step=0.02, inward=False, caps=True, open_start=False, islands=1):
+    """A closed cylinder (its normals outward, or inward for a shell's inner wall). open_start leaves the start end
+    open; islands > 1 cuts it lengthwise into that many pieces, as an export splits a mesh at its UV seams (coincident,
+    unwelded vertices along each cut)."""
+    start, end = np.array(start, float), np.array(end, float)
+    axis, u, v = frame(end - start)
+    rings = max(2, int(np.linalg.norm(end - start) / step) + 1)
+    first_vertex = len(verts)
+    span = around // islands
+    n = around if islands == 1 else span + 1                      # vertices in each ring of one piece
+    for j in range(islands):
+        base = len(verts)
+        for i in range(rings):
+            points = ring(start + (end - start) * i / (rings - 1), u, v, r, around)
+            verts.extend(points if islands == 1 else [points[(j * span + k) % around] for k in range(n)])
+        for i in range(rings - 1):
+            for k in range(around if islands == 1 else span):
+                a, b = base + i * n + k, base + i * n + (k + 1) % n
+                quad = (a, b, b + n, a + n)
+                faces.append(quad[::-1] if inward else quad)
+                mats.append(material)
+        if caps:
+            ends = ((start, base, True), (end, base + (rings - 1) * n, False))
+            for centre, first, flip in ends[1:] if open_start else ends:
+                c = len(verts)
+                verts.append(tuple(centre))
+                for k in range(around if islands == 1 else span):
+                    tri = (c, first + k, first + (k + 1) % n)
+                    faces.append(tri[::-1] if flip else tri)
+                    mats.append(material)
+    return first_vertex
+
+
+def shell(start, end, r_in, r_out, material, around=32):
+    """A garment of some thickness: outer and inner walls joined at both ends. Returns its outer wall's vertices."""
+    outer = tube(start, end, r_out, material, around, caps=False)
+    inner = tube(start, end, r_in, material, around, inward=True, caps=False)
+    rings = (len(verts) - inner) // around
+    for o, i, flip in ((outer, inner, False), (outer + (rings - 1) * around, inner + (rings - 1) * around, True)):
+        for k in range(around):
+            quad = (o + k, i + k, i + (k + 1) % around, o + (k + 1) % around)
+            faces.append(quad[::-1] if flip else quad)
+            mats.append(material)
+    return outer, inner
+
+
+tube((0, 0, 0.85), (0, 0, 1.45), 0.15, 0)                         # torso
+tube((0, 0, 1.45), (0, 0, 1.78), 0.09, 0)                         # head
+skirt_outer, skirt_inner = shell((0, 0, 0.50), (0, 0, 0.95), 0.235, 0.25, 2)   # coat skirt round the legs
+shell((0, 0, 0.93), (0, 0, 0.95), 0.15, 0.25, 2)                  # its waistband, on the torso
+for s in (1, -1):
+    tube((s * 0.10, 0, 0.0), (s * 0.10, 0, 0.92), 0.06, 0)       # legs, inside the skirt
+    tube((s * 0.15, 0, 1.42), (s * 0.25, 0, 1.13), 0.045, 0)     # upper arms
+    if variant == 'open':                                         # forearm and hand one open skin tube, as Ennix's
+        tube((s * 0.2526, 0, 1.10), (s * 0.28, 0, 0.78), 0.032, 1, open_start=True, islands=2)
+    else:
+        tube((s * 0.25, 0, 1.13), (s * 0.28, 0, 0.90), 0.035, 0)     # forearms
+        tube((s * 0.28, 0, 0.91), (s * 0.28, 0, 0.78), 0.03, 1)      # hands, touching the skirt (0.28 - 0.03 = 0.25)
+    if variant == 'open':                                         # a loose rolled cuff round the elbow, as Ennix's:
+        shell((s * 0.2328, 0, 1.18), (s * 0.265, 0, 1.015), 0.07, 0.079, 2)   # the tube's open end meets the air
+    else:
+        shell((s * 0.17, 0, 1.36), (s * 0.265, 0, 1.015), 0.047, 0.056, 2)  # sleeves from the upper arm over the elbow
+THUMB = [(0.27, -0.025, 0.88), (0.26, -0.03, 0.855), (0.252, -0.03, 0.835), (0.243, -0.03, 0.81)]
+tube(THUMB[0], THUMB[-1], 0.008, 1)                               # left thumb, its tip 5 mm into the skirt
+fold = tube(THUMB[2], THUMB[3], 0.012, 2, around=16, step=0.01, caps=False)   # skirt folded round the tip
+near = min(range(skirt_outer, skirt_inner), key=lambda k: sum((a - b) ** 2 for a, b in zip(verts[k], verts[fold])))
+edges = [(fold, near)]                                            # one piece with the skirt
+if variant == 'open':                                             # a shirt, its ink outline, and a vest over them
+    shell((0, 0, 1.00), (0, 0, 1.40), 0.152, 0.158, 4)
+    tube((0, 0, 1.00), (0, 0, 1.40), 0.161, 6, around=32, inward=True)
+    shell((0, 0, 1.05), (0, 0, 1.35), 0.165, 0.172, 5)
+if variant == 'open':                                             # a single-layer cape patch behind the torso
+    cape = len(verts)
+    for i in range(11):
+        for k in range(11):
+            angle = math.radians(40 + 10 * k)
+            verts.append((0.19 * math.cos(angle), 0.19 * math.sin(angle), 1.40 - 0.04 * i))
+    for i in range(10):
+        for k in range(10):
+            a = cape + i * 11 + k
+            faces.append((a, a + 11, a + 12, a + 1))
+            mats.append(3)
+mesh = bpy.data.meshes.new('Figure')
+mesh.from_pydata(verts, edges, faces)
+for name in MATERIALS:
+    mesh.materials.append(bpy.data.materials.new(name))
+mesh.polygons.foreach_set('material_index', mats)
+mesh.update()
+body = bpy.data.objects.new('Figure', mesh)
+bpy.context.scene.collection.objects.link(body)
+
+arm = bpy.data.armatures.new('Rig')
+rig = bpy.data.objects.new('Rig', arm)
+bpy.context.scene.collection.objects.link(rig)
+bpy.context.view_layer.objects.active = rig
+bpy.ops.object.mode_set(mode='EDIT')
+bones = {}
+
+
+def bone(name, head, tail, parent=None):
+    b = arm.edit_bones.new(name)
+    b.head, b.tail = Vector(head), Vector(tail)
+    b.parent = bones.get(parent)
+    bones[name] = b
+
+
+bone('pelvis', (0, 0, 0.92), (0, 0, 1.05))
+bone('spine_01', (0, 0, 1.05), (0, 0, 1.25), 'pelvis')
+bone('spine_02', (0, 0, 1.25), (0, 0, 1.45), 'spine_01')
+bone('head', (0, 0, 1.45), (0, 0, 1.75), 'spine_02')
+for s, side in ((1, 'l'), (-1, 'r')):
+    bone('thigh_' + side, (s * 0.10, 0, 0.92), (s * 0.10, 0, 0.50), 'pelvis')
+    bone('calf_' + side, (s * 0.10, 0, 0.50), (s * 0.10, 0, 0.06), 'thigh_' + side)
+    bone('clavicle_' + side, (s * 0.03, 0, 1.42), (s * 0.15, 0, 1.42), 'spine_02')
+    bone('upperarm_' + side, (s * 0.15, 0, 1.42), (s * 0.25, 0, 1.13), 'clavicle_' + side)
+    bone('lowerarm_' + side, (s * 0.25, 0, 1.13), (s * 0.28, 0, 0.91), 'upperarm_' + side)
+    bone('hand_' + side, (s * 0.28, 0, 0.91), (s * 0.28, 0, 0.79), 'lowerarm_' + side)
+for k in range(3):
+    bone(f'thumb_0{k + 1}_l', THUMB[k], THUMB[k + 1], 'hand_l' if k == 0 else f'thumb_0{k}_l')
+bpy.ops.object.mode_set(mode='OBJECT')
+body.parent = rig
+body.modifiers.new('Armature', 'ARMATURE').object = rig
+bpy.ops.wm.save_as_mainfile(filepath=out)
+'''
+
+READ = r'''
+import bpy, json, sys
+import numpy as np
+body = next(o for o in bpy.data.objects if o.type == 'MESH')
+me = body.data
+names = {g.index: g.name for g in body.vertex_groups}
+material = np.zeros(len(me.vertices), int)
+for p in me.polygons:
+    material[list(p.vertices)] = p.material_index
+out = {}
+for v in me.vertices:
+    co = body.matrix_world @ v.co
+    w = {names[g.group]: g.weight for g in v.groups}
+    hand = w.get('hand_l', 0.0) + w.get('hand_r', 0.0)
+    arm = sum(x for k, x in w.items() if k.split('_')[0] in ('lowerarm', 'hand', 'thumb'))
+    thumb = sum(x for k, x in w.items() if k.startswith('thumb'))
+    legs = sum(x for k, x in w.items() if k.split('_')[0] in ('thigh', 'calf', 'pelvis'))
+    m = me.materials[material[v.index]].name
+    if m == 'Coat':
+        key = 'sleeve' if co.z > 0.97 else ('skirt' if co.z < 0.92 else 'waistband')
+    elif m == 'Hand skin' and co.z > 0.93:                 # the open figure's forearm (the closed one's hand is lower)
+        key = 'forearm skin'
+    else:
+        key = m
+    part = out.setdefault(key, {'vertices': 0, 'arm_max': 0.0, 'arm_sum': 0.0, 'legs_max': 0.0, 'lowerarm_mean': 0.0,
+                                'thumb_max': 0.0, 'thumb_vertices': 0, 'hand_mean': 0.0})
+    part['hand_mean'] += hand
+    part['vertices'] += 1
+    part['thumb_max'] = max(part['thumb_max'], thumb)
+    part['thumb_vertices'] += thumb > 0.001
+    part['arm_max'] = max(part['arm_max'], arm)
+    part['arm_sum'] += arm
+    part['legs_max'] = max(part['legs_max'], legs)
+    part['lowerarm_mean'] += sum(x for k, x in w.items() if k.startswith('lowerarm'))
+for part in out.values():
+    part['lowerarm_mean'] /= part['vertices']
+    part['hand_mean'] /= part['vertices']
+print('WEIGHTS ' + json.dumps(out))
+'''
+
+
+def blender(*args):
+    result = subprocess.run([BLENDER, '-b', '--factory-startup', '--python-exit-code', '1', *map(str, args)],
+                            capture_output=True, text=True, timeout=900)
+    assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
+    return result.stdout
+
+
+def make(folder, variant):
+    (folder / 'make.py').write_text(MAKE, encoding='utf-8')
+    blender('--python', folder / 'make.py', '--', folder / 'rigged.blend', variant)
+    return folder
+
+
+@pytest.fixture(scope='module')
+def rigged(tmp_path_factory):
+    return make(tmp_path_factory.mktemp('bind'), 'closed')
+
+
+@pytest.fixture(scope='module')
+def rigged_open(tmp_path_factory):
+    return make(tmp_path_factory.mktemp('bind-open'), 'open')
+
+
+def bind(folder, name, **settings):
+    job = {'repo_root': str(ROOT), 'skin_materials': ['Body skin', 'Hand skin'], 'rigid_head_materials': ['eyes'],
+           'bind': {'method': 'voxel_heat', 'voxel_m': 0.01, 'hip_release_cm': 20.0, 'hip_release_take': 0.75,
+                    'layer_follow_mm': 20.0, 'armhole_hold_cm': 0.0, **settings}}
+    (folder / f'{name}.json').write_text(json.dumps(job), encoding='utf-8')
+    blender(folder / 'rigged.blend', '--python', ROOT / 'scripts/blender/game_review_bind.py', '--',
+            folder / f'{name}.json', folder / f'{name}.blend')
+    (folder / 'read.py').write_text(READ, encoding='utf-8')
+    log = blender(folder / f'{name}.blend', '--python', folder / 'read.py')
+    weights = json.loads(next(line for line in log.splitlines() if line.startswith('WEIGHTS '))[8:])
+    report = json.loads((folder / f'{name}.blend.json').read_text(encoding='utf-8'))
+    return weights, report
+
+
+@pytest.fixture(scope='module')
+def without_the_pass(rigged):
+    return bind(rigged, 'off', limb_enclosure_cm=0.0)
+
+
+@pytest.fixture(scope='module')
+def with_the_pass(rigged):
+    return bind(rigged, 'on', limb_enclosure_cm=15.0)
+
+
+def test_the_fixture_welds_the_hands_to_the_skirt_without_the_pass(without_the_pass):
+    weights, report = without_the_pass
+    assert 'limb_enclosure' not in report
+    assert weights['skirt']['arm_max'] > 0.3              # the skirt beside each hand follows that hand
+    assert weights['skirt']['thumb_max'] > 0.3            # and the fold round the thumb tip follows the thumb
+    assert weights['Hand skin']['legs_max'] > 0.05        # and the hands take weight from the legs
+
+
+def test_hands_do_not_move_the_skirt_and_sleeves_keep_their_forearms(with_the_pass, without_the_pass):
+    weights, report = with_the_pass
+    assert report['limb_enclosure']['l']['hand_parts'] >= 1 and report['limb_enclosure']['r']['hand_parts'] >= 1
+    assert weights['skirt']['arm_max'] < 0.01             # nothing of a forearm, hand or thumb on the skirt
+    assert weights['skirt']['thumb_vertices'] == 0        # the fold round the thumb tip included: it wears no hand
+    assert weights['waistband']['arm_max'] < 0.01
+    assert weights['Hand skin']['legs_max'] < 0.01        # a hand moves with its arm only
+    assert weights['Hand skin']['arm_sum'] / weights['Hand skin']['vertices'] > 0.6
+    # a sleeve wraps the forearm: it keeps what the bind gave it (mostly the upper arm's, so it is no limb piece and
+    # is kept by the wrap test)
+    assert weights['sleeve']['lowerarm_mean'] > 0.15
+    assert weights['sleeve']['lowerarm_mean'] == pytest.approx(without_the_pass[0]['sleeve']['lowerarm_mean'], abs=0.05)
+
+
+@pytest.fixture(scope='module')
+def open_uncapped(rigged_open):
+    return bind(rigged_open, 'uncapped', limb_enclosure_cm=15.0, hole_cap_ratio=0.0)
+
+
+@pytest.fixture(scope='module')
+def open_capped(rigged_open):
+    return bind(rigged_open, 'capped', limb_enclosure_cm=15.0)
+
+
+def test_the_open_figure_loses_its_forearms_without_caps(open_uncapped):
+    weights, report = open_uncapped
+    assert report['proxy_holes']['capped'] == 0
+    assert report['stand_in_gaps']['Hand skin'] > 0.5      # and the report says so
+    forearm, hand = weights['forearm skin'], weights['Hand skin']
+    assert forearm['lowerarm_mean'] < 0.6                 # the forearm copies the cuff's and torso's weights
+    assert forearm['thumb_max'] > 0.5                     # and its wrist follows the thumb tip
+    assert hand['hand_mean'] < 0.45
+
+
+def test_open_forearms_are_capped_and_take_their_own_bones(open_capped):
+    weights, report = open_capped
+    holes = report['proxy_holes']
+    assert holes['capped'] == 4                           # both elbow ends, and both ends of the fold round the thumb
+    assert holes['outlines_left_open'] == 1               # the cape: its outline is no hole
+    assert 'Hand skin' not in report['stand_in_gaps']
+    forearm, hand = weights['forearm skin'], weights['Hand skin']
+    assert forearm['lowerarm_mean'] > 0.9
+    assert forearm['arm_sum'] / forearm['vertices'] > 0.99
+    assert forearm['thumb_max'] < 0.25
+    assert hand['hand_mean'] > 0.55
+    assert forearm['legs_max'] < 0.01 and hand['legs_max'] < 0.01
+
+
+def test_layers_follow_their_cover_through_an_ink_outline(open_capped):
+    weights, report = open_capped
+    layers = report['layer_follow']['by_material']
+    # the shirt's outer wall under the vest (15 rings of 32) takes the vest's weights: its search passes the shirt's
+    # own outline on the way out
+    assert layers.get('Shirt', 0) >= 400
+    # the vest's inside (another 512) faces the shirt within it, which is no cover: only the vest's back, under the
+    # cape, takes a cover's weights
+    assert layers.get('Vest', 0) < 200

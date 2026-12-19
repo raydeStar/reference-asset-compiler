@@ -179,6 +179,11 @@ def check_comparable(reference: dict[str, Any], candidate: dict[str, Any]) -> No
     for key in ("samples", "seed", "engine"):
         if (reference.get("device") or {}).get(key) != (candidate.get("device") or {}).get(key):
             raise AppearanceError("The views were rendered with different {0}.".format(key))
+    # Views from before 2026-12-19 drew single-sided back faces (an ink outline's near side covered the asset); a
+    # pair where only one side culled them compares the renderer, not the asset.
+    if ("back_faces_culled" in reference) != ("back_faces_culled" in candidate):
+        raise AppearanceError(
+            "One set of views culled single-sided back faces and the other did not: re-render the older set.")
     wanted = {(item["pass"], item["view"]) for item in reference.get("views", [])}
     have = {(item["pass"], item["view"]) for item in candidate.get("views", [])}
     if wanted != have:

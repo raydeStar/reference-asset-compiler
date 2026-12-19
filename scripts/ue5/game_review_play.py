@@ -13,6 +13,12 @@ closeups  Swap, freeze Manny's idle at 1 s, and shoot in the level's own light: 
           07-closeups/<look>_face_<view>.png, body_<view>.png and done.json, then quits. -Face adds the face pass:
           the game's own face component held in each expression and each lip-sync mouth shape (face_<key>_<view>.png).
 
+RAC_GAME_REVIEW_FACE_LIVE=<port> (play, -FaceLive; a rac face-rig character): the webcam page's weights arrive as
+JSON over UDP on 127.0.0.1 (`rac face-live <glb> --unreal`) and set the OpenXR morphs each frame. While they arrive
+the game's face component is paused and its morphs zeroed (it resumes a second after they stop); O toggles a face
+close-up. 06-unreal/face-live.json records packets and rates, face-live.png is shot 4 s into the first session
+and face-live-tongue.png the first time the webcam's tongue is out past 1.0 (a held T, or the tongue camera).
+
 Both modes put the recipe's lip-sync gains (face.mouth_morph_gain) on the player's face component, and its reach
 numbers (unreal.climb_reach) on the player's climbing component, so her hands meet walls and ledges.
 
@@ -20,11 +26,13 @@ RAC_GAME_REVIEW_BASELINE=1 (closeups, -Baseline): no swap. The game's own hero i
 (the sources of the mapping) at the same frames into 07-closeups/baseline/, for a side-by-side with the character.
 
 The character's own tick rewrites the camera boom and FOV every frame (TheAetherWarsCharacter.cpp), so closeups pause
-the actor tick and drive the boom themselves. Python here cannot spawn actors or add components.
+the actor tick and drive the boom themselves, and play mode's face close-ups (the line at 9 s, the webcam) pause it
+while they last. Python here cannot spawn actors or add components.
 """
 import datetime
 import json
 import os
+import socket
 import time
 import traceback
 from pathlib import Path
@@ -62,6 +70,9 @@ FACE_PASS = os.environ.get('RAC_GAME_REVIEW_FACE') == '1'
 FACE_PASS_VIEWS = [v for v in JOB['face_views'] if v[0] in ('front', 'three_quarter')]
 EXPRESSIONS = {'idle': 'idle_expression', 'combat': 'combat_expression', 'hurt': 'hurt_expression',
                'climb': 'climb_expression', 'hang': 'hang_expression', 'glide': 'glide_expression'}
+FACE_LIVE_PORT = int(os.environ.get('RAC_GAME_REVIEW_FACE_LIVE', '0') or 0)
+FACE_KEY = unreal.Key()
+assert FACE_KEY.import_text('O')
 SPEAK_KEY = unreal.Key()
 assert SPEAK_KEY.import_text('L')
 SPEAK_LINE = 'VL_LipSyncDemo'
@@ -122,6 +133,20 @@ def configure_face(pawn, quiet):
     face.set_editor_property('mouth_morph_gain', _name_map(JOB['face']['mouth_morph_gain']))
     morphs = {str(m.get_name()) for m in unreal.load_asset(MESH).get_editor_property('morph_targets')}
     tables = {state: _weights(face.get_editor_property(prop)) for state, prop in EXPRESSIONS.items()}
+    from_defaults = {}
+    if JOB.get('face_rig'):
+        # A face-rig head carries the MakeHuman names the component's own defaults drive (FACE_RIG_ALIASES). A player
+        # Blueprint tuned for an older head can leave a state's table empty, and then that state looks like idle in
+        # the game. The review plays the component's default for an empty table, keeping only names the mesh has,
+        # and says so: installing the head must put the same table on the Blueprint.
+        defaults = unreal.get_default_object(unreal.AetherFaceComponent)
+        for state, prop in EXPRESSIONS.items():
+            table = _weights(defaults.get_editor_property(prop)) if not tables[state] else {}
+            kept = {m: w for m, w in table.items() if m in morphs}
+            if kept:
+                face.set_editor_property(prop, _name_map(kept))
+                tables[state] = kept
+                from_defaults[state] = {'weights': kept, 'dropped': sorted(set(table) - set(kept))}
     visemes = {_letter(shape): _weights(mouth.get_editor_property('morphs'))
                for shape, mouth in face.get_editor_property('viseme_morphs').items()}
     blink = [str(face.get_editor_property('blink_left_morph')), str(face.get_editor_property('blink_right_morph'))]
@@ -139,7 +164,8 @@ def configure_face(pawn, quiet):
             face.set_editor_property(prop, value)
         face.blink()      # a blink now, so the next is scheduled 1000 s out
     return {'face_component': True, 'mouth_morph_gain': STATE['face']['gain'],
-            'unknown_morphs': sorted(n for n in named if n not in morphs), 'morphs_on_mesh': len(morphs)}
+            'unknown_morphs': sorted(n for n in named if n not in morphs), 'morphs_on_mesh': len(morphs),
+            'expressions_from_defaults': from_defaults}
 
 
 def face_targets(part, state):
@@ -276,12 +302,33 @@ def apply_look(body, look):
         body.set_material(k, unreal.load_asset(chosen[name]) if name in chosen else STATE['default_mats'][k])
 
 
+WARM_FRAMES = 10
+"""Frames each look's materials stay on before any shot. The launch turns off asynchronous shader compiling, so a
+frame that first draws a material waits for its shaders: no shot catches the engine's grey stand-in (Ennix V1's
+first face shots did, on new materials; Remora's were cached). The shot clock starts after the warm-up, so a long
+compile cannot skip a timed step."""
+
+
+def warm_up(body):
+    """Each look's materials on the mesh for WARM_FRAMES frames, then the default look back. True when done."""
+    warm = STATE.setdefault('warm', {'looks': list(LOOKS[1:]) + ['default'], 'frames': 0})
+    if not warm['looks']:
+        return True
+    if warm['frames'] == 0:
+        apply_look(body, warm['looks'][0])
+    warm['frames'] += 1
+    if warm['frames'] >= WARM_FRAMES:
+        warm['looks'].pop(0)
+        warm['frames'] = 0
+    return False
+
+
 def closeup_steps():
     if BASELINE:
         return [('motion', 'default', (clip, fraction, view)) for clip in STATE['motion_clips']
                 for view in MOTION_VIEWS for fraction in MOTION_FRACTIONS]
     steps = [('face', look, view) for look in LOOKS for view in JOB['face_views']]
-    steps += [('body', 'default', view) for view in JOB['body_views']]
+    steps += [('body', look, view) for look in LOOKS if look == 'default' or dresses(look) for view in JOB['body_views']]
     if FACE_PASS and 'face' in STATE:
         steps += [('expr', 'default', (state, view)) for state in JOB['face_states'] for view in FACE_PASS_VIEWS]
         steps += [('viseme', 'default', (shape, view)) for shape in JOB['visemes'] for view in FACE_PASS_VIEWS]
@@ -331,7 +378,12 @@ def shot_label(part, look, view):
         return f'motion_{clip[0]}_{side[0]}_{int(round(fraction * 100)):02d}'
     if part in ('expr', 'viseme'):
         return f'face_{"" if part == "expr" else "viseme_"}{view[0]}_{view[1][0]}'
-    return f'body_{view[0]}'
+    return f'body_{view[0]}' if look == 'default' else f'{look}_body_{view[0]}'
+
+
+def dresses(look):
+    """Whether a look changes more than skin, hair and mouth (a garment): then the body is shot in it as well."""
+    return any(target not in ('skin', 'hair', 'teeth', 'mouth', 'tongue') for target in JOB['looks'].get(look, {}))
 
 
 def closeups(pawn, t):
@@ -361,6 +413,11 @@ def closeups(pawn, t):
     boom.set_editor_property('do_collision_test', False)
     boom.set_editor_property('enable_camera_lag', False)
     boom.set_editor_property('enable_camera_rotation_lag', False)
+    if 'warm_until' not in STATE:
+        if not warm_up(body):
+            return
+        STATE['warm_until'] = t
+    t -= STATE['warm_until']
     steps = closeup_steps()
     i, into, length = step_at(steps, t)
     if i >= len(steps):
@@ -496,6 +553,102 @@ def hair_motion(pawn, delta):
         h['peak'][key] = max(h['peak'][key], weight)
 
 
+FACE_BOOM = {'target_arm_length': 150.0, 'socket_offset': unreal.Vector(0, 0, 0),
+             'enable_camera_lag': False, 'enable_camera_rotation_lag': False}
+FACE_FOV = 20.0
+"""The play camera's face close-up: aimed at the head bone, centred (the game frames over a shoulder), 1.5 m out
+on a long lens like the closeups', so the face and shoulders fill the frame and the camera stays clear of hair."""
+
+
+def face_close(pawn, on):
+    """The play camera close on the face from the front (on), or back where it was. The character's own tick
+    reframes the boom every frame (TickCamera), so it waits while the close-up is on, as in the closeups; the
+    boom and the face component tick on their own."""
+    boom = pawn.get_component_by_class(unreal.SpringArmComponent)
+    cam = pawn.get_component_by_class(unreal.CameraComponent)
+    if on and 'face_boom' not in STATE:
+        STATE['face_boom'] = {k: boom.get_editor_property(k) for k in list(FACE_BOOM) + ['target_offset']}
+        STATE['face_fov'] = cam.get_editor_property('field_of_view')
+        pawn.set_actor_tick_enabled(False)
+        head = pawn.get_editor_property('mesh').get_socket_location('head') + unreal.Vector(0, 0, 3)
+        for k, v in dict(FACE_BOOM, target_offset=head - boom.get_world_location()).items():
+            boom.set_editor_property(k, v)
+        cam.set_field_of_view(FACE_FOV)
+        pawn.get_controller().set_control_rotation(unreal.Rotator(0, -4, pawn.get_actor_rotation().yaw + 180))
+    elif not on and 'face_boom' in STATE:
+        for k, v in STATE.pop('face_boom').items():
+            boom.set_editor_property(k, v)
+        cam.set_field_of_view(STATE.pop('face_fov'))
+        pawn.set_actor_tick_enabled(True)
+
+
+def face_live(pawn):
+    """The webcam page's weights onto the face rig's OpenXR morphs while they arrive (see the module docstring)."""
+    live = STATE.get('live')
+    if live is None:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.bind(('127.0.0.1', FACE_LIVE_PORT))
+        sock.setblocking(False)
+        morphs = {str(m.get_name()) for m in unreal.load_asset(MESH).get_editor_property('morph_targets')}
+        controls = [c for c in (JOB.get('face_rig') or {}).get('controls', []) if c in morphs]
+        game_names = [n for n in (JOB.get('face_aliases') or {}) if n in morphs]
+        live = STATE['live'] = {'sock': sock, 'controls': controls, 'game_names': game_names, 'weights': {},
+                                'last': None, 'on': False, 'packets': 0, 'bad': 0, 'sessions': 0, 'unknown': set(),
+                                'started': time.monotonic()}
+    latest = None
+    while True:      # only the newest packet matters
+        try:
+            latest, _ = live['sock'].recvfrom(65536)
+            live['packets'] += 1
+        except (BlockingIOError, InterruptedError):
+            break
+        except OSError:
+            break
+    now = time.monotonic()
+    if latest is not None:
+        try:
+            weights = json.loads(latest).get('w', {})
+            live['weights'] = {str(k): max(-1.0, min(1.5, float(v))) for k, v in weights.items()}
+            live['unknown'] |= set(live['weights']) - set(live['controls'])
+            live['last'] = now
+        except (ValueError, AttributeError, TypeError):
+            live['bad'] += 1
+    active = live['last'] is not None and now - live['last'] < 1.0
+    body = pawn.get_editor_property('mesh')
+    face = STATE.get('face', {}).get('component')
+    if active != live['on']:
+        live['on'] = active
+        if face is not None:
+            face.set_component_tick_enabled(not active)      # its blinks and expressions wait while the webcam drives
+        for name in live['game_names'] + live['controls']:
+            body.set_morph_target(name, 0.0, False)
+        if active:
+            live['sessions'] += 1
+            live['since'] = now
+        face_close(pawn, active)      # the game's own camera back when the webcam stops
+    if active:
+        for name in live['controls']:
+            body.set_morph_target(name, live['weights'].get(name, 0.0), False)
+        if now - live['since'] > 4 and not live.get('shot'):      # evidence: the face as the webcam drives it
+            live['shot'] = True
+            console(pawn, f"HighResShot 1 filename={(OUT / 'face-live.png').as_posix()}")
+        elif live['weights'].get('tongue_out', 0) > 1.0 and not live.get('tongue_shot'):      # and its tongue out
+            live['tongue_shot'] = True
+            console(pawn, f"HighResShot 1 filename={(OUT / 'face-live-tongue.png').as_posix()}")
+    down = pawn.get_controller().is_input_key_down(FACE_KEY)
+    if down and not STATE.get('face_key_down'):
+        face_close(pawn, 'face_boom' not in STATE)
+    STATE['face_key_down'] = down
+    if now - live.get('written', 0) > 5:
+        live['written'] = now
+        (OUT / 'face-live.json').write_text(json.dumps({
+            'port': FACE_LIVE_PORT, 'packets': live['packets'], 'bad_packets': live['bad'], 'live': active,
+            'sessions': live['sessions'], 'controls_on_mesh': len(live['controls']),
+            'game_names_zeroed_while_live': len(live['game_names']),
+            'packets_per_second': round(live['packets'] / max(1e-3, now - live['started']), 1),
+            'names_not_on_mesh': sorted(live['unknown'])}, indent=1))
+
+
 def play(pawn, age):
     walking = pawn.get_controller().is_input_key_down(WALK_KEY)
     if walking != STATE['walking']:
@@ -505,11 +658,9 @@ def play(pawn, age):
         if age >= when and when not in STATE.setdefault('shots', set()):
             STATE['shots'].add(when)
             pawn.get_controller().set_control_rotation(unreal.Rotator(0, -10, pawn.get_actor_rotation().yaw + 180))
-            boom = pawn.get_component_by_class(unreal.SpringArmComponent)
             if when == 9:
-                STATE['boom'] = (boom.get_editor_property('target_arm_length'), boom.get_editor_property('target_offset'))
-                boom.set_editor_property('target_arm_length', 90.0)
-                boom.set_editor_property('target_offset', unreal.Vector(0, 0, 62))
+                face_close(pawn, True)
+                STATE['speak_close'] = True
                 console(pawn, f'AetherSpeak {SPEAK_LINE}')      # the mouth up close, with the line's sound
         if age >= when + 1.5 and f'{when}s' not in STATE['shots']:
             STATE['shots'].add(f'{when}s')
@@ -518,11 +669,10 @@ def play(pawn, age):
     if speak and not STATE.get('speak_down'):
         console(pawn, f'AetherSpeak {SPEAK_LINE}')
     STATE['speak_down'] = speak
-    if 'boom' in STATE and age >= 16:      # back to the normal play camera once the line is over
-        boom = pawn.get_component_by_class(unreal.SpringArmComponent)
-        boom.set_editor_property('target_arm_length', STATE['boom'][0])
-        boom.set_editor_property('target_offset', STATE['boom'][1])
-        del STATE['boom']
+    if STATE.get('speak_close') and age >= 16:      # back to the normal play camera once the line is over
+        STATE['speak_close'] = False
+        if not (STATE.get('live') or {}).get('on'):
+            face_close(pawn, False)
 
 
 def tick(delta):
@@ -560,6 +710,13 @@ def tick(delta):
                 closeups(pawn, age - 3)
         else:
             play(pawn, age)
+            if FACE_LIVE_PORT:
+                try:
+                    face_live(pawn)
+                except Exception:      # a webcam fault stops the webcam, never the review
+                    (OUT / 'face-live-error.json').write_text(json.dumps({'error': traceback.format_exc()}, indent=2))
+                    STATE['live_failed'] = True
+                    globals()['FACE_LIVE_PORT'] = 0
             try:
                 hair_motion(pawn, delta)
             except Exception:      # a hair fault turns the hair off, never the review

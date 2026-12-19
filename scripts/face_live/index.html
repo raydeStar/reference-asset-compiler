@@ -41,7 +41,11 @@
  <label>Head motion <span id="vhead">0.85</span></label><input id="head" type="range" min="0" max="1.2" step="0.05" value="0.85">
  <div class="row"><button id="calib" title="Hold a relaxed face, then click">Calibrate neutral</button><button id="mirror" class="on">Mirror</button></div>
  <div class="row"><button id="swap" title="Use if a wink lands on the wrong side">Swap sides</button><button id="view">Reset view</button></div>
- <div class="hint">Drag to orbit, right-drag to pan, wheel to zoom. Hold <b>T</b> to stick the tongue out (webcams can't see tongues). Nothing leaves this computer.</div>
+ <div class="row"><button id="tongue" title="Hold it, or hold T, to force the tongue out">Tongue (hold, or hold T)</button></div>
+ <div id="tonguecam" class="hint" style="display:none"></div>
+ <label id="tsenslabel" style="display:none">Tongue sensitivity <span id="vtsens">1.00</span></label><input id="tsens" type="range" min="0.5" max="2" step="0.05" value="1" style="display:none">
+ <div id="relay" class="hint" style="display:none;color:var(--gold)"></div>
+ <div class="hint">Drag to orbit, right-drag to pan, wheel to zoom. With the tongue camera on, just stick your tongue out; otherwise hold <b>T</b> or the Tongue button (it lights while held). Nothing leaves this computer.</div>
 </div>
 <div id="bars"></div>
 <video id="cam" playsinline muted></video>

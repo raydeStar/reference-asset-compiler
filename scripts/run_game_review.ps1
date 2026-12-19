@@ -25,6 +25,9 @@
   Each attempt needs a new directory. Under work/, the two newest finished attempts keep full scratch.
   Use -Keep to preserve all scratch for a particular review. See docs/CLEANUP.md.
   -Play opens the game afterwards with the character on the player pawn (-PlayLook <look> for a named look).
+  -FaceLive (implies -Play; a rac face-rig character) listens on 127.0.0.1:-FaceLivePort (54777) for the webcam
+  page, `rac face-live <source glb> --unreal`: while its weights arrive they drive the face, the game's own face
+  component waits, and O toggles a face close-up.
   -Motion samples every animation the player uses (montages split into clips; empty ones flagged): motion.jpg.
   -Baseline also shoots the game's own hero (no swap) through the same animations at the same frames, and
   motion-compare.jpg puts the two side by side, clip by clip (implies -Motion).
@@ -51,6 +54,8 @@ param(
     [switch] $Face,
     [switch] $Baseline,
     [string] $PlayLook = 'default',
+    [switch] $FaceLive,
+    [ValidateRange(1024, 65535)][int] $FaceLivePort = 54777,
     [string] $Blender = $env:RAC_BLENDER,
     [string] $CompilerPython,
     [int] $CloseupTimeoutSeconds = 300,
@@ -111,6 +116,7 @@ if ($ReuseFrom) { $resolveArgs += @('--reuse-from', (Get-FullPath($ReuseFrom))) 
 Invoke-Logged -Step '00-job' -Exe $python -Arguments $resolveArgs
 $jobPath = Join-Path $out 'job.json'
 $job = Read-Json $jobPath
+if ($FaceLive -and -not $job.face_rig) { throw '-FaceLive needs a rac face-rig character (the recipe source has no face rig)' }
 $paths = $job.paths
 $receipt.job = $jobPath
 $receipt.name = $job.name
@@ -152,13 +158,14 @@ if ($ReuseFrom) {
         $rigLandmarks = @('-Landmarks', $landmarksFile)
     }
     $rigDir = $paths.rig
+    $rigTier = @(if ($job.PSObject.Properties['character_tier'] -and $job.character_tier) { '-Tier', [string]$job.character_tier })
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     $started = Get-Date
     try {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'run_rig_candidate.ps1') `
             -InputMesh $paths.single -OutputDirectory $rigDir -Profile ue5_manny -Backbone landmark -Blender $blenderPath `
-            -CompilerPython $python @rigLandmarks *> (Join-Path $out 'logs\02-rig.log')
+            -CompilerPython $python @rigLandmarks @rigTier *> (Join-Path $out 'logs\02-rig.log')
         $rigCode = $LASTEXITCODE
     } finally { $ErrorActionPreference = $previous }
     $stem = [System.IO.Path]::GetFileNameWithoutExtension($paths.single)
@@ -234,12 +241,16 @@ function Start-Game([string] $Mode, [string] $Log) {
     $res = $job.unreal.resolution
     Start-Process -FilePath (Join-Path $engine 'UnrealEditor.exe') -PassThru -ArgumentList @("`"$project`"", $job.unreal.level,
         '-game', '-windowed', "-ResX=$($res[0])", "-ResY=$($res[1])", '-nosplash', '-nop4', "-abslog=`"$Log`"",
+        # new materials compile before they draw, not behind the engine's grey stand-in (game_review_play.py WARM_FRAMES)
+        '-ini:Engine:[DevOptions.Shaders]:bAllowAsynchronousShaderCompiling=False',
         "-ExecCmds=`"t.MaxFPS 60,py $(Join-Path $repoRoot 'scripts\ue5\game_review_play.py')`"")
 }
 
 $env:RAC_GAME_REVIEW_POSES = $(if ($Poses) { '1' } else { '0' })
 $env:RAC_GAME_REVIEW_MOTION = $(if ($Motion) { '1' } else { '0' })
 $env:RAC_GAME_REVIEW_FACE = $(if ($Face) { '1' } else { '0' })
+$env:RAC_GAME_REVIEW_FACE_LIVE = '0'
+if ($FaceLive) { $Play = $true }
 if ($Baseline) { $Motion = $true; $env:RAC_GAME_REVIEW_MOTION = '1' }
 $env:RAC_GAME_REVIEW_BASELINE = '0'
 if ($Motion -and $CloseupTimeoutSeconds -lt 900) { $CloseupTimeoutSeconds = 900 }      # ~20 clips x 8 frames
@@ -279,10 +290,15 @@ Save-Receipt
 
 if ($Play) {
     $env:RAC_GAME_REVIEW_LOOK = $PlayLook
+    if ($FaceLive) { $env:RAC_GAME_REVIEW_FACE_LIVE = "$FaceLivePort" }
     $p = Start-Game 'play' (Join-Path $out 'logs\08-play-engine.log')
+    $env:RAC_GAME_REVIEW_FACE_LIVE = '0'
     $receipt.play_pid = $p.Id
     Save-Receipt
     Write-Host "[game-review] the game is open with $($job.name) $($job.version) (pid $($p.Id))"
+    if ($FaceLive) {
+        Write-Host "[game-review] webcam: rac face-live `"$($job.source)`" --unreal $FaceLivePort  (O: face close-up)"
+    }
 }
 # Only a full review may rotate scratch. A housekeeping issue never invalidates a render.
 if ((Split-Path -Leaf $out) -match '^attempt[0-9]+$' -and

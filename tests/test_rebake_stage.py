@@ -591,6 +591,16 @@ class Comparability(unittest.TestCase):
                 with self.assertRaises(AppearanceError):
                     check_comparable(self.base, {**self.base, **change})
 
+    def test_views_from_before_back_faces_were_culled_are_not_compared_with_views_after(self):
+        culled = {**self.base, "back_faces_culled": ["Comic ink outline"]}
+
+        check_comparable(culled, {**culled, "back_faces_culled": []})
+        for pair in ((self.base, culled), (culled, self.base)):
+            with self.subTest(reference_culled="back_faces_culled" in pair[0]):
+                with self.assertRaises(AppearanceError) as refusal:
+                    check_comparable(*pair)
+                self.assertIn("back faces", str(refusal.exception))
+
 
 class ReferenceViewReuse(unittest.TestCase):
     def setUp(self):

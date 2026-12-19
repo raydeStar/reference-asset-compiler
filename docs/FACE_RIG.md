@@ -26,7 +26,8 @@ A derivative GLB, `<character>-face.glb`, with:
   the lids, and the rig keeps those too.
 - **Mouth and lids made fit to move.** Teeth and tongue are set back 2.5 mm and
   narrowed 6%. They get ivory enamel, gums and back-of-mouth shading as vertex
-  colour. The mouth bag is painted dark red. Lid texels a blink stretches are
+  colour. The tongue keeps a pink-red over its front 14 mm, the part that comes
+  out, and darkens to 30% by 34 mm back. The mouth bag is painted dark red. Lid texels a blink stretches are
   lightened toward that eye's lid colour, so a closed eye shows skin rather
   than painted socket shadow. The ink outline is removed around the lips and
   eyes, where it would show as dark bands.
@@ -89,10 +90,10 @@ rac face-rig character.glb work/face-rig `
 teeth check and any correction to the input (Ennix K's understated buffer
 length). Its status is `pending_visual_review`, and the output carries `.rac-keep`.
 
-Ennix's replay:
+Ennix's replay (rac4, the tongue painted for being out; rac3 had the dark tongue):
 
 ```powershell
-rac face-rig work/ennix-planes-20261218/Ennix-K.glb work/ennix-face-20261218/rac3 `
+rac face-rig work/ennix-planes-20261218/Ennix-K.glb work/ennix-face-20261218/rac4 `
     --registration work/ennix-finished-20261217/Ennix-E.glb `
     --shapes work/ennix-face-20261218/rac/shapes.npz --rest-label "His smirk at rest"
 ```
@@ -123,17 +124,60 @@ face and press **Calibrate neutral**.
 - **Expressiveness** scales every control except gaze; lip controls stop at 1.
 - **Smoothing** steadies jitter, and **Head motion** sets how much of your head
   turn he copies.
-- Hold **T** for the tongue: the tracker reports none.
+- The **tongue** comes from the tongue camera below when face-live has GNM.
+  Otherwise hold **T** or the **Tongue** button, which also force it with the
+  camera on. The button lights while either is held. At full hold the tongue is
+  out 1.7 and down 0.6, with the jaw at least 0.5. Out alone reads as an open
+  mouth from the front, and 1.3 and 0.4 stopped short of a real tongue-out.
+
+### Tongue camera
+
+MediaPipe's tracker reports no tongue. Give face-live the GNM environment and
+the page reads it from the camera with GNM's GLR landmark model (`edge_xxs`,
+33 MB; its first start fetches it into the GNM cache, as `rac gnm-fit --preset
+edge_xxs` does). Of its 729 points, 30 sit on the tongue tip:
+
+```powershell
+rac face-live work/face-rig/character-face.glb --model C:\models\face_landmarker.task @gnm
+```
+
+- The server starts `face_tongue_worker.py` in the GNM interpreter. While the
+  page sees a face it sends a square crop around it (at most 448 px, raw RGB,
+  to 127.0.0.1 only), one at a time, and eases the returned weights in. The
+  panel says whether the tongue camera is on, starting or off, and why.
+- What it reads is GLR's own uncertainty on the tip points, in eye widths. On
+  GNM's four sample clips it sits near 0.012 with the tongue in, whether the
+  mouth is closed, smiling, puckered or wide open, and rises to 0.035–0.09 with
+  the tongue out, side licks included. The tracker counts it from
+  max(0.026, 2.2 × this face's baseline), full 0.016 later. The baseline is the
+  20th percentile of the last 150 crops. Replayed on those clips it finds 59 of
+  61 tongue-out frames with 2 false frames of 327 (`tests/test_face_tongue.py`).
+  The misses and false frames are a frame of lag as the tongue goes out and in.
+- Where the tip points sit gives the side: past 0.1 of a mouth half-width it
+  adds `tongue_left` or `tongue_right` (mirrored like the rest), up to 0.8.
+- **Tongue sensitivity** (0.5–2) divides those thresholds for a camera or face
+  that needs it.
+- Speed on the i9-14900K workstation, CPU only: about 40 ms a crop on 4 threads,
+  which is `--tongue-threads`' default. With the default thread count it was
+  130 ms, and 8 or more threads were slower again. The page sends about 9–15
+  crops a second. LiteRT's GPU path failed here (`dxcompiler.dll`), and the
+  large GLR model sees no more tongue at 3.2 s a frame.
+- Crops go as raw pixels because the browser's JPEG encoder took a second per
+  crop while the face tracker kept the page busy.
 
 The page draws teeth only over the mouth bag and eyes only over their sockets.
 A lip pressed onto the teeth, or a lid squeezed past the eyeball, then covers
 them.
 
+`--unreal` also sends the weights to a game review's play session; see
+[GAME_REVIEW.md](GAME_REVIEW.md) (Face rigs). The page then says so above the
+hint and must stay visible, since a hidden tab stops tracking.
+
 For review renders without a camera, add `?pose=jaw_drop:.5,lip_corner_puller_l:1`
 with `view=front|three|side`, `yaw=`, `pitch=` and `roll=` in degrees, and
 `smirk=` for the rest weight. `mask=0` shows the unmasked mouth and eyes.
-`window.__face` exposes `ready`, `error`, `frames`, `face` and `delegate` for
-headless checks.
+`window.__face` exposes `ready`, `error`, `frames`, `face`, `delegate` and
+`tongue` (the tongue camera's state, level and counters) for headless checks.
 
 ## Gates and limits
 
@@ -148,7 +192,17 @@ headless checks.
 - The eye mesh is usually a front cap. Gaze past about 20° shows its edge.
 - MediaPipe gives 52 ARKit-style blendshapes. The page maps them onto the
   OpenXR names, but there is no tongue, cheek suck or separate funnel corners.
-- Not yet in Unreal: the morph targets import, but there is no Live Link
-  mapping or stencil material yet. See [AGENT_TASKS.md](AGENT_TASKS.md).
+  The tongue camera adds out, down, left and right, but not up. Its direction
+  is reliable only for a clear lick to one side: on a sideways lick along the
+  lips, GLR's tip points stay near the middle, though the tongue still counts
+  as out. It has been measured on GNM's sample clips and a fake webcam, not
+  yet on Mark's own camera.
+- In Unreal, the game review road takes a face rig as it is
+  ([GAME_REVIEW.md](GAME_REVIEW.md), Face rigs). It adds the game face
+  component's MakeHuman names as mixes of these controls, pushes the teeth back
+  by a pixel depth offset in place of the page's mask, and carries the mouth's
+  vertex colour. `rac face-live <glb> --unreal` sends the page's weights to a
+  play session started with `run_game_review.ps1 -FaceLive`. The smirk slider
+  does not reach the game, which bakes the rest at 0.75; head turn is not sent.
 - Ennix's rig is 75 MB, over Framewright's 65 MiB upload limit. Review it in
   the live page.

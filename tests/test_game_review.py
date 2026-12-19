@@ -33,9 +33,10 @@ def test_defaults_are_the_remora_fixes(tmp_path):
                                 "scatter": 1.0, "scatter_mask": True}
     assert job["hair_look"] == {"shading": "hair", "roughness": 0.55, "specular": 0.3, "scatter": 0.5}
     assert job["scatter_mask_m"] == [0.02, 0.05]
-    assert job["bind"] == {"method": "voxel_heat", "voxel_m": 0.006, "hip_release_cm": 20.0, "hip_release_take": 0.75,
-                           "layer_follow_mm": 20.0, "armhole_hold_cm": 4.0}      # not the rig's envelope fallback; the
-    #                                                                              buttock, layer and armhole fixes
+    assert job["bind"] == {"method": "voxel_heat", "voxel_m": 0.006, "hole_cap_ratio": 0.5,   # not the rig's envelope
+                           "hip_release_cm": 20.0, "hip_release_take": 0.75,       # fallback; holes capped; the
+                           "layer_follow_mm": 20.0, "armhole_hold_cm": 4.0,        # buttock, layer, armhole and
+                           "limb_enclosure_cm": 15.0}                              # hand-on-coat fixes
     assert job["arm_joints"] == "measured_shoulder"                 # elbow, wrist and shoulder found on the mesh
     assert job["hair_motion"]["enabled"] and job["hair_motion"]["sway_m"] == 0.035
     assert "Eye_Lashes" in job["rigid_head_materials"] and "teeth" in job["rigid_head_materials"]
@@ -111,6 +112,10 @@ def test_material_kinds(tmp_path):
     ({"bind": {"method": "rig", "shoulder_release_cm": 4}}, "use method voxel_heat"),
     ({"bind": {"armhole_hold_cm": 20}}, "bind.armhole_hold_cm"),
     ({"bind": {"method": "rig", "armhole_hold_cm": 4}}, "use method voxel_heat"),
+    ({"bind": {"limb_enclosure_cm": 40}}, "bind.limb_enclosure_cm"),
+    ({"bind": {"method": "rig", "limb_enclosure_cm": 15}}, "use method voxel_heat"),
+    ({"bind": {"hole_cap_ratio": 2}}, "bind.hole_cap_ratio"),
+    ({"bind": {"method": "rig", "hole_cap_ratio": 0.5}}, "use method voxel_heat"),
     ({"arm_joints": "guessed"}, "arm_joints must be one of"),
     ({"unreal": {"glider_grip": "yes"}}, "glider_grip must be true or false"),
     ({"unreal": {"climb_reach": {}}}, "at least one of"),
@@ -221,6 +226,29 @@ def test_armhole_hold_is_a_default_of_voxel_heat_and_can_be_turned_off(tmp_path)
     assert gr.same_rig_inputs(job, before_the_setting) == ["bind"]  # an older job's weights were not held
 
 
+def test_limb_enclosure_is_a_default_of_voxel_heat_and_can_be_turned_off(tmp_path):
+    job = gr.resolve(recipe(tmp_path), tmp_path / "a", ROOT)
+    assert job["bind"]["limb_enclosure_cm"] == 15.0                 # hands resting on a coat do not carry it
+    off = gr.resolve(recipe(tmp_path, bind={"limb_enclosure_cm": 0}), tmp_path / "b", ROOT)
+    assert off["bind"] == {**gr.BIND, "limb_enclosure_cm": 0.0}
+    before_the_setting = dict(job, bind={k: v for k, v in job["bind"].items() if k != "limb_enclosure_cm"})
+    assert gr.same_rig_inputs(job, before_the_setting) == ["bind"]  # an older rig is not reused for it
+    rig = gr.resolve(recipe(tmp_path, bind={"method": "rig"}), tmp_path / "c", ROOT)
+    assert "limb_enclosure_cm" not in rig["bind"]                    # the rig's own weights are left as they are
+
+
+def test_no_morph_starts_with_the_name_unreal_strips():
+    """Unreal's FBX import strips the blend shape's (the mesh data's) name from the front of a morph that starts with
+    it, ignoring case: Ennix's mesh "Ennix" turned "Ennix signature smirk" into "signature smirk"."""
+    keys = ["Blink", "Speak", "Ennix signature smirk", "jaw_drop"]
+    owner = gr.shape_owner_name("Ennix", keys)
+    assert owner != "Ennix" and not any(k.lower().startswith(owner.lower()) for k in keys)
+    assert gr.shape_owner_name("ennix", keys) != "ennix"                       # Unreal ignores case
+    assert gr.shape_owner_name("Ennix", ["Ennix_shapes smile", "Ennix x"]) == "Ennix_shapes2"
+    assert gr.shape_owner_name("Remora", ["Blink", "Speak"]) == "Remora"       # nothing to change
+    assert gr.shape_owner_name("Ennix", []) == "Ennix"
+
+
 def test_teeth_and_closed_lids(tmp_path):
     job = gr.resolve(recipe(tmp_path), tmp_path / "a", ROOT)
     assert job["teeth_look"] == {"albedo": 1.6, "roughness": 0.35, "specular": 0.45}     # the game's own Remora teeth
@@ -236,3 +264,106 @@ def test_mouth_fit_is_a_rig_input(tmp_path):
     fitted = gr.resolve(recipe(tmp_path, mouth={"fit": True, "show_m": 0.0015}), tmp_path / "b", ROOT)
     assert fitted["mouth"] == {"fit": True, "show_m": 0.0015}
     assert gr.same_rig_inputs(fitted, job) == ["mouth"]           # teeth and tongue move in step 01
+
+
+def _face_rig_source(tmp_path):
+    """A GLB header and JSON chunk carrying a rac face-rig's extras (all resolve reads)."""
+    import struct
+
+    controls = sorted({c for combo in gr.FACE_RIG_ALIASES.values() for c in combo} | {"rest_neutral", "tongue_out"})
+    doc = {"asset": {"version": "2.0"},
+           "materials": [{"name": "skin"}, {"name": "Amber eyes"}, {"name": "Upper teeth (face rig)"},
+                         {"name": "Tongue (face rig)"}, {"name": "Copper | locks"}],
+           "meshes": [{"name": "head", "primitives": [{"material": 0}], "extras": {"targetNames": controls}},
+                      {"name": "eyes", "primitives": [{"material": 1}]},
+                      {"name": "teeth", "primitives": [{"material": 2}]},
+                      {"name": "tongue", "primitives": [{"material": 3}]},
+                      {"name": "locks", "primitives": [{"material": 4}]}],
+           "nodes": [{"name": "Head", "mesh": 0}, {"name": "Eyes", "mesh": 1}, {"name": "Upper teeth", "mesh": 2},
+                     {"name": "Tongue", "mesh": 3}, {"name": "Locks", "mesh": 4}],
+           "extras": {"rac_face_rig": {"version": 1, "head_parts": ["Head", "Eyes", "Upper teeth", "Tongue", "Locks"],
+                                       "mouth_mask": {"node": "Head", "teeth": ["Upper teeth"]},
+                                       "eye_mask": {"node": "Head", "eyes": ["Eyes"]}}}}
+    body = json.dumps(doc).encode()
+    body += b" " * (-len(body) % 4)
+    glb = struct.pack("<4sII", b"glTF", 2, 12 + 8 + len(body)) + struct.pack("<II", len(body), 0x4E4F534A) + body
+    (tmp_path / "Hero.glb").write_bytes(glb)
+
+
+def rig_recipe(tmp_path, **fields):
+    path = recipe(tmp_path, **fields)
+    _face_rig_source(tmp_path)      # recipe() writes a stand-in source; this one carries a face rig
+    return path
+
+
+def test_a_face_rig_gets_the_game_names_and_keeps_its_own_fits(tmp_path):
+    plain = gr.resolve(recipe(tmp_path), tmp_path / "plain", ROOT)
+    assert plain["face_rig"] is None and plain["face_aliases"] == {}
+    assert plain["closed_lids"] == {"clear": "auto"} and plain["mouth"] == {"fit": "auto"}
+
+    job = gr.resolve(rig_recipe(tmp_path), tmp_path / "rig", ROOT)
+    rig = job["face_rig"]
+    assert rig["teeth_materials"] == ["Upper teeth (face rig)"] and rig["tongue_materials"] == ["Tongue (face rig)"]
+    assert rig["eye_materials"] == ["Amber eyes"] and rig["depth_offset_cm"] == gr.FACE_RIG_DEPTH_OFFSET_CM
+    # the game's blink, expressions and lip-sync names, both sides mirrored from the left
+    assert job["face_aliases"]["eye-left-closure"] == {"eyes_closed_l": 1.0}
+    assert job["face_aliases"]["eye-right-closure"] == {"eyes_closed_r": 1.0}
+    assert job["face_aliases"]["eyebrows-right-down"] == {"brow_lowerer_r": 0.9}
+    assert {"mouth-open", "mouth-pursing", "mouth-parling"} <= set(job["face_aliases"])
+    assert set(rig["aliases_missing"]) == {"nose-left-dilatation", "nose-right-dilatation"}
+    # the smirk is the rig's rest: the game's control is made as minus rest_neutral, then the neutral rest is baked
+    assert job["face_aliases"]["Ennix signature smirk"] == {"rest_neutral": -1.0}
+    assert rig["export_rest"] == {"rest_neutral": 1.0}
+    fixed = gr.resolve(rig_recipe(tmp_path, bake_morphs={"rest_neutral": 0.75}), tmp_path / "s", ROOT)
+    assert "Ennix signature smirk" not in fixed["face_aliases"] and fixed["face_rig"]["export_rest"] == {}
+    assert "bake_morphs" in fixed["face_rig"]["aliases_missing"]["Ennix signature smirk"]
+    # the installed hero head's names, which the player's face component drives now
+    assert job["face_aliases"]["Blink"] == {"eyes_closed_l": 1.0, "eyes_closed_r": 1.0}
+    assert job["face_aliases"]["Speak"] == {"jaw_drop": 1.0}
+    # the rig fitted its own lids and teeth; what turns with its head rides the head bone
+    assert job["closed_lids"]["clear"] is False and job["mouth"]["fit"] is False
+    assert {"Amber eyes", "Copper | locks", "Tongue (face rig)"} <= set(job["rigid_head_materials"])
+    assert "skin" not in job["rigid_head_materials"]
+    # an alias change is made at export: the rig steps are reused
+    tuned = gr.resolve(rig_recipe(tmp_path, face={"aliases": {"mouth-open": {"jaw_drop": 0.8}}}), tmp_path / "t", ROOT)
+    assert tuned["face_aliases"]["mouth-open"] == {"jaw_drop": 0.8}
+    assert gr.same_rig_inputs(tuned, job) == []
+    assert gr.resolve(rig_recipe(tmp_path, face={"aliases": False}), tmp_path / "f", ROOT)["face_aliases"] == {}
+    deep = gr.resolve(rig_recipe(tmp_path, face={"depth_offset_cm": {"eyes": 0.2}}), tmp_path / "d", ROOT)
+    assert deep["face_rig"]["depth_offset_cm"] == {"teeth": gr.FACE_RIG_DEPTH_OFFSET_CM["teeth"], "eyes": 0.2}
+    with pytest.raises(gr.GameReviewError, match="controls the face rig does not have"):
+        gr.resolve(rig_recipe(tmp_path, face={"aliases": {"mouth-open": {"jaw_open": 1}}}), tmp_path / "x", ROOT)
+    with pytest.raises(gr.GameReviewError, match="depth_offset_cm"):
+        gr.resolve(rig_recipe(tmp_path, face={"depth_offset_cm": {"lips": 1}}), tmp_path / "y", ROOT)
+    kept = gr.resolve(rig_recipe(tmp_path, mouth={"fit": True}), tmp_path / "k", ROOT)
+    assert kept["mouth"]["fit"] is True        # an explicit setting still wins
+
+
+def test_every_alias_side_is_mirrored_by_suffix():
+    assert gr._mirror("brow_lowerer_l") == "brow_lowerer_r"
+    assert gr._mirror("lip_funneler_lb") == "lip_funneler_rb" and gr._mirror("lip_suck_lt") == "lip_suck_rt"
+    assert gr._mirror("eye-left-slit") == "eye-right-slit" and gr._mirror("jaw_drop") == "jaw_drop"
+    for alias, combo in gr.FACE_RIG_ALIASES.items():
+        if "right" in alias:
+            assert all(not c.endswith(("_l", "_lb", "_lt")) for c in combo), alias
+
+
+def test_pressed_lips_press_rather_than_pout():
+    # The game closes the lips for M B P (Rhubarb A: mouth-compression 0.75) and presses them in combat. A chin raiser
+    # pouts the lower lip forward, which from the front parts the lips: Ennix K bared his teeth on every M B P.
+    pressed = gr.FACE_RIG_ALIASES["mouth-compression"]
+    assert not {"chin_raiser_t", "chin_raiser_b"} & set(pressed)
+    assert pressed["lip_pressor_l"] == pressed["lip_pressor_r"] == 1.0
+    # The F V shape is the one that tucks the lower lip up under the teeth, and keeps the chin raiser for it.
+    assert "chin_raiser_t" in gr.FACE_RIG_ALIASES["mouth-elevation"]
+
+
+def test_a_declared_tier_reaches_the_rig_gate_and_an_unknown_one_is_refused(tmp_path):
+    assert gr.resolve(recipe(tmp_path), tmp_path / "a", ROOT)["character_tier"] is None      # the flat budget holds
+    assert gr.resolve(recipe(tmp_path, character_tier="Hero"), tmp_path / "b", ROOT)["character_tier"] == "hero"
+    with pytest.raises(gr.GameReviewError, match="Unknown character tier 'champion'"):
+        gr.resolve(recipe(tmp_path, character_tier="champion"), tmp_path / "c", ROOT)
+    script = (ROOT / "scripts" / "run_game_review.ps1").read_text(encoding="utf-8-sig")
+    assert "@rigLandmarks @rigTier" in script and "'-Tier'" in script
+    gate = (ROOT / "scripts" / "run_rig_candidate.ps1").read_text(encoding="utf-8-sig")
+    assert "'--tier', $Tier" in gate and "+ $tierArgs)" in gate

@@ -91,17 +91,32 @@ function skinHead(root){
 }
 
 let weights={},target={},calib=null,mirror=true,swap=false;
-let tongue=0,tongueHeld=false;
-addEventListener('keydown',e=>{if(e.key==='t'||e.key==='T')tongueHeld=true});
-addEventListener('keyup',e=>{if(e.key==='t'||e.key==='T')tongueHeld=false});
+// MediaPipe reports no tongue. Hold T or the Tongue button. At full hold the tongue is out 1.7 and
+// down 0.6 with the jaw at least 0.5 (face_tongue.POSE): out alone reads as an open mouth from the
+// front. With rac face-live --python, GNM's landmark model also reads the tongue from the camera (tcam below).
+const TONGUE={tongue_out:1.7,tongue_down:.6,jaw_drop:.5};
+let tongue=0,tongueKey=false,tonguePress=false;
+const isT=e=>e.code==='KeyT'||e.key==='t'||e.key==='T';
+addEventListener('keydown',e=>{if(isT(e))tongueKey=true});
+addEventListener('keyup',e=>{if(isT(e))tongueKey=false});
+addEventListener('blur',()=>{tongueKey=tonguePress=false});
+const tongueButton=$('tongue');
+if(tongueButton){
+ tongueButton.addEventListener('pointerdown',e=>{tonguePress=true;tongueButton.setPointerCapture(e.pointerId)});
+ for(const ev of ['pointerup','pointercancel','lostpointercapture'])tongueButton.addEventListener(ev,()=>{tonguePress=false});
+}
+// Tongue camera (rac face-live --python): the server runs GNM's GLR landmarks on a crop of each
+// face, about 20 a second, and answers with tongue weights (face_tongue.py). They ease in here.
+const tcam={state:'off',reason:'',busy:false,last:0,sent:0,failed:0,level:0,target:{},w:{},at:0};
+window.__face.tongue=tcam;
 function apply(){
  for(const m of morphMeshes){
   const d=m.morphTargetDictionary,inf=m.morphTargetInfluences;
   for(const k in d)inf[d[k]]=0;
   for(const [n,w] of Object.entries(weights))if(n in d)inf[d[n]]=w;
   if('rest_neutral' in d)inf[d.rest_neutral]=1-(+$('smirk').value);
-  // The webcam tracker reports no tongue: T sticks it out, opening the jaw enough to show it.
-  if(tongue>.01){if('tongue_out' in d)inf[d.tongue_out]=tongue;if('jaw_drop' in d)inf[d.jaw_drop]=Math.max(inf[d.jaw_drop],.45*tongue)}
+  if(tongue>.01)for(const [n,w] of Object.entries(TONGUE))if(n in d)inf[d[n]]=Math.max(inf[d[n]],w*tongue);
+  for(const [n,w] of Object.entries(tcam.w))if(n in d&&w>.001)inf[d[n]]=Math.max(inf[d[n]],w);
  }
 }
 function setHead(yaw,pitch,roll){
@@ -144,7 +159,7 @@ const names=new Set();for(const m of morphMeshes)for(const k in m.morphTargetDic
 if(!names.has('rest_neutral')){$('smirk').style.display='none';$('restlabel').parentElement.style.display='none'}
 window.__face.targets=[...names].sort();window.__face.meshes=morphMeshes.map(m=>m.name);
 
-for(const [id,fmt] of [['gain',2],['smooth',2],['smirk',2],['head',2]])$(id).addEventListener('input',()=>{$('v'+id).textContent=(+$(id).value).toFixed(fmt);apply()});
+for(const [id,fmt] of [['gain',2],['smooth',2],['smirk',2],['head',2],['tsens',2]])$(id).addEventListener('input',()=>{$('v'+id).textContent=(+$(id).value).toFixed(fmt);apply()});
 $('mirror').onclick=()=>{mirror=!mirror;$('mirror').classList.toggle('on',mirror)};
 $('swap').onclick=()=>{swap=!swap;$('swap').classList.toggle('on',swap)};
 $('view').onclick=()=>setView('front');
@@ -154,8 +169,67 @@ function bars(){
  $('bars').innerHTML='<div style="color:var(--gold);margin-bottom:4px">Strongest controls</div>'+(top.map(([n,w])=>`<div class="bar"><b>${n}</b><i style="width:${Math.round(Math.min(w,1)*70)}px"></i></div>`).join('')||'<div style="color:var(--muted)">neutral</div>');
 }
 
+// rac face-live --unreal: the same weights (and the held tongue) go to a game review's play session, about 30 a
+// second, through this page's own server (it passes them on over UDP on this machine).
+let relay=null,relayBusy=false,relayLast=0;
+function sendRelay(){
+ if(!relay||relayBusy)return;const now=performance.now();if(now-relayLast<33)return;relayLast=now;relayBusy=true;
+ const w={};for(const [n,v] of Object.entries(weights))if(v>.001)w[n]=+v.toFixed(3);
+ if(tongue>.01)for(const [n,v] of Object.entries(TONGUE))w[n]=Math.max(w[n]||0,+(v*tongue).toFixed(3));
+ for(const [n,v] of Object.entries(tcam.w))if(v>.001)w[n]=Math.max(w[n]||0,+v.toFixed(3));
+ fetch('./live',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({w})})
+  .then(r=>{relay.sent++;if(!r.ok)relay.failed++}).catch(()=>{relay.failed++}).finally(()=>{relayBusy=false});
+}
+if(!q.has('pose'))fetch('./relay').then(r=>r.ok?r.json():null).then(j=>{if(!j)return;relay={...j,sent:0,failed:0};
+ window.__face.relay=relay;const el=$('relay');if(el){el.style.display='';el.textContent=`Sending to Unreal (UDP ${j.port}). Keep this window visible: a hidden tab stops tracking.`}}).catch(()=>{});
+
+function showTongue(){
+ const el=$('tonguecam');if(!el)return;const on=tcam.state==='ready';el.style.display='';
+ for(const id of ['tsens','tsenslabel'])$(id).style.display=on?'':'none';
+ el.textContent=on?`Tongue camera on (GNM landmarks) · ${tcam.level.toFixed(2)}`:tcam.state==='starting'?
+  'Tongue camera starting (loading GNM)…':`Tongue camera off: ${tcam.reason}`;
+}
+async function pollTongue(){
+ try{const j=await (await fetch('./tongue')).json();tcam.state=j.state;tcam.reason=j.reason||''}catch(e){tcam.state='off'}
+ showTongue();if(tcam.state==='starting')setTimeout(pollTongue,1000);
+}
+// Raw RGB, not JPEG: a canvas JPEG encode can take a second while the tracker keeps the page busy.
+const tcanvas=document.createElement('canvas'),tctx=tcanvas.getContext('2d',{willReadFrequently:true});
+function sendTongue(video,lm){
+ const now=performance.now();if(tcam.state!=='ready'||tcam.busy||now-tcam.last<50)return;
+ const W=video.videoWidth,H=video.videoHeight;let x0=1,y0=1,x1=0,y1=0;
+ for(const p of lm){x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y)}
+ x0*=W;x1*=W;y0*=H;y1*=H;if(x1-x0<20||y1-y0<20)return;
+ // A square around MediaPipe's face box, at most 448 px (GLR's own input size); outside the frame is black.
+ const side=Math.max(x1-x0,y1-y0)*1.8,ox=(x0+x1-side)/2,oy=(y0+y1-side)/2,N=Math.min(448,Math.round(side)),s=N/side;
+ if(tcanvas.width!==N)tcanvas.width=tcanvas.height=N;
+ tctx.fillStyle='#000';tctx.fillRect(0,0,N,N);tctx.drawImage(video,ox,oy,side,side,0,0,N,N);
+ const px=tctx.getImageData(0,0,N,N).data,rgb=new Uint8Array(N*N*3);
+ for(let i=0,j=0;i<px.length;i+=4,j+=3){rgb[j]=px[i];rgb[j+1]=px[i+1];rgb[j+2]=px[i+2]}
+ const head={size:N,crop:[ox,oy,s],box:[(x0-ox)*s,(y0-oy)*s,(x1-ox)*s,(y1-oy)*s],t:now,mirror,sensitivity:+$('tsens').value};
+ tcam.busy=true;tcam.last=now;
+ fetch('./tongue',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Face-Crop':JSON.stringify(head)},body:rgb})
+  .then(r=>r.json().then(j=>{tcam.sent++;
+   if(r.ok&&!j.error){tcam.target=j.weights||{};tcam.level=j.level;tcam.at=performance.now();tcam.info=j}
+   else{tcam.failed++;tcam.error=j.error||j.reason||String(r.status);if(!r.ok){tcam.state=j.state||'failed';tcam.reason=j.reason||'';tcam.target={};showTongue()}}}))
+  .catch(e=>{tcam.failed++;tcam.error=String(e)}).finally(()=>{tcam.busy=false});
+}
+function easeTongue(){
+ if(performance.now()-tcam.at>1500)tcam.target={};      // no answer for 1.5 s (face lost, worker stopped)
+ let moved=false;
+ for(const n of new Set([...Object.keys(tcam.target),...Object.keys(tcam.w)])){
+  const t=tcam.target[n]||0,w=tcam.w[n]||0;if(Math.abs(t-w)<.002){if(!t)delete tcam.w[n];else tcam.w[n]=t;continue}
+  tcam.w[n]=w+(t-w)*.3;moved=true;
+ }
+ return moved;
+}
+
 renderer.setAnimationLoop(()=>{
- const t=tongueHeld?1:0;if(Math.abs(tongue-t)>.005){tongue+=(t-tongue)*.25;apply()}
+ sendRelay();
+ const held=tongueKey||tonguePress,t=held?1:0;
+ if(tongueButton&&tongueButton.classList.contains('on')!==held)tongueButton.classList.toggle('on',held);
+ const eased=easeTongue();
+ if(Math.abs(tongue-t)>.005){tongue+=(t-tongue)*.25;apply()}else if(eased)apply();
  controls.update();renderer.render(scene,camera)});
 
 if(q.has('pose')){
@@ -165,7 +239,7 @@ if(q.has('pose')){
  apply();bars();setHead(...['yaw','pitch','roll'].map(k=>THREE.MathUtils.degToRad(+(q.get(k)||0))));
  $('cam').style.display='none';status('Review pose','ok');window.__face.ready=true;
 }else{
- status('Starting the face tracker…');
+ status('Starting the face tracker…');pollTongue();
  const {FaceLandmarker,FilesetResolver}=await import('./vendor/mediapipe/vision_bundle.mjs');
  const fileset=await FilesetResolver.forVisionTasks('./vendor/mediapipe/wasm');
  let tracker;
@@ -206,7 +280,8 @@ if(q.has('pose')){
      pose.yaw=pose.yaw*a+yaw*(1-a);pose.pitch=pose.pitch*a+pitch*(1-a);pose.roll=pose.roll*a+roll*(1-a);
      setHead(pose.yaw,pose.pitch,pose.roll);
     }
-    if(window.__face.frames%6===0)bars();
+    sendTongue(video,r.faceLandmarks[0]);
+    if(window.__face.frames%6===0){bars();if(tcam.state==='ready')showTongue()}
    }else if(window.__face.frames%30===0)status('Looking for your face…');
   }
   requestAnimationFrame(track);

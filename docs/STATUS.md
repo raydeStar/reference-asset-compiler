@@ -35,14 +35,47 @@ expression controls onto K. The rig also has eye gaze, teeth set back, a dark mo
 repainted for blinking, and masks for the mouth and eyes.
 [`rac face-live`](FACE_RIG.md#try-it-on-the-webcam) drives it from a webcam in a local page.
 
-- Rig: `work/ennix-face-20261218/rac3/Ennix-K-face.glb`, receipt `face-rig.json`, 75.8 MB.
-- It matches the prototype `Ennix-face.glb` (`README.md` there): same placement, matches, masks
-  and paint.
+- Rig: `work/ennix-face-20261218/rac4/Ennix-K-face.glb`, receipt `face-rig.json`, 75.8 MB. It is
+  rac3 with the tongue painted for being out; rac3 is the rollback.
 
 His first live test found awful eyes and teeth, a dead tongue and outline bands in the mouth.
-Those were fixed the same hour (`scratch/Ennix-live-fixes.png`): stencil masks, teeth fit, dark
-mouth interior, outline trimmed at the lips and eyes, and **T** for the tongue. His second test is
-pending. There is no Unreal mapping yet, and the rig is too large for Framewright.
+Those were fixed the same hour, and the result merged as PR #58. His second test found it "10x
+better", but the tongue still did not move. Since then (branch `claude/face-rig-unreal`, not yet
+tried by him):
+- **Tongue camera.** With GNM's interpreter, `rac face-live … --python …` reads the tongue from
+  the camera with GNM's landmark model ([FACE_RIG.md](FACE_RIG.md#tongue-camera)). It is measured
+  on GNM's sample clips and a fake webcam, not on his camera. T and the Tongue button still force it.
+- **Tongue look.** Out 1.7 and down 0.6, pink over its front 14 mm (it was short and liver-dark).
+
+**In the game.** The [game review road](GAME_REVIEW.md) now takes a face rig into The Aether Wars:
+- the face component's names are bridged (MakeHuman and the installed head's `Blink`/`Speak`);
+- the teeth get a 2 mm push and the mouth keeps its colours;
+- the vertex paint is kept and the ink stays dark;
+- `-FaceLive` drives the face from the webcam page in play mode, tongue camera included.
+
+The build is `work/ennix-game-20261219/game/attempt14` (recipe `game-review-v4.json`, a full run
+on v4: rac5's jaw repair, paint-matched colours, game weight with ink shells). It has the new body
+rig: joints measured from inside the limbs, so a long coat is not read as legs or arms, and the
+limb pass keeps his hands and thumbs off the coat ([GAME_REVIEW.md](GAME_REVIEW.md)). The bind
+caps the stand-in's holes, so his forearms are no longer lost and pinched to strings, and the
+layer pass looks through ink outlines, so his shirt no longer comes through the coat. Before and
+after: `work/ennix-rigfix-20261219/ba-a10-a12.jpg`, `motion-a11-a12.jpg` and
+`ba-a12-a14-attack.jpg`. The face pass finds
+every morph the game drives, the smirk included. attempt07 (rac4, live face and tongue,
+`work/ennix-game-20261218`) is the last build the artist drove from the webcam. Not yet passed by
+the artist in the game.
+
+Known gaps:
+- In long strides and lunges his trousers come through the back of the coat. The skirt needs
+  motion of its own, by physics or baked into the clips; the choice is open.
+- At 137,012 triangles (73,840 solid, the rest ink outline shells) he is over the hero ceiling
+  of 80,000, and the rig gate refuses him without a waiver.
+- Expressions in the game read, but subtly.
+- Upper canines show through the lip corners in wide open smiles from three-quarter views.
+- The rig is too large for Framewright.
+- The tongue camera is untested on a real webcam, and it has no `tongue_up`.
+
+All are in AGENT_TASKS.md, "Face rig follow-ups" and "Ennix in the game".
 
 ### Ennix K face planes
 

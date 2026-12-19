@@ -10520,3 +10520,176 @@ Its Ennix replay (rac3) matches the prototype: placement within 0.01 mm, identic
 outline trim and paint, and the same renders. It tracked through face-live at about 55 fps.
 K's buffer length is understated, as I's was; face-rig corrects it only in its own output.
 The artist's second live test is pending.
+
+### 2026-12-18 - Ennix face rig in The Aether Wars
+
+The artist asked whether Unreal can take the live expressions ("Yes, do Unreal next"). The game review road now takes
+a `rac face-rig` head into the game. Steps 01-04 came from attempt01 (`-ReuseFrom`); attempts 04-06 re-ran export,
+import, closeups and play.
+
+- **Names.** The face component drove nothing at first: since 2026-12-11 it drives the installed hero head's `Blink`,
+  `Speak` and `Ennix signature smirk`, not MakeHuman names. Blink and Speak are bridged. The smirk is the rig's
+  baked rest and stays reported. Adding all three would make the game treat the mesh as its own fitted hero
+  (`EnnixPresentation::IsFittedHero`).
+- **Mouth.** The teeth and tongue rendered white because the VertexColor link used pin 'RGB', which matches nothing
+  (the outputs are unnamed), and the call returned False. Every material link in the import now raises on False.
+- **Ink.** It rendered pale lilac as unlit emissive in the dark tomb. It is now lit with no specular, and stays dark.
+- **Close-ups.** The character's `TickCamera` reframes the boom every frame, so the play close-ups (line, webcam)
+  pause the actor tick and aim at the head bone with a 20 degree lens. Closeups now compile shaders synchronously
+  after a ten-frame warm-up per look; attempt04's first face shots caught the grey stand-in.
+- **Live.** The fake webcam drove the game through `rac face-live --unreal` at 15-17 packets a second, with no bad
+  packets and all 68 controls on the mesh.
+
+Evidence: `work/ennix-game-20261218/review/ennix-in-game-attempt06.jpg`, and `07-closeups/face.jpg` in attempt06.
+Attempts 02-05 were flushed to logs, reports and sheets (`flushed.json` in each); their finish blends were
+byte-identical copies of attempt01's. `scripts\verify.ps1` passed. Nothing is committed; the artist's review in
+game and on the webcam is pending.
+
+### 2026-12-18 - Ennix tongue from the camera
+
+The artist saw tongue-out face tracking "everyone on twitter" posts since Google's GNM release and asked to keep
+fine-tuning. MediaPipe has no tongue, so `rac face-live` now takes the GNM interpreter (`--python`, `--gnm-root`,
+`--cache-dir`, `--tongue-threads`) and starts `face_tongue_worker.py` there. The page sends raw RGB face crops to
+`/tongue`, and `face_tongue.py` turns GLR `edge_xxs`'s uncertainty on its 30 tongue-tip points into tongue weights.
+
+- **Measured** on GNM's four sample clips (`work/ennix-tongue-20261218`: `labels.json` by eye, `glr_set_*.npz`,
+  `simulate.py`): the tip sigma separates tongue out from in at AUC 0.997; where the points sit managed 0.72. Replayed
+  through the tracker it finds 59 of 61 tongue-out frames with 2 false of 327 (`tests/fixtures/gnm_tongue_clips.json`).
+- **Speed** on the 14900K, CPU only: 40 ms a crop on 4 LiteRT threads (130 ms at the default thread count, slower again
+  at 8-16). LiteRT's GPU path failed (`dxcompiler.dll`); GLR's large model took 3.2 s a frame and saw no more.
+  Canvas JPEG encoding took a second a crop in Chrome while the tracker ran, so crops go raw.
+- **Live chain.** A fake webcam made from the four clips (`fake-tongue.y4m`, 553 MB) drove the page at about 9 crops
+  a second with no failures, and through `--unreal` drove The Aether Wars on attempt06: 1,044 packets, none bad;
+  `face-live-tongue.png`, the play script's new shot, shows the tongue out with no key held.
+- **Tongue look.** Tracked, the old mix (out 1.3, down 0.4) stopped short and the tongue was liver-dark, painted for
+  the inside of the mouth. The pose is now out 1.7, down 0.6 for both the camera and T, and `rac face-rig` keeps the
+  tongue's colour over its front 14 mm (rac4: `work/ennix-face-20261218/rac4/Ennix-K-face.glb`). Candidates p1-p3
+  were tried in the browser first (`paints_b`, `paints_c`); a brighter one glowed inside a talking mouth.
+- **Game.** attempt07 is a full game-review run on rac4 (`game-review-rac4.json`). Its face pass matches attempt06
+  apart from the tongue. Live from the page it took 969 packets with none bad, and its `face-live-tongue.png` shows
+  the new tongue. The tongue tracker now eases by elapsed time, so a slower camera or machine reaches the same level
+  in the same time. The page holds the last answer for 1.5 s.
+
+Evidence: `work/ennix-tongue-20261218/ennix-tongue-sheet.jpg` and the folder's `README.md`. The fake webcam and raw
+page shots were flushed (`flushed.json`, 558 MiB). `scripts\verify.ps1` passed. Nothing is committed; the artist's
+review on his own webcam is pending.
+
+### 2026-12-19 - Ennix toward game-ready: weight, ink, jaw, colour
+
+The artist found Ennix "isn't really ready yet" and asked to continue until he is. Ready, for RAC, means deformation
+evidence and a cooked UE5 result; approving the look stays with the artist.
+
+- **Game weight.** `rac game-weight` ([GAME_WEIGHT.md](GAME_WEIGHT.md), committed 7d186d6) took rac4 from 905,021
+  triangles to 73,840 solid plus 63,172 of ink shells, every seam and morph kept on the head. On Blender's hair
+  collapse, card UVs overshot their islands (u 1.0085), so `decimate_part.py` now holds them to the part's own range:
+  crown 53,124 to 7,000 triangles with 125 loops held. The rig gate's "4 UV loops outside 0-1" was this.
+- **Tier.** A game-review recipe's `character_tier` reaches the rig gate. On attempt08 it refused the hero at 137,012
+  triangles against 80,000 with no waiver: the outline shells are the overrun (AGENT_TASKS "Outline budget").
+- **Ink in motion.** attempt07 showed black wedges under the jaw when he turned his head: the outline shells kept
+  their own weights and ignored the shape keys. They now follow the surface they outline (06c9c72); attempt08's
+  finish report: 189,467 shell vertices, gap median 1.91 mm, max 3.2 mm, 74 shape keys followed.
+- **Jaw.** The artist saw the chin and jaw "busted", on the left. At rest the head is symmetric (mirror gaps p95
+  2.1 mm). The fault was paint: K's neck rules read "below the jaw" from G's traced jaw line, and `np.interp` held its
+  end heights past the traced angles, so the jaw shadow and neck half-tone ran straight back to the nape. The left
+  end is the shorter (1.27 rad against -1.35), so more of that side was wrong. Rebuilt from K's own fields in
+  `work/ennix-jawangle-20261219` (`planes_jaw.py`): past its ends the line rises 40 mm over 0.30 rad and the shadow
+  thins to nothing; replaying K's code reproduces K byte for byte first. `rac face-rig` on the result (`rac5`)
+  matches rac4 in all 396 accessors (positions, colours, 69 morphs); only the skin atlas differs.
+- **Colour.** Measured against `ennix_turnaround_v3.png`, his coat was a saturated navy (b\* -13.6 against the art's
+  -1.8) and the garments 20-30% darker in linear light; his hands were lighter and more orange than his approved face.
+  New stage `rac paint-match` ([PAINT_MATCH.md](PAINT_MATCH.md)) grades textures to swatches on the art, or to
+  another material as seen. Plan `work/ennix-paint-match-20261219/plan-v2.json`: eight garments to swatches, both
+  hands to the face; all within dE 0.5 (`Ennix-K-jaw-paint-v2.glb`, sha 8589ca38...). Not fixed: the coat's cyan
+  stitching across the upper back and the stripe beside its front edge, which the art does not have.
+
+Evidence: `work/ennix-jawangle-20261219` (replay, repair, rac5), `work/ennix-paint-match-20261219` (plans, reports,
+`swatches.png`), `work/ennix-game-weight-20261219`. attempt08's closeups crashed Unreal at start-up
+(`NumPendingJobs` assertion in ShaderCompiler.cpp) with 23.4 of 24.5 GB of video memory held by two local LLM servers;
+attempt09 was stopped before Unreal for the same reason.
+
+**attempt10** (`work/ennix-game-20261219/game/attempt10`, v4 at game weight, full run with the GPU free) passed the
+UV hold (the rig gate now fails only on the budget). In it the artist's "hands are attached to the cloak in a funky
+way" was plain: in every attack and Aether power the coat skirt flew up like a cape with the arms. And much of what
+read as bad animation was the skeleton:
+
+- **Joints fitted to the coat.** The landmark step's crotch was the back vent of the coat (0.574 m; 0.842 m in fact),
+  the leg centrelines ran down the flaring skirt (hips 22 cm out, knees at 0.36 m inside the boots), the left arm
+  merged with the coat so its elbow sat 6 cm outside the forearm, and the right "elbow" was a puffy sleeve's bend
+  two-thirds of the way to the wrist (upper arm 36 cm, forearm 18). The step now measures from inside the limbs
+  (rays from a point inside a limb meet its own surface first): crotch as the first surface above the floor between
+  the legs, legs and a merged arm followed from inside, and a bend taken for an elbow only where it fits well and
+  where an elbow can be ([GAME_REVIEW.md](GAME_REVIEW.md#legs-and-arms-in-a-long-coat)). Ennix now: hips 0.91 m at
+  +-0.10, knees 0.50 m, elbows 1.11 and 1.13 m, upper arm 30-31 cm, forearm 22-24 cm.
+- **Hands welded to the coat.** The bind's voxel stand-in closed the gap between hands and skirt, so the heat weights
+  flowed both ways: 4,429 coat and 2,680 trouser vertices carried forearm or hand weight, and the hands carried thigh
+  and pelvis. Layer-follow then copied the hands' nail and ink-outline weights onto the cloth under the thumbs. The
+  new last pass, `bind.limb_enclosure_cm` (default 15), keeps forearm, hand and finger weight only on what wraps those
+  bones within a sleeve's, cuff's or glove's reach, and a hand moves only with its arm; ink outlines are no longer
+  layers. On attempt10's rig: coat, trousers and cuffs 0 vertices with forearm or hand weight, hands 0 leg weight.
+- **The smirk never reached the game.** Since attempt04 the face pass reported `Ennix signature smirk` missing: Unreal's
+  FBX import strips the blend shape's name (the mesh's, "Ennix") from the front of any morph that starts with it, so it
+  arrived as "signature smirk". The export now renames the mesh data when a morph starts with its name
+  (`shape_owner_name`, receipt `<fbx>.shapes.json`).
+
+Tests: `tests/test_landmark_helpers.py` (exact rays against cylinders and discs: a hand against a coat, a leg past a
+skirt, a crotch under a back panel, an arm on a coat, a bend where no elbow can be), a capsule figure in a coat in
+`tests/test_derive_humanoid_landmarks.py`, and `tests/test_game_review_bind.py`, a small figure whose skirt follows
+its hands at up to 100% without the pass and not at all with it, sleeves unchanged. Each new rule was broken in place
+and a test failed; the "first surface out from the bone" rule passed every test when broken, changed nothing on
+Ennix, and would have freed a flap sewn on a sleeve, so it was removed. Evidence: `work/ennix-rigfix-20261219/`
+(landmarks `land3`, binds `bound-try1..4`).
+
+**attempt11 and attempt12** (`work/ennix-game-20261219/game/`, full runs). attempt11 took the new landmarks (crotch
+0.842 m, both legs and the left arm followed from inside, elbows by proportion) and the limb pass: in attack and the
+Aether powers the coat no longer flies up with the arms, and the idle hands relax instead of clawing. But the artist
+saw the coat "clip through his back pretty badly", and the bind showed why: 1,490 vertices of the coat's back, knee to
+hip, followed the left thumb tip from 10 cm or more away. 27 coat vertices folded round the thumb, which is pressed
+5 mm into the skirt, kept its weight by the wrap rule, and the pass's refill and smoothing spread it. Fixed twice
+over: a finger's weight stays only on a piece that also wraps the hand, and the refill (`weight_fill.refill`, now
+tested without Blender) never brings back a weight the pass took away. Rebound on attempt11's rig: no coat vertex
+below 1 m with arm weight (806 keep the forearm's, all sleeve at 1.12-1.23 m), no thumb weight on the coat. attempt12
+is the full run with the fix: the back panel hangs with the coat where attempt11 swung it out behind him
+(`work/ennix-rigfix-20261219/motion-a11-a12.jpg`; poses `ba-a10-a12.jpg`), and the face pass finds every morph it
+drives (`unknown_morphs: []`; attempts 04-11 missed the smirk).
+
+Left for the coat: in a long stride or a lunge his trousers come through the back of the skirt (brown patches,
+`brown-patch.jpg`). The skirt is skinned to the hips and cannot follow a leg that swings far behind him. That is coat
+motion, not binding: chains with physics (the game's `Tools/CoatPhysics.py`, switched off for Character02 after it
+clipped) or coat motion baked into the clips (`clip_retarget.py`'s coat-follow, which Character02 ships). Not decided.
+The rig gate still fails only on the budget (137,012 triangles, outline shells; a decision for the artist).
+
+**attempt13 and attempt14** (`work/ennix-game-20261219/game/`, full runs). In attempt12's ChargedAttack the artist saw
+"string arms" and the jacket front with "mesh bleeding through". Both were the bind:
+
+- **String arms.** His hand-and-forearm skin is one tube, open at the elbow inside the rolled cuff and split by the
+  export into 342 pieces at its UV seams. A voxel remesh keeps only what a surface encloses, so the stand-in had no
+  forearm, and the hand was a loose piece the outer-surface step dropped: 90% of the hand skin lay more than 12 mm
+  from the stand-in (median 8.9 cm) and copied the coat's weights, half the upper arm's down the forearm, the wrist on
+  the thumb tip, nothing on the hand bone. Every bent elbow pinched the forearm to a string. The report said 100%
+  heat coverage: it measured the stand-in against itself. The bind now welds the stand-in's seams (0.1 mm) and caps
+  each open loop whose cap is at most half its piece's area (`bind.hole_cap_ratio`, default 0.5): 46 holes capped,
+  2 outlines left open (the insignia), 9 pieces dropped (779 before), the hand skin a median 0.9 mm from the stand-in.
+  The forearm rides the lower arm and its twist bones, the wrist half the hand, no thumb. A new report field,
+  `stand_in_gaps`, lists any material with over a quarter of its vertices more than two voxels from the stand-in.
+- **Shirt through the coat.** The layer pass stopped its search at the first ink outline, and every piece of an
+  inked character wears one a few millimetres out: 95% of the searches ended there, 275 vertices found a cover, and
+  the shirt kept its own weights under the coat's front panels. The search now passes through ink (1,943 covers
+  met), and a cover must lie outward of the vertex, two voxels past it shallower inside the stand-in than two voxels
+  behind the vertex, so a garment's inside does not take what lies within it (435 refused: the insides of his belt
+  and collar on his shirt, the buckle's back on the belt). Ennix: 1,508 covered (trousers 595, coat 311, shirt 281,
+  belt 163, collar 62).
+
+attempt13 had the caps and the ink pass-through; attempt14 adds the outward rule and matches the rebind (46 caps,
+1,508 covers, no stand-in gaps). In its ChargedAttack the forearms keep their shape and nothing comes through the
+coat (`work/ennix-rigfix-20261219/ba-a12-a14-attack.jpg`); the forearm skin rides lower arm and twist bones from
+elbow to wrist, the wrist 0.42 and 0.50 hand, no thumb, where attempt12's rode half the upper arm all the way down.
+The brown strap on his left coat edge is the paint noted above, there at rest too. Not yet seen by the artist.
+
+Tests: `tests/test_game_review_bind.py` gains an "open" figure built like his arms and chest (a forearm-and-hand
+tube cut into two pieces and open at the elbow inside a loose cuff, an inked shirt under a vest, a cape), with and
+without caps. Broken in place, each rule failed a test: no seam weld, ink stopping the search, a garment's inside
+taking what lies within, capping every loop. Four other measures of "outward" failed on Ennix (distance from the
+bones, from the skin, each surface's own depth, surfaces crossed to open air), and a diagnostic that sorted coat
+normals by direction from the body's axis counted 135 "lining" vertices that were mostly coat lying correctly under
+his shirt's collar points. Evidence: `work/ennix-rigfix-20261219/` (binds `bound-capfix`, `bound-both`,
+`bound-final`, `bound-pair`).

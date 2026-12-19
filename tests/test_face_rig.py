@@ -203,6 +203,18 @@ def test_teeth_are_set_back_and_coloured(built):
     assert doc["materials"][1]["pbrMetallicRoughness"]["baseColorFactor"] == [.2, .1, .1, 1]
 
 
+def test_tongue_keeps_its_colour_where_it_comes_out(built):
+    """Painted for being out, not only for the inside of the mouth: full colour over its front 14 mm."""
+    (doc, binary), report, head = built
+    prim = _mesh(doc, "Tongue")["primitives"][0]
+    pos, colour = (accessor(doc, binary, prim["attributes"][k]) for k in ("POSITION", "COLOR_0"))
+    back = pos[:, 2].max() - pos[:, 2]
+    tip = colour[back < .005]
+    assert len(tip) and np.allclose(tip, face_rig.MOUTH_COLOURS["tongue"], atol=1e-4)
+    if (back > face_rig.TONGUE_SHADE_M[1]).any():
+        assert np.allclose(colour[back > face_rig.TONGUE_SHADE_M[1]], np.multiply(face_rig.MOUTH_COLOURS["tongue"], .3))
+
+
 def test_masks_put_the_mouth_bag_last_and_record_ranges(built):
     (doc, binary), report, head = built
     rig = doc["extras"]["rac_face_rig"]
@@ -324,3 +336,238 @@ def test_cli_registers_both_commands():
     args = parser.parse_args(["face-rig", "a.glb", "out", "--node", "skin=Head", "--gaze", "10", "8"])
     assert args.node == ["skin=Head"] and args.gaze == [10.0, 8.0]
     assert parser.parse_args(["face-live", "a.glb", "--port", "5300"]).port == 5300
+
+
+def test_relay_passes_only_this_pages_json_to_the_game(tmp_path):
+    """rac face-live --unreal: GET /relay names the port; POST /live goes on over UDP, and nothing else does."""
+    import socket
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    game = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    game.bind(("127.0.0.1", 0))
+    game.settimeout(5)
+    port = game.getsockname()[1]
+    servers = {}
+    for label, relay in (("on", port), ("off", None)):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), face_rig._handler(tmp_path / "rig.glb", tmp_path / "m.task",
+                                                                         tmp_path, relay))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        servers[label] = server
+
+    def call(label, path, body=None, headers=None):
+        url = "http://127.0.0.1:%d%s" % (servers[label].server_address[1], path)
+        request = urllib.request.Request(url, data=body, headers=headers or {}, method="POST" if body else "GET")
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return response.status, response.read()
+        except urllib.error.HTTPError as error:
+            return error.code, b""
+
+    try:
+        assert call("on", "/relay") == (200, json.dumps({"port": port}).encode())
+        assert call("off", "/relay")[0] == 404
+        payload = json.dumps({"w": {"jaw_drop": 0.4, "tongue_out": 1.3}}).encode()
+        own = {"Content-Type": "application/json"}
+        assert call("on", "/live", payload, own)[0] == 204
+        assert json.loads(game.recvfrom(65536)[0]) == {"w": {"jaw_drop": 0.4, "tongue_out": 1.3}}
+        for headers in ({"Content-Type": "text/plain"},                                  # a cross-site form
+                        {**own, "Origin": "http://evil.example"}):                        # another site's script
+            assert call("on", "/live", payload, headers)[0] == 403
+        assert call("on", "/live", b"not json", own)[0] == 400
+        assert call("on", "/live", b"x" * (face_rig.RELAY_MAX_BYTES + 1), own)[0] == 403
+        assert call("off", "/live", payload, own)[0] == 403
+        game.settimeout(0.3)
+        with pytest.raises(socket.timeout):      # none of the refused posts reached the game
+            game.recvfrom(65536)
+    finally:
+        for server in servers.values():
+            server.shutdown()
+            server.server_close()
+        game.close()
+
+
+def test_a_refused_post_is_read_to_its_end_before_the_refusal(tmp_path):
+    """Closing a socket with unread bytes resets the connection on Windows, and the browser then loses the refusal.
+    Every refused /live and /tongue post must be read to its end first."""
+    class Kept(BytesIO):
+        def close(self):            # the handler closes its files when it finishes; keep them readable here
+            pass
+
+    class Connection:
+        def __init__(self, raw):
+            self.incoming, self.outgoing = Kept(raw), Kept()
+
+        def makefile(self, mode, *args, **kwargs):
+            return self.incoming if "r" in mode else self.outgoing
+
+        def sendall(self, data):
+            self.outgoing.write(data)
+
+    class Server:
+        server_address = ("127.0.0.1", 5288)
+
+    body = json.dumps({"w": {"jaw_drop": 0.4}}).encode()
+    oversize = b"x" * (face_rig.RELAY_MAX_BYTES + 1)
+    cases = [("/live", "text/plain", "", body, 9),
+             ("/live", "application/json", "Origin: http://evil.example\r\n", body, 9),
+             ("/live", "application/json", "", oversize, 9),
+             ("/live", "application/json", "", body, None),
+             ("/tongue", "application/octet-stream", "", b"\0" * 48, 9)]
+    for path, kind, extra, payload, relay in cases:
+        raw = ("POST %s HTTP/1.1\r\nHost: 127.0.0.1:5288\r\nContent-Type: %s\r\n%sContent-Length: %d\r\n\r\n"
+               % (path, kind, extra, len(payload))).encode() + payload
+        connection = Connection(raw)
+        face_rig._handler(tmp_path / "rig.glb", tmp_path / "m.task", tmp_path, relay)(connection, ("127.0.0.1", 1), Server())
+        assert connection.outgoing.getvalue().startswith(b"HTTP/1.0 403"), (path, kind, extra)
+        assert connection.incoming.tell() == len(raw), (path, kind, extra, "left %d bytes unread" % (len(raw) - connection.incoming.tell()))
+
+
+FAKE_TONGUE_WORKER = """
+import json, sys
+mode = sys.argv[1]
+if mode == "fail":
+    sys.stdout.write(json.dumps({"error": "ModuleNotFoundError: No module named 'gnm'"}) + "\\n")
+    sys.exit(1)
+sys.stdout.write(json.dumps({"ready": True, "preset": "fake", "threads": 1}) + "\\n")
+sys.stdout.flush()
+while True:
+    line = sys.stdin.buffer.readline()
+    if not line:
+        break
+    head = json.loads(line)
+    data = sys.stdin.buffer.read(head["n"])
+    sys.stdout.write(json.dumps({"level": 0.5, "weights": {"tongue_right": 0.4}, "bytes": len(data),
+                                 "size": head["size"], "mirror": head["mirror"]}) + "\\n")
+    sys.stdout.flush()
+"""
+
+
+def _tongue_worker(tmp_path, mode):
+    import sys
+    import time
+
+    script = tmp_path / "fake_worker.py"
+    script.write_text(FAKE_TONGUE_WORKER)
+    worker = face_rig.TongueWorker([sys.executable, str(script), mode], None)
+    for _ in range(200):
+        if worker.state != "starting":
+            break
+        time.sleep(.05)
+    return worker
+
+
+def test_tongue_crops_reach_only_the_worker_from_this_page(tmp_path):
+    """rac face-live --python: GET /tongue reports the worker; POST /tongue passes this page's raw crop to it."""
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    worker = _tongue_worker(tmp_path, "ok")
+    assert worker.state == "ready"
+    servers = {}
+    for label, tongue in (("on", worker), ("off", None)):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), face_rig._handler(tmp_path / "rig.glb", tmp_path / "m.task",
+                                                                         tmp_path, None, tongue))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        servers[label] = server
+
+    def call(label, body=None, headers=None):
+        url = "http://127.0.0.1:%d/tongue" % servers[label].server_address[1]
+        request = urllib.request.Request(url, data=body, headers=headers or {}, method="POST" if body else "GET")
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            return error.code, None
+
+    head = {"size": 32, "crop": [10, 20, 1.5], "box": [4, 4, 28, 30], "t": 5, "mirror": True, "sensitivity": 1}
+    own = {"Content-Type": "application/octet-stream", "X-Face-Crop": json.dumps(head)}
+    crop = bytes(32 * 32 * 3)
+    try:
+        assert call("on")[1]["state"] == "ready"
+        off = call("off")[1]
+        assert off["state"] == "off" and "--python" in off["reason"]
+        code, reply = call("on", crop, own)
+        assert code == 200 and reply["bytes"] == len(crop) and reply["size"] == 32 and reply["mirror"] is True
+        for headers, body in (({**own, "Content-Type": "image/jpeg"}, crop),                    # not a raw crop
+                              ({**own, "Origin": "http://evil.example"}, crop),                 # another site
+                              ({**own, "X-Face-Crop": json.dumps({**head, "size": 4096})}, crop),
+                              ({**own, "X-Face-Crop": json.dumps({**head, "box": [5, 5, 1, 1]})}, crop),
+                              ({**own, "X-Face-Crop": "not json"}, crop),
+                              ({"Content-Type": "application/octet-stream"}, crop),             # no header
+                              (own, crop[:-3])):                                                # short body
+            assert call("on", body, headers)[0] == 403
+        assert call("off", crop, own)[0] == 403
+        assert call("on", crop, own)[0] == 200      # still answering after the refusals
+    finally:
+        for server in servers.values():
+            server.shutdown()
+            server.server_close()
+        worker.close()
+
+
+def test_tongue_worker_that_cannot_start_says_why(tmp_path):
+    worker = _tongue_worker(tmp_path, "fail")
+    try:
+        assert worker.state == "failed" and "No module named 'gnm'" in worker.status()["reason"]
+        assert worker.ask({"size": 32}, bytes(3)) is None
+    finally:
+        worker.close()
+
+
+def test_live_reports_the_tongue_tracker(head, tmp_path, monkeypatch):
+    import sys
+
+    plain = _character(tmp_path / "Head.glb", head, hull=False)
+    doc, binary = read_glb(plain.read_bytes())
+    doc.setdefault("extras", {})["rac_face_rig"] = {"version": 1}
+    rig, model = tmp_path / "rig.glb", tmp_path / "face_landmarker.task"
+    rig.write_bytes(write_glb(doc, binary))
+    model.write_bytes(b"model")
+    page = tmp_path / "page"
+    for d in ("three", "@mediapipe/tasks-vision"):
+        (page / "node_modules" / d).mkdir(parents=True)
+    monkeypatch.setattr(face_rig, "PAGE", page)
+    parser = cli.build_parser()
+    args = parser.parse_args(["face-live", str(rig), "--model", str(model), "--python", sys.executable,
+                              "--tongue-threads", "6"])
+    report = face_rig.live(args, serve=False)
+    assert report["tongue"]["threads"] == 6 and Path(report["tongue"]["python"]) == Path(sys.executable).resolve()
+    assert len(report["tongue"]["worker_sha256"]) == 64
+    assert "held T" in face_rig.live(parser.parse_args(["face-live", str(rig), "--model", str(model)]),
+                                     serve=False)["tongue"]
+    with pytest.raises(ValueError, match="no interpreter"):
+        face_rig.live(parser.parse_args(["face-live", str(rig), "--model", str(model), "--python",
+                                         str(tmp_path / "missing" / "python.exe")]), serve=False)
+    with pytest.raises(ValueError, match="tongue-threads"):
+        face_rig.live(parser.parse_args(["face-live", str(rig), "--model", str(model), "--python", sys.executable,
+                                         "--tongue-threads", "0"]), serve=False)
+
+
+def test_cli_relay_port():
+    parser = cli.build_parser()
+    assert parser.parse_args(["face-live", "a.glb"]).unreal is None
+    assert parser.parse_args(["face-live", "a.glb", "--unreal"]).unreal == face_rig.RELAY_PORT
+    assert parser.parse_args(["face-live", "a.glb", "--unreal", "6000"]).unreal == 6000
+
+
+def test_game_review_reads_a_face_rig(built, tmp_path):
+    """The game review road finds a face rig's controls, head parts, mouth and eyes from the GLB's extras."""
+    from reference_asset_compiler import game_review
+
+    (doc, binary), _, _ = built
+    glb = tmp_path / "rig.glb"
+    glb.write_bytes(write_glb(doc, binary))
+    info = game_review.face_rig_info(glb)
+    assert {"jaw_drop", "eyes_closed_l", "tongue_out", "rest_neutral"} <= set(info["controls"])
+    rig = doc["extras"]["rac_face_rig"]
+    skin = rig["mouth_mask"]["node"]
+    assert info["teeth_materials"] and all("face rig" in m and "Tongue" not in m for m in info["teeth_materials"])
+    assert len(info["tongue_materials"]) == 1
+    assert not set(info["head_part_materials"]) & {m["name"] for m in doc["materials"]
+                                                   if m["name"].startswith(skin)}
+    assert game_review.face_rig_info(tmp_path / "missing.glb") is None

@@ -154,6 +154,11 @@ masks, reviewed live on a webcam with `rac face-live`. Review the mouth and
 lids in motion from front, three-quarter and side; the teeth check is evidence,
 not approval.
 
+Before the game, a finished character can have its garment colours graded to
+the authority artwork with [`rac paint-match`](PAINT_MATCH.md), then be brought
+to its tier's budget with [`rac game-weight`](GAME_WEIGHT.md), part by part.
+Both write a report beside their output; neither approves the look.
+
 ## 7. Runtime proof
 
 Import into a clean UE destination, bind to the expected skeleton, assign the
