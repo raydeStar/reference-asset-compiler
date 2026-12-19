@@ -29,7 +29,15 @@ $archivePath = [System.IO.Path]::GetFullPath($Archive)
 $cookReceipt = "$archivePath.cook.json"
 if (-not (Test-Path -LiteralPath $cookReceipt)) { throw "No cook receipt at $cookReceipt; cook with scripts/cook_motion_playtest.ps1 first." }
 $cook = Get-Content -LiteralPath $cookReceipt -Raw | ConvertFrom-Json
-$exe = [string]$cook.executable
+# The receipt records where the cook put the game. Look for it at the same place
+# inside this archive first, so a cooked playtest copied elsewhere still opens
+# its own game rather than one at the old path.
+$recordedArchive = [System.IO.Path]::GetFullPath([string]$cook.archive).TrimEnd('\')
+$recordedExe = [System.IO.Path]::GetFullPath([string]$cook.executable)
+$exe = $recordedExe
+if ($recordedExe.StartsWith($recordedArchive + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
+    $exe = Join-Path $archivePath $recordedExe.Substring($recordedArchive.Length + 1)
+}
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "The cooked game is missing: $exe" }
 
 if ($Receipt) {
