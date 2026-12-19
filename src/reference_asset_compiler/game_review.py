@@ -475,7 +475,7 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
     known = {"schema", "name", "version", "source", "source_sha256", "skin_materials", "hair_materials", "bind",
              "hand_fit", "arm_joints", "hair_motion", "face", "teeth_look", "closed_lids", "mouth",
              "rigid_head_materials", "bake_morphs", "head_weights", "scatter_mask_m", "skin_look", "hair_look",
-             "looks", "height_cm", "manny_refpose", "unreal", "notes"}
+             "looks", "height_cm", "manny_refpose", "unreal", "character_tier", "notes"}
     unknown = sorted(set(recipe) - known)
     if unknown:
         raise GameReviewError(f"unknown recipe fields: {', '.join(unknown)}")
@@ -495,6 +495,14 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
                 return candidate.resolve()
         raise GameReviewError(f"{label} does not exist: {value}")
 
+    tier = recipe.get("character_tier")
+    if tier is not None:
+        # the rig gate's triangle ceiling (profiles/triangle-budgets.json); without one the profile's flat budget holds
+        from .budgets import BudgetError, character_tier
+        try:
+            tier = character_tier(tier=str(tier))[0]["id"]
+        except BudgetError as problem:
+            raise GameReviewError(str(problem)) from problem
     source = locate(recipe.get("source"), "source")
     if source.suffix.lower() != ".glb":
         raise GameReviewError("source must be a .glb (the polished character)")
@@ -740,6 +748,7 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
             "unreal": str(out / "06-unreal"),
             "closeups": str(out / "07-closeups"),
         },
+        "character_tier": tier,
         "notes": recipe.get("notes", ""),
     }
     return job

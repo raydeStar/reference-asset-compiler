@@ -158,13 +158,14 @@ if ($ReuseFrom) {
         $rigLandmarks = @('-Landmarks', $landmarksFile)
     }
     $rigDir = $paths.rig
+    $rigTier = @(if ($job.PSObject.Properties['character_tier'] -and $job.character_tier) { '-Tier', [string]$job.character_tier })
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     $started = Get-Date
     try {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'run_rig_candidate.ps1') `
             -InputMesh $paths.single -OutputDirectory $rigDir -Profile ue5_manny -Backbone landmark -Blender $blenderPath `
-            -CompilerPython $python @rigLandmarks *> (Join-Path $out 'logs\02-rig.log')
+            -CompilerPython $python @rigLandmarks @rigTier *> (Join-Path $out 'logs\02-rig.log')
         $rigCode = $LASTEXITCODE
     } finally { $ErrorActionPreference = $previous }
     $stem = [System.IO.Path]::GetFileNameWithoutExtension($paths.single)

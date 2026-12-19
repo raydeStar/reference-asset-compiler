@@ -328,7 +328,7 @@ def closeup_steps():
         return [('motion', 'default', (clip, fraction, view)) for clip in STATE['motion_clips']
                 for view in MOTION_VIEWS for fraction in MOTION_FRACTIONS]
     steps = [('face', look, view) for look in LOOKS for view in JOB['face_views']]
-    steps += [('body', 'default', view) for view in JOB['body_views']]
+    steps += [('body', look, view) for look in LOOKS if look == 'default' or dresses(look) for view in JOB['body_views']]
     if FACE_PASS and 'face' in STATE:
         steps += [('expr', 'default', (state, view)) for state in JOB['face_states'] for view in FACE_PASS_VIEWS]
         steps += [('viseme', 'default', (shape, view)) for shape in JOB['visemes'] for view in FACE_PASS_VIEWS]
@@ -378,7 +378,12 @@ def shot_label(part, look, view):
         return f'motion_{clip[0]}_{side[0]}_{int(round(fraction * 100)):02d}'
     if part in ('expr', 'viseme'):
         return f'face_{"" if part == "expr" else "viseme_"}{view[0]}_{view[1][0]}'
-    return f'body_{view[0]}'
+    return f'body_{view[0]}' if look == 'default' else f'{look}_body_{view[0]}'
+
+
+def dresses(look):
+    """Whether a look changes more than skin, hair and mouth (a garment): then the body is shot in it as well."""
+    return any(target not in ('skin', 'hair', 'teeth', 'mouth', 'tongue') for target in JOB['looks'].get(look, {}))
 
 
 def closeups(pawn, t):

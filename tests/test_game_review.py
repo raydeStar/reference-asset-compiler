@@ -328,3 +328,14 @@ def test_pressed_lips_press_rather_than_pout():
     assert pressed["lip_pressor_l"] == pressed["lip_pressor_r"] == 1.0
     # The F V shape is the one that tucks the lower lip up under the teeth, and keeps the chin raiser for it.
     assert "chin_raiser_t" in gr.FACE_RIG_ALIASES["mouth-elevation"]
+
+
+def test_a_declared_tier_reaches_the_rig_gate_and_an_unknown_one_is_refused(tmp_path):
+    assert gr.resolve(recipe(tmp_path), tmp_path / "a", ROOT)["character_tier"] is None      # the flat budget holds
+    assert gr.resolve(recipe(tmp_path, character_tier="Hero"), tmp_path / "b", ROOT)["character_tier"] == "hero"
+    with pytest.raises(gr.GameReviewError, match="Unknown character tier 'champion'"):
+        gr.resolve(recipe(tmp_path, character_tier="champion"), tmp_path / "c", ROOT)
+    script = (ROOT / "scripts" / "run_game_review.ps1").read_text(encoding="utf-8-sig")
+    assert "@rigLandmarks @rigTier" in script and "'-Tier'" in script
+    gate = (ROOT / "scripts" / "run_rig_candidate.ps1").read_text(encoding="utf-8-sig")
+    assert "'--tier', $Tier" in gate and "+ $tierArgs)" in gate

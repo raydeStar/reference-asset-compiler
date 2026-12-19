@@ -181,3 +181,51 @@ def test_a_reduced_model_keeps_its_morph_and_seam_exact_and_rebuilds_its_shell(t
     assert len(faces(doc, binary, shell)) == len(faces(doc, binary, primitive))
     assert len(shell["targets"]) == 1
     assert report["outlines"]["Skin"]["width_mm"] == 1.6
+
+
+def _hair_cards(path: Path, count=6, rows=24, columns=6):
+    """Twisted, waved strips whose UVs tile u across [0, 1] and run v from 0 to 1, as card hair does."""
+    rng = np.random.default_rng(3)
+    points, uv, triangles = [], [], []
+    for card in range(count):
+        base, twist = len(points), rng.uniform(-1, 1)
+        for j in range(rows):
+            t = j / (rows - 1)
+            for i in range(columns):
+                s = i / (columns - 1)
+                angle = twist * t * 2 + card * .9
+                points.append(((s - .5) * .03 * np.cos(angle) + card * .01, t * .15,
+                               (s - .5) * .03 * np.sin(angle) + .02 * np.sin(t * 6 + card) + .4 * (s - .5) ** 2))
+                uv.append(((card + s) / count, t))
+        for j in range(rows - 1):
+            for i in range(columns - 1):
+                a = base + j * columns + i
+                triangles += [(a, a + 1, a + columns + 1), (a, a + columns + 1, a + columns)]
+    doc = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=[0])], nodes=[dict(name="cards", mesh=0)],
+               meshes=[], materials=[dict(name="hair")], accessors=[], bufferViews=[], buffers=[dict(byteLength=0)])
+    buffer = bytearray()
+    prim = dict(attributes={"POSITION": append_accessor(doc, buffer, np.array(points, "<f4"), "VEC3"),
+                            "TEXCOORD_0": append_accessor(doc, buffer, np.array(uv, "<f4"), "VEC2")},
+                indices=append_accessor(doc, buffer, np.array(triangles, "<u2").ravel(), "SCALAR", 5123, 34963),
+                material=0)
+    doc["meshes"].append(dict(name="cards", primitives=[prim]))
+    doc["buffers"][0]["byteLength"] = len(buffer)
+    path.write_bytes(write_glb(doc, buffer))
+
+
+@pytest.mark.skipif(not os.environ.get("RAC_BLENDER"), reason="Set RAC_BLENDER for real Blender checks")
+def test_blenders_collapse_keeps_card_uvs_inside_the_range_the_part_used(tmp_path):
+    # Ennix K's crown came back from the collapse at u 1.0085 (four UV loops outside 0-1 at the rig gate). With the
+    # texture repeating, those corners sample the far side of the atlas. These cards, unheld, reach v -0.009 and 1.010.
+    _hair_cards(tmp_path / "cards.glb")
+    script = Path(__file__).resolve().parents[1] / "scripts" / "blender" / "decimate_part.py"
+    run = subprocess.run([os.environ["RAC_BLENDER"], "-b", "--factory-startup", "--python", str(script), "--",
+                          str(tmp_path / "cards.glb"), str(tmp_path / "out.glb"), str(tmp_path / "out.json"), "240"],
+                         capture_output=True, text=True, timeout=300)
+    assert run.returncode == 0, run.stdout[-2000:]
+    doc, binary = read_glb((tmp_path / "out.glb").read_bytes())
+    uv = accessor(doc, binary, doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"])
+    report = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
+    assert report["triangles_after"] <= 260
+    assert uv.min() >= 0 and uv.max() <= 1
+    assert report["uv_clamped_loops"] > 0                                  # the fixture does overshoot unheld

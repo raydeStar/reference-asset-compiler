@@ -35,6 +35,8 @@ escalations are retained verbatim so nobody repeats them. Start with
 - [HAIR_DETAIL.md](HAIR_DETAIL.md) covers the local directional finish for static hair sculpts and the Remora and Ennix replays.
 - [FACE_RIG.md](FACE_RIG.md) — facial expressions for GNM-built heads: `rac face-rig` bakes 68 OpenXR-named morphs, gaze, teeth fit and masks; `rac face-live` drives them from a webcam, locally.
 - [RAIDER_POLISH_REPLAY.md](RAIDER_POLISH_REPLAY.md) - exact Raider replay and the boundary between shared stages and artistic decisions.
+- [PAINT_MATCH.md](PAINT_MATCH.md) — `rac paint-match` grades garment textures to colours measured on the authority artwork (or to another material as seen); geometry and other maps untouched.
+- [GAME_WEIGHT.md](GAME_WEIGHT.md) — `rac game-weight` reduces a finished many-part character to a game budget, part by part: morphs and seams kept on the face, garments re-baked, card hair's UVs held.
 - [GAME_REVIEW.md](GAME_REVIEW.md) — the paved road from a polished character GLB to a playable, closeup-checked review in the game: one recipe, one command, Remora's fixes as defaults.
 - [CLOSE_INSPECTION.md](CLOSE_INSPECTION.md) — close material checks, distance renders, class relief and protected repairs.
 - [REFERENCE_PATCH.md](REFERENCE_PATCH.md) — registered concept-conditioned surface repairs, UV coverage, payload cleanup and the Raider quality checkpoint.

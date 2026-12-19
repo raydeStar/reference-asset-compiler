@@ -20,6 +20,9 @@
 .PARAMETER ProfileFile
   A resolved profile JSON (for example one carrying a tri_budget_waiver, as
   compile_asset.ps1 writes) to use instead of profiles\skeletons\<Profile>.json.
+.PARAMETER Tier
+  The character's tier in profiles\triangle-budgets.json (hero, boss, elite, regular, npc): the rig
+  gate holds the mesh to the top of that tier's range instead of the profile's flat tri_budget.
 
 .PARAMETER Backbone
   auto (default) picks Auto-Rig Pro when available for humanoids; arp forces it
@@ -41,6 +44,7 @@ param(
     [Parameter(Mandatory = $true)][ValidateSet('ue5_manny', 'ue4_mannequin', 'mascot_biped_tail', 'quadruped_cat')][string] $Profile,
     [ValidateSet('auto', 'arp', 'landmark')][string] $Backbone = 'auto',
     [string] $ProfileFile,
+    [string] $Tier,
     [string] $HandLandmarks,
     [string] $RingProfile,
     [string] $BindingReport,
@@ -157,7 +161,8 @@ if ($route -eq 'arp') {
         $landmarksPath = Join-Path $landmarkDir 'mascot-landmarks.json'
     }
     Invoke-Blender -Label 'build skeleton and bind' -Arguments @('--python', (Join-Path $repoRoot 'scripts\blender\rig_from_landmarks.py'), '--', $inputPath, $landmarksPath, $profilePath, $riggedFbx, (Join-Path $outputPath 'rig-candidate.json'))
-    Invoke-Blender -Label "gate rig ($Profile)" -Arguments @('--python', (Join-Path $repoRoot 'scripts\blender\gate_rig.py'), '--', $riggedFbx, $profilePath, $gateReport)
+    $tierArgs = @(if ($Tier) { '--tier', $Tier })
+    Invoke-Blender -Label "gate rig ($Profile)" -Arguments (@('--python', (Join-Path $repoRoot 'scripts\blender\gate_rig.py'), '--', $riggedFbx, $profilePath, $gateReport) + $tierArgs)
     Invoke-Blender -Label 'deformation suite' -Arguments @('--python', (Join-Path $repoRoot 'scripts\blender\deform_test.py'), '--', $riggedFbx, $deformDir, $deformReport, '900', $Profile)
 }
 

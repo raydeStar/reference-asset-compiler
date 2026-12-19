@@ -67,6 +67,11 @@ def rows_for(attempt, looks, tag='', poses=False):
         rows.append((f'{tag}{title} - face, look: {look}', cells))
     cells = [(v[0].replace('_', ' '), cell(shots / f'body_{v[0]}.png', BODY_CROP)) for v in job['body_views']]
     rows.append((f'{tag}{title} - body, idle', cells))
+    for look in looks:      # a look that dresses the body differently is shot on the body too
+        dressed = [(v[0].replace('_', ' '), shots / f'{look}_body_{v[0]}.png') for v in job['body_views']]
+        if look != 'default' and any(path.is_file() for _, path in dressed):
+            rows.append((f'{tag}{title} - body, idle, look: {look}',
+                         [(caption, cell(path, BODY_CROP)) for caption, path in dressed]))
     done = shots / 'done.json'
     for pose in (json.loads(done.read_text(encoding='utf-8')).get('poses', []) if done.is_file() and poses else []):
         cells = [(v[0].replace('_', ' '), cell(shots / f'pose_{pose}_{v[0]}.png', BODY_CROP)) for v in job['body_views']]
