@@ -14,11 +14,12 @@
   before and after the launch. A run that outlives -TimeoutSeconds is stopped
   by its own process id; nothing else is touched. A changed boot time or a new
   BlueScreen report stops everything: no further launch. It never starts beside
-  another Unreal editor, cook or game process. Before each launch it
-  samples nvidia-smi -GpuSamples times over about -GpuSampleSeconds seconds; if
-  the GPU is busier than -GpuBusyPercent on average (other work on the
-  machine), it does not launch, waits and samples again, and after
-  -GpuWaitMinutes it stops with the remaining rates unrun. Then
+  another Unreal editor, cook or game process (-UnrealProcesses, and the
+  game's own name), and before each launch it samples nvidia-smi -GpuSamples
+  times over about -GpuSampleSeconds seconds; while either is busy (other work
+  on the machine, the GPU above -GpuBusyPercent on average) it does not launch,
+  waits and checks again, and after -GpuWaitMinutes it stops with the remaining
+  rates unrun. Then
   scripts/ue5/motion_playtest.py replays the traces against the package firing
   rule and writes <Output>\receipt.json. The receipt never holds a verdict on
   how the motion looks; that is the artist's (play_motion_playtest.ps1).
@@ -61,7 +62,9 @@ $exe = [string]$cook.executable
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "The cooked game is missing: $exe" }
 $outputPath = [System.IO.Path]::GetFullPath($Output)
 if (Test-Path -LiteralPath $outputPath) { throw "Output exists: $outputPath. Choose a fresh folder." }
-$packages = @($Package | ForEach-Object { [System.IO.Path]::GetFullPath($_) })
+# powershell -File passes "-Package a,b" as one string: split it here.
+$packages = @($Package | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().Trim('"') } | Where-Object { $_ } |
+    ForEach-Object { [System.IO.Path]::GetFullPath($_) })
 foreach ($item in $packages) { if (-not (Test-Path -LiteralPath $item)) { throw "Package not found: $item" } }
 $compilerPython = & (Join-Path $PSScriptRoot 'resolve_python.ps1') -Python $CompilerPython
 $guard = Join-Path $PSScriptRoot 'workstation_guard.ps1'
@@ -71,24 +74,35 @@ function Write-Json([string] $Path, $Value) {
     [System.IO.File]::WriteAllText($Path, ($Value | ConvertTo-Json -Depth 8), $utf8)
 }
 
-# Wait until the GPU is quiet enough not to stack this run on someone else's work.
-function Wait-QuietGpu {
+# Wait until no other Unreal process runs and the GPU is quiet enough not to stack this run on
+# someone else's work. Gives up after -GpuWaitMinutes; never touches the other work.
+function Wait-ClearToLaunch {
     $deadline = [DateTime]::UtcNow.AddMinutes($GpuWaitMinutes)
+    $unrealNames = @($UnrealProcesses) + @([System.IO.Path]::GetFileNameWithoutExtension($exe))
     $rounds = @()
     while ($true) {
+        $busy = @(Get-Process -Name $unrealNames -ErrorAction SilentlyContinue | ForEach-Object { "$($_.ProcessName) $($_.Id)" })
         $samples = @()
-        for ($i = 0; $i -lt $GpuSamples; $i++) {
-            if ($i -gt 0 -and $GpuSamples -gt 1) { Start-Sleep -Seconds ([math]::Floor($GpuSampleSeconds / ($GpuSamples - 1))) }
-            $snapshot = & $guard
-            if ($snapshot.gpu) { $samples += [double]$snapshot.gpu.utilization_percent }
+        if (-not $busy.Count) {
+            for ($i = 0; $i -lt $GpuSamples; $i++) {
+                if ($i -gt 0 -and $GpuSamples -gt 1) { Start-Sleep -Seconds ([math]::Floor($GpuSampleSeconds / ($GpuSamples - 1))) }
+                $snapshot = & $guard
+                if ($snapshot.gpu) { $samples += [double]$snapshot.gpu.utilization_percent }
+            }
         }
         $average = $(if ($samples.Count) { ($samples | Measure-Object -Average).Average } else { $null })
-        $round = [ordered]@{ taken_utc = [DateTime]::UtcNow.ToString('o'); utilization_percent = $samples; average = $average }
-        $rounds += $round
-        if ($null -eq $average) { return [ordered]@{ quiet = $true; note = 'nvidia-smi unavailable'; rounds = $rounds } }
-        if ($average -le $GpuBusyPercent) { return [ordered]@{ quiet = $true; threshold = $GpuBusyPercent; rounds = $rounds } }
-        Write-Host "MOTION_PLAYTEST_GPU_BUSY average $([math]::Round($average, 1))% > $GpuBusyPercent%; not launching yet."
-        if ([DateTime]::UtcNow -ge $deadline) { return [ordered]@{ quiet = $false; threshold = $GpuBusyPercent; rounds = $rounds } }
+        $rounds += [ordered]@{ taken_utc = [DateTime]::UtcNow.ToString('o'); other_unreal = $busy
+            utilization_percent = $samples; average = $average }
+        if ($busy.Count) {
+            $reason = "another Unreal process was running ($($busy -join ', '))"
+        } elseif ($null -ne $average -and $average -gt $GpuBusyPercent) {
+            $reason = "the GPU averaged $([math]::Round($average, 1))% (over $GpuBusyPercent%)"
+        } else {
+            return [ordered]@{ clear = $true; threshold = $GpuBusyPercent; rounds = $rounds
+                note = $(if ($null -eq $average) { 'nvidia-smi unavailable' } else { $null }) }
+        }
+        if ([DateTime]::UtcNow -ge $deadline) { return [ordered]@{ clear = $false; reason = $reason; threshold = $GpuBusyPercent; rounds = $rounds } }
+        Write-Host "MOTION_PLAYTEST_WAITING $reason; not launching yet."
         Start-Sleep -Seconds 120
     }
 }
@@ -108,19 +122,9 @@ foreach ($hz in $Rates) {
             refused = $stopped; crash_check = $sinceStart })
         break
     }
-    $gpuGate = Wait-QuietGpu
-    if (-not $gpuGate.quiet) {
-        $stopped = "the GPU stayed busier than $GpuBusyPercent% for $GpuWaitMinutes minutes before the $hz Hz launch"
-        Write-Json (Join-Path $folder 'runner.json') ([ordered]@{
-            schema = 'reference-asset-compiler.ue-motion-playtest-runner.v1'; tick_hz = $hz; launched = $false
-            refused = $stopped; gpu_gate = $gpuGate })
-        break
-    }
-    # One Unreal process at a time on this machine: never start beside an editor, cook or game.
-    $unrealNames = @($UnrealProcesses) + @([System.IO.Path]::GetFileNameWithoutExtension($exe))
-    $busy = @(Get-Process -Name $unrealNames -ErrorAction SilentlyContinue)
-    if ($busy.Count) {
-        $stopped = "another Unreal process was running before the $hz Hz launch ($(($busy | ForEach-Object { "$($_.ProcessName) $($_.Id)" }) -join ', '))"
+    $gpuGate = Wait-ClearToLaunch
+    if (-not $gpuGate.clear) {
+        $stopped = "$($gpuGate.reason) for $GpuWaitMinutes minutes before the $hz Hz launch"
         Write-Json (Join-Path $folder 'runner.json') ([ordered]@{
             schema = 'reference-asset-compiler.ue-motion-playtest-runner.v1'; tick_hz = $hz; launched = $false
             refused = $stopped; gpu_gate = $gpuGate })

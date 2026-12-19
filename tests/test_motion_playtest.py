@@ -431,7 +431,8 @@ def test_the_runner_launches_once_per_rate_with_a_crash_check_and_writes_the_rec
         assert runner['exit_code'] == 0 and runner['timed_out'] is False and runner['crash_check']['clean'] is True
         assert runner['insights_trace_bytes'] == len(b'utrace stand-in')
         assert f'-RACPlaytestHz={rate["tick_hz"]}' in runner['arguments']
-        assert runner['gpu_gate']['quiet'] is True and len(runner['gpu_gate']['rounds']) == 1
+        assert runner['gpu_gate']['clear'] is True and len(runner['gpu_gate']['rounds']) == 1
+        assert runner['gpu_gate']['rounds'][0]['other_unreal'] == []
     assert 'MOTION_PLAYTEST_MEASURED' in result.stdout
     again = run()
     assert again.returncode != 0 and 'Output exists' in again.stdout + again.stderr
@@ -455,11 +456,12 @@ def test_the_runner_never_starts_beside_a_running_process_of_the_same_game(tmp_p
     result = subprocess.run(
         ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'scripts/run_motion_playtest.ps1'),
          '-Archive', str(archive), '-Output', str(output), '-Package', str(package_root), '-PauseSeconds', '0',
-         '-GpuBusyPercent', '100', '-GpuSamples', '1', '-GpuSampleSeconds', '0',
+         '-GpuBusyPercent', '100', '-GpuSamples', '1', '-GpuSampleSeconds', '0', '-GpuWaitMinutes', '0',
          '-UnrealProcesses', 'rac-test-no-such-process', '-CompilerPython', sys.executable],
         capture_output=True, text=True, timeout=120)
     assert result.returncode == 3, result.stdout + result.stderr
     assert 'MOTION_PLAYTEST_STOPPED another Unreal process was running' in result.stdout
+    assert 'for 0 minutes before the 30 Hz launch' in result.stdout
     runner = json.loads((output / '30hz' / 'runner.json').read_text(encoding='utf-8-sig'))
     assert runner['launched'] is False and 'another Unreal process' in runner['refused']
     assert not (game.parent / 'launched.txt').exists()
