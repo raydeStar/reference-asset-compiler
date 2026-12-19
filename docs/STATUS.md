@@ -78,9 +78,17 @@ every morph the game drives, the smirk included. attempt07 (rac4, live face and 
 `work/ennix-game-20261218`) is the last build the artist drove from the webcam. Not yet passed by
 the artist in the game.
 
+**Moving in the game** (branch `feat/game-review-coat`, 2026-12-19). The newest build is
+`work/ennix-game-20261219/game/attempt19` (recipe `game-review-v4-coat.json`). Its coat skirt has six bone chains
+moved by the game's own coat physics, with gentler tuning (`unreal.coat_physics`). The bind keeps upper-arm
+weight near the upper arm (`bind.upperarm_reach_cm` 9), so his coat stays over the shirt with his arms overhead.
+His climb reach is fitted (214, 80.5, 63.5). Filmed in play walking, running, jumping, climbing a 7 m wall and
+pulling up, and jumping to a ledge and pulling up: `work/ennix-motion-20261219/ennix-walk-jump-climb-v2.mp4`
+([GAME_REVIEW.md](GAME_REVIEW.md#coat-motion)). Not yet passed by the artist in play.
+
 Known gaps:
-- In long strides and lunges his trousers come through the back of the coat. The skirt needs
-  motion of its own, by physics or baked into the clips; the choice is open.
+- With a knee raised high (a jump's tuck, a climb) the coat's front panels ride up on the thigh to
+  100-114 degrees from hanging; the side and back stay under 61.
 - At 137,012 triangles (73,840 solid, the rest ink outline shells) he is over the hero ceiling
   of 80,000, and the rig gate refuses him without a waiver.
 - Expressions in the game read, but subtly.

@@ -365,3 +365,26 @@ def test_a_hem_ray_that_slips_through_a_vent_finds_the_coat_beside_it(tmp_path):
     assert back["radius_hem_m"] == pytest.approx(0.2953, abs=0.006)
     assert all(c["hem_found"] for c in receipt["chains"].values())
     assert receipt["chains"]["front_l"]["hem_ray_deg"] == 25.0
+
+
+@needs_blender
+def test_the_game_review_keeps_the_coated_blend_and_exports_it_itself(tmp_path):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "make.py").write_text(MAKE)
+    source = tmp_path / "Synth_UE5.blend"
+    blender("--python", tmp_path / "make.py", "--", source)
+    profile = tmp_path / "job.json"
+    profile.write_text(json.dumps({"name": "Synth", "coat": {"open_front": True}}))
+    coated, receipt_path = tmp_path / "coated.blend", tmp_path / "Synth.coat.json"
+    blender(source, "--python", ROOT / "scripts/blender/add_coat_chains.py", "--", "--profile", profile,
+            "--receipt", receipt_path, "--save-blend", coated, "--no-export")
+    receipt = json.loads(receipt_path.read_text())
+    assert receipt["fbx"] is None and receipt["fbx_sha256"] is None
+    assert receipt["coated_blend"] == str(coated.resolve())
+    assert not list(tmp_path.glob("**/*.fbx"))                      # no export of its own
+    bones = set(dump(tmp_path, coated, "coated.json")["bones"])
+    assert {"coat_front_01_l", "coat_back_03_r", "coat_back_end_r"} <= bones
+    refused = subprocess.run([BLENDER, "-b", "--factory-startup", "--python-exit-code", "1", str(source), "--python",
+                              str(ROOT / "scripts/blender/add_coat_chains.py"), "--", "--profile", str(profile),
+                              "--no-export"], capture_output=True, text=True, timeout=300)
+    assert refused.returncode != 0 and "--no-export needs --save-blend and --receipt" in refused.stderr

@@ -730,6 +730,22 @@ def retarget_secondary(target, source_path):
                                     'pose_offsets': offsets, 'montages': relinked}
 
 
+def coat_physics(mesh):
+    """A rig with coat-tail chains (the recipe's coat block, step 04b-coat) gets the game's own coat physics
+    (Tools/CoatPhysics.py): an AnimDynamics post-process AnimBP on the mesh, which runs after whatever the pawn plays,
+    with spheres on the thighs and calves that the chains stay outside. Skinned to the hips alone, a long skirt let the
+    trousers through in every stride and jump (Ennix, 2026-12-19). The recipe's unreal.coat_physics replaces the
+    builder's tuning (any setting left out keeps the game's). A mesh without coat bones is left alone."""
+    import CoatPhysics as cp
+    chains = cp.coat_chains(mesh)
+    if not chains:
+        return None
+    tuning = UE.get('coat_physics') or {}
+    abp = cp.build_anim_dynamics_abp(mesh, DEST, f'ABP_{TAG}_CoatPhysics', **tuning)
+    cp.assign_post_process(mesh, abp)
+    return {'chains': chains, 'anim_blueprint': abp.get_path_name(), 'tuning': tuning}
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     REPORT['fbx'] = FBX
@@ -740,6 +756,7 @@ def main():
             assert unreal.EditorAssetLibrary.delete_directory(DEST), f'could not clear {DEST}'
         mesh = import_mesh()
         make_materials(mesh)
+        REPORT['coat_physics'] = coat_physics(mesh)
         hero_cfg = json.loads((PROJECT / 'Tools/Characters/Character02.json').read_text(encoding='utf-8'))
         if UE.get('animation_source', 'manny') == 'player' and hero_cfg.get('library_anims'):
             retarget_player(mesh)

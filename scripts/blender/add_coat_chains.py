@@ -84,12 +84,19 @@ def smoothstep(x):
 def parse_args():
     argv = sys.argv[sys.argv.index("--") + 1:]
     p = argparse.ArgumentParser(prog="add_coat_chains.py")
-    p.add_argument("out", help="coated FBX (first after --: export_ue5_character.py reads it there)")
+    p.add_argument("out", nargs="?", help="coated FBX (first after --: export_ue5_character.py reads it there)")
     p.add_argument("--profile", required=True, help="character profile with a coat block")
     p.add_argument("--receipt", help="default: <out stem>.coat.json")
     p.add_argument("--outfit", help="the outfit mesh object (default: the skinned mesh with most lower-body vertices)")
     p.add_argument("--save-blend", help="also save the coated scene (metres, before export) as this blend")
-    return p.parse_args(argv)
+    p.add_argument("--no-export", action="store_true",
+                   help="save the coated blend only (needs --save-blend and --receipt): the game review exports it itself")
+    args = p.parse_args(argv)
+    if args.no_export and not (args.save_blend and args.receipt):
+        p.error("--no-export needs --save-blend and --receipt")
+    if not args.no_export and not args.out:
+        p.error("the coated FBX path is needed unless --no-export")
+    return args
 
 
 def world_head(arm, name):
@@ -164,7 +171,7 @@ def along_weights(s, n):
 
 def main():
     args = parse_args()
-    out = Path(args.out).resolve()
+    out = Path(args.out).resolve() if args.out else None
     receipt_path = Path(args.receipt).resolve() if args.receipt else out.with_suffix(".coat.json")
     profile_path = Path(args.profile).resolve()
     profile = json.loads(profile_path.read_text(encoding="utf-8"))
@@ -384,7 +391,8 @@ def main():
         bpy.ops.wm.save_as_mainfile(filepath=str(Path(args.save_blend).resolve()), copy=True)
 
     # The pipeline's own UE5 export, on this scene: it reads <out> as the first argument after --.
-    runpy.run_path(str(HERE / "export_ue5_character.py"), run_name="__main__")
+    if not args.no_export:
+        runpy.run_path(str(HERE / "export_ue5_character.py"), run_name="__main__")
 
     bones = []
     for c in chains:
@@ -399,8 +407,9 @@ def main():
         "input_sha256": hashlib.sha256(Path(bpy.data.filepath).read_bytes()).hexdigest(),
         "profile": str(profile_path),
         "coat": coat,
-        "fbx": str(out),
-        "fbx_sha256": hashlib.sha256(out.read_bytes()).hexdigest(),
+        "fbx": None if args.no_export else str(out),
+        "fbx_sha256": None if args.no_export else hashlib.sha256(out.read_bytes()).hexdigest(),
+        "coated_blend": str(Path(args.save_blend).resolve()) if args.save_blend else None,
         "outfit_object": outfit.name,
         "armature": arm.name,
         "pelvis_m": [round(x, 4) for x in pelvis],

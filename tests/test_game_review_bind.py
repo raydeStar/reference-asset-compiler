@@ -329,3 +329,63 @@ def test_layers_follow_their_cover_through_an_ink_outline(open_capped):
     # the vest's inside (another 512) faces the shirt within it, which is no cover: only the vest's back, under the
     # cape, takes a cover's weights
     assert layers.get('Vest', 0) < 200
+
+
+REACH = r'''
+import bpy, json
+import numpy as np
+body = next(o for o in bpy.data.objects if o.type == 'MESH')
+rig = next(o for o in bpy.data.objects if o.type == 'ARMATURE')
+names = {g.index: g.name for g in body.vertex_groups}
+heads = {b.name: np.array(rig.matrix_world @ b.head_local) for b in rig.data.bones}
+rows = []
+for v in body.data.vertices:
+    p = np.array(body.matrix_world @ v.co)
+    w = {names[g.group]: g.weight for g in v.groups}
+    row = {'total': sum(w.values())}
+    for s in 'lr':
+        a, b = heads[f'upperarm_{s}'], heads[f'lowerarm_{s}']
+        t = min(1.0, max(0.0, float((p - a) @ (b - a) / ((b - a) @ (b - a)))))
+        row['reach_' + s] = float(np.linalg.norm(p - (a + t * (b - a))))
+        row['upper_' + s] = w.get(f'upperarm_{s}', 0.0)
+    rows.append(row)
+print('REACH ' + json.dumps(rows))
+'''
+
+
+def reach(folder, name, **settings):
+    """Every vertex's distance from each upper arm's bone (shoulder to elbow) and the upper-arm weight it carries."""
+    weights, report = bind(folder, name, limb_enclosure_cm=15.0, **settings)
+    (folder / 'reach.py').write_text(REACH, encoding='utf-8')
+    log = blender(folder / f'{name}.blend', '--python', folder / 'reach.py')
+    rows = json.loads(next(line for line in log.splitlines() if line.startswith('REACH '))[6:])
+    return rows, report
+
+
+@pytest.fixture(scope='module')
+def reach_off(rigged_open):
+    return reach(rigged_open, 'reach-off')
+
+
+@pytest.fixture(scope='module')
+def reach_on(rigged_open):
+    return reach(rigged_open, 'reach-on', upperarm_reach_cm=2.0)
+
+
+def test_upper_arm_weight_stays_near_the_upper_arm(reach_on, reach_off):
+    """Ennix's loose coat stood off his back and the stand-in's heat gave its back the upper arms (44-62% at the centre
+    line, 2026-12-19): arms overhead on a climb, the coat folded in and the shirt came through. Upper-arm weight is kept
+    within the reach of its bone, faded out over the next 6 cm, and handed to the vertex's other bones beyond."""
+    on, report = reach_on
+    off, _ = reach_off
+    keep, beyond = 0.02, 0.08
+    far_before = [r for r in off for s in 'lr' if r['reach_' + s] > beyond and r['upper_' + s] > 0.05]
+    assert len(far_before) > 100                          # the fixture's heat puts upper arm well off the bone
+    assert report['upperarm_reach']['l']['vertices'] > 0 and report['upperarm_reach']['r']['vertices'] > 0
+    for s in 'lr':
+        assert max(r['upper_' + s] for r in on if r['reach_' + s] > beyond) < 1e-4
+        near = [(a['upper_' + s], b['upper_' + s]) for a, b in zip(on, off) if a['reach_' + s] < keep]
+        assert near and max(abs(a - b) for a, b in near) < 1e-3          # the arm itself keeps what it had
+    weighted = [r['total'] for r in on if r['total'] > 0]
+    assert len(weighted) == len([r for r in off if r['total'] > 0])      # nothing was left without a bone
+    assert min(weighted) > 0.999 and max(weighted) < 1.001

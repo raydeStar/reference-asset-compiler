@@ -10713,3 +10713,37 @@ for G01, P03, P04 and G02, and is not repeated here.
 
 Checked before the merge: the branch merged onto `main` at 6cf5861 passed `scripts/verify.ps1` (2,048 passed, 12
 skipped). Left for the artist: watching the cooked playtest and judging the motion.
+
+### 2026-12-19 - Ennix's coat moves in the game
+
+The artist asked to see Ennix walk, climb and jump in The Aether Wars before animation work stops. The first film
+(attempt14) showed every move working, with two faults: the trousers came through the coat skirt in strides, jumps
+and the mantle (its front panels were all thigh), and the shirt and collar came through the coat's upper back with
+his arms overhead on a climb. Branch `feat/game-review-coat`:
+
+- **Coat chains in the game review.** A recipe `coat` block (the character profile's format,
+  `scripts/coat_profile.py`) runs `add_coat_chains.py --no-export` as step `04b-coat`, and step 05 exports the coated
+  blend. Step 06 builds the game's own AnimDynamics coat physics (`Tools/CoatPhysics.py`) as the mesh's post-process
+  AnimBP. `unreal.coat_physics` passes the builder its tuning. On the game's tuning (30 degrees a segment, drag 0.5)
+  the skirt flipped flat as a plate at a jump's take-off. The film now records each chain's root and tip. Three
+  tunings were filmed, and `{drag 0.1, inertia 0.2, cone 15, spring 200, damping 0.9}` held the side and back chains
+  to 33-47 degrees from hanging in a run and 40-61 in jumps, against 79-106. The front chains still reach 100-114
+  degrees with a knee raised high, riding up on the thigh.
+- **`bind.upperarm_reach_cm`.** The stand-in's heat gave the loose coat's back 44-62% upper arm down its centre line,
+  so raised arms folded it in over the shirt. Beyond 9 cm of the upper arm's bone, a vertex's upper-arm share is
+  capped, the cap falling to none over 6 cm. It runs before `layer_follow` and again after `limb_enclosure`, because
+  both put some back. Renders of the hang and one-arm reach poses show the coat's back clean, and it stays over the
+  shirt climbing in the game (attempt18). A first attempt, letting `layer_follow` reach 8 cm on the torso, raised the
+  hang crossings from 127 to 345 and was dropped.
+- **Climb reach** for Ennix: 214, 80.5, 63.5 against the hero's run.
+
+Ennix attempt19 (`work/ennix-game-20261219/game/attempt19`, recipe `game-review-v4-coat.json`): filmed walking,
+running, a standing and a running jump, a 7 m climb with the pull-up, and a jump to a ledge with the hang and
+pull-up, each move reaching its end state (`work/ennix-motion-20261219/film5`, `ennix-walk-jump-climb-v2.mp4`). Not
+yet passed by the artist in play.
+
+Tests: `tests/test_game_review_bind.py` (upper-arm reach on the open figure: the heat puts upper arm on more than
+100 vertices beyond reach; with the pass none keeps any, the arm keeps what it had, every vertex stays weighted;
+with the clamp run only before the later passes it failed at 0.10), `tests/test_add_coat_chains.py` (the coated
+blend kept, no FBX written), `tests/test_game_review.py` (the coat block, coat physics tuning and the new bind setting
+validated). Full suite: 2,054 passed, 12 skipped.

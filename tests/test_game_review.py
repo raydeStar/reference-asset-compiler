@@ -114,6 +114,8 @@ def test_material_kinds(tmp_path):
     ({"bind": {"method": "rig", "armhole_hold_cm": 4}}, "use method voxel_heat"),
     ({"bind": {"limb_enclosure_cm": 40}}, "bind.limb_enclosure_cm"),
     ({"bind": {"method": "rig", "limb_enclosure_cm": 15}}, "use method voxel_heat"),
+    ({"bind": {"upperarm_reach_cm": 40}}, "bind.upperarm_reach_cm"),
+    ({"bind": {"method": "rig", "upperarm_reach_cm": 9}}, "use method voxel_heat"),
     ({"bind": {"hole_cap_ratio": 2}}, "bind.hole_cap_ratio"),
     ({"bind": {"method": "rig", "hole_cap_ratio": 0.5}}, "use method voxel_heat"),
     ({"arm_joints": "guessed"}, "arm_joints must be one of"),
@@ -367,3 +369,32 @@ def test_a_declared_tier_reaches_the_rig_gate_and_an_unknown_one_is_refused(tmp_
     assert "@rigLandmarks @rigTier" in script and "'-Tier'" in script
     gate = (ROOT / "scripts" / "run_rig_candidate.ps1").read_text(encoding="utf-8-sig")
     assert "'--tier', $Tier" in gate and "+ $tierArgs)" in gate
+
+
+def test_a_coat_block_reaches_the_job_and_a_bad_one_stops_it(tmp_path):
+    job = gr.resolve(recipe(tmp_path), tmp_path / "a", ROOT)
+    assert job["coat"] is None                                      # no block: no coat step, no coat physics
+    block = {"chains": {"front_l": 25, "front_r": -25, "back_l": 150, "back_r": -150}, "open_front": True,
+             "hem_z_m": 0.34}
+    coated = gr.resolve(recipe(tmp_path, coat=block), tmp_path / "b", ROOT)
+    assert coated["coat"] == block                                  # as written: add_coat_chains resolves it again
+    assert coated["paths"]["coated"].endswith("Hero_coated.blend")
+    assert gr.same_rig_inputs(coated, job) == []                    # the coat step runs after the finish
+    with pytest.raises(gr.GameReviewError, match="coat: .*hem_z_m or hem_above_knee_m"):
+        gr.resolve(recipe(tmp_path, coat={"hem_z_m": 0.3, "hem_above_knee_m": 0.0}), tmp_path / "c", ROOT)
+    with pytest.raises(gr.GameReviewError, match="coat: Unknown coat keys: sleeves"):
+        gr.resolve(recipe(tmp_path, coat={"sleeves": 2}), tmp_path / "d", ROOT)
+
+
+def test_coat_physics_tuning_needs_a_coat_and_stays_in_range(tmp_path):
+    block = {"chains": {"front_l": 25, "front_r": -25}}
+    assert gr.resolve(recipe(tmp_path, coat=block), tmp_path / "a", ROOT)["unreal"]["coat_physics"] is None
+    tuned = gr.resolve(recipe(tmp_path, coat=block, unreal={"coat_physics": {"cone_deg": 12, "drag": 0.2}}),
+                       tmp_path / "b", ROOT)
+    assert tuned["unreal"]["coat_physics"] == {"cone_deg": 12.0, "drag": 0.2}      # the rest keep the game's
+    with pytest.raises(gr.GameReviewError, match="add a coat block"):
+        gr.resolve(recipe(tmp_path, unreal={"coat_physics": {"cone_deg": 12}}), tmp_path / "c", ROOT)
+    for bad, says in (({"cone_deg": 90}, "unreal.coat_physics.cone_deg"), ({"stiffness": 1}, "unknown setting"),
+                      ({}, "at least one of")):
+        with pytest.raises(gr.GameReviewError, match=says):
+            gr.resolve(recipe(tmp_path, coat=block, unreal={"coat_physics": bad}), tmp_path / "d", ROOT)

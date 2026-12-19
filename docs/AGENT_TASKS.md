@@ -24,13 +24,13 @@ his hands kept off the coat, his forearms kept in the stand-in and his shirt und
   attempt> -ReuseFrom <attempt14> -Play`) and judge the
   hands, the forearms, the coat in attack and the Aether powers, and the idle. Accept: the artist's word; record it in
   HANDOFF.
-- **Coat motion.** In long strides and lunges the trousers come through the back of the skirt
-  (`work/ennix-rigfix-20261219/brown-patch.jpg`): the skirt is skinned to the hips. Either chains with physics (the
-  game's `Tools/CoatPhysics.py`, an AnimDynamics post-process AnimBP; switched off for Character02 after it clipped)
-  or coat-follow baked into the clips (`scripts/anim/clip_retarget.py`, Character02's shipped route), which needs
-  the clips baked by RAC rather than retargeted in Unreal. The game review road would need `add_coat_chains.py`
-  after `04-finish` (it now always exports through the rebuild road's exporter). Accept: no trouser or leg through
-  the coat in the motion sheet's frames, and the coat clears the legs in play.
+- **Coat motion.** Built on `feat/game-review-coat` (2026-12-19): the game review's `coat` block adds chains in
+  `04b-coat`, `06-unreal` builds the game's AnimDynamics coat physics with the recipe's `unreal.coat_physics`
+  tuning, and `bind.upperarm_reach_cm` keeps the coat's back off the upper arms ([GAME_REVIEW.md](GAME_REVIEW.md#coat-motion)).
+  Ennix attempt19: no trouser through the skirt in the film's frames, side and back chains under 61 degrees.
+  Left: the artist judges the coat in play (`work/ennix-motion-20261219/ennix-walk-jump-climb-v2.mp4`), the front
+  panels riding up on a high knee among it; and the installer (`CharacterInstall`) does not take the tuning yet.
+  Accept: the artist passes the coat in play.
 
 ### Face rig follow-ups (2026-12-18)
 
