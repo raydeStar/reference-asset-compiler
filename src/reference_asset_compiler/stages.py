@@ -55,6 +55,48 @@ run_command = run_bounded
 """An hour. A stage that has not finished by then is a stage to investigate."""
 
 STAGES: dict[str, dict[str, Any]] = {
+    "animation-recipe": {
+        "runner": "python", "script": "scripts/anim/animation_recipe.py",
+        "arguments": ("source", "output", "report"), "options": (), "output_suffix": ".json",
+        "prepare": "interaction", "needs": ("blender",),
+        # The recipe interaction-candidate reads, built from a licensed library GLB,
+        # so a studio sends hashes and clip names rather than native files.
+        "accepts": ("reference-asset-compiler.animation-recipe-request.v1",),
+        "summary": "Bind one licensed library GLB as a native authority and inspect its animation recipe.",
+        "produces": "reference-asset-compiler.animation-recipe-receipt.v1",
+    },
+    "animation-sequence": {
+        "runner": "python", "script": "scripts/anim/animation_sequence.py",
+        "arguments": ("source", "output", "report"), "options": (), "output_suffix": ".json",
+        "prepare": "interaction", "needs": ("blender",),
+        # One continuous clip from a studio's ordered plan of spans, bound as a new
+        # inspected recipe so interaction-candidate can hold a contact on it.
+        "accepts": ("reference-asset-compiler.animation-sequence-request.v1",),
+        "summary": "Assemble a recipe's clips into one continuous clip from an ordered plan of spans; "
+                   "measure every transition, export and reopen it.",
+        "produces": "reference-asset-compiler.animation-sequence-receipt.v1",
+    },
+    "interaction-candidate": {
+        "runner": "python", "script": "scripts/anim/interaction_candidate.py",
+        "arguments": ("source", "output", "report"), "options": (), "output_suffix": ".glb",
+        "prepare": "interaction", "needs": ("blender",),
+        # A studio checks this before it writes a request: a compiler that accepts
+        # another version is a version skew, not a stage to run anyway.
+        "accepts": ("reference-asset-compiler.interaction-request.v1",),
+        "summary": "Hold one effector on a calibrated anchor between two declared events; export, reopen and measure it.",
+        "produces": "reference-asset-compiler.interaction-receipt.v1",
+    },
+    "motion-package": {
+        "runner": "python", "script": "scripts/anim/motion_package_stage.py",
+        "arguments": ("source", "output", "report"), "options": (), "output_suffix": "",
+        "prepare": "interaction", "needs": ("blender",),
+        # One interaction candidate, bound by its receipt's hash, packaged for a game
+        # engine as framewright.motion-package/1. The output is a folder.
+        "accepts": ("reference-asset-compiler.motion-package-request.v1",),
+        "summary": "Package one interaction candidate for a game engine: a rest-pose rig FBX, the clip as FBX and GLB, "
+                   "exact events, the contact and its weight curve, path-free receipts.",
+        "produces": "reference-asset-compiler.motion-package-receipt.v1",
+    },
     "repack-surface": {
         "runner": "python", "script": "scripts/repack_surface.py",
         "arguments": ("source", "output", "report"), "options": ("textures",), "output_suffix": ".glb",
@@ -619,6 +661,8 @@ def describe_stages(repo_root: Path | None = None, blender: str | None = None,
             # How long run-stage waits before abandoning it, unless told otherwise.
             "timeout_seconds": int(stage.get("timeout", DEFAULT_TIMEOUT_SECONDS)),
         }
+        if "accepts" in stage:
+            described["accepts"] = list(stage["accepts"])
         if "estimate" in stage:
             # How long one unit of the stage's work takes, where that varies by
             # model: a consumer multiplies it out rather than hard-coding it.
@@ -719,6 +763,10 @@ def run_stage(
     if prepare == "hair-detail":
         if textures is None:
             raise StageError("hair-detail requires a bound recipe via --textures")
+        executable = resolve_blender(blender)
+        context = {"arguments": ["--blender", executable], "payload": {"blender": executable}}
+    elif prepare == "interaction":
+        # The stage runs Blender itself (to bind, inspect, export or reopen); it is told which.
         executable = resolve_blender(blender)
         context = {"arguments": ["--blender", executable], "payload": {"blender": executable}}
     elif prepare == "compress-textures":

@@ -734,6 +734,92 @@ carry exactly one armature. Auto-Rig Pro, quadrupeds and mascots are not behind
 this stage: each needs a licence or reviewed guides that a one-call stage
 cannot supply.
 
+### 15. One held contact, as an interaction candidate
+
+```
+rac run-stage interaction-candidate --source <request.json> --output <candidate.glb> --report <r.json>
+```
+
+The request (`reference-asset-compiler.interaction-request.v1`) names an inspected
+animation recipe by hash, one clip, one three-bone effector chain with its
+contact point, an anchor with an explicit calibration, the events that open and
+close the contact, and the clip's place in the shot. The stage holds the contact
+with the existing solver, exports and reopens the baseline and the candidate,
+measures the contact point in the packet and in both reopened files, and shows
+the mesh and bind data unchanged. The receipt
+(`reference-asset-compiler.interaction-receipt.v1`) carries every hash, the
+anchor and calibration, the contact interval, each event's source and shot time,
+and the measured drift and penetration. `run-stage --list` names the request
+version the stage `accepts`. An anchor the limb cannot reach is refused, with
+distances, before anything is written. The candidate GLB carries exactly the
+skeleton of the library GLB the recipe binds (joint names, order, parents, rest
+values, inverse bind matrices and the `rac-skeleton-v1` fingerprint), and its
+clip keys only those joints, never the armature node; the stage refuses an
+export that does not, so a studio's exact-skeleton binding rule accepts the
+candidate on the library's actor without loosening. The full schema is in
+[ANIMATION_INTERACTION.md](ANIMATION_INTERACTION.md).
+
+### 16. An inspected recipe from a licensed library
+
+```
+rac run-stage animation-recipe --source <request.json> --output <recipe.json> --report <r.json>
+```
+
+An interaction request names an inspected animation recipe, which binds files a
+studio does not hold. The request for this stage
+(`reference-asset-compiler.animation-recipe-request.v1`) names one library GLB and
+its license text by hash, the license ID, the clips, a whole-frame rate and any
+declared events. The stage binds the library as the native authority, writes the
+recipe, inspects it and copies the inspected recipe to the output. The receipt
+(`reference-asset-compiler.animation-recipe-receipt.v1`) carries every hash, the
+recipe's path relative to the receipt, the skeleton (bone count, ordered names,
+units, coordinates) and each clip's duration, frame count, rate, root-motion flag
+and events. A missing clip, a second armature, missing license evidence and a hash
+mismatch are refused by name. The full schema is in
+[ANIMATION_RECIPE.md](ANIMATION_RECIPE.md).
+
+### 17. A motion package for a game engine
+
+```
+py -3.12 scripts/anim/motion_package.py build --spec <build.json> --output <package> --blender <exe>
+```
+
+`framewright.motion-package/1` is a separately versioned, opt-in folder that hands
+clips to a game engine: the rig with its true rest pose as a rest-only FBX, each
+clip as FBX and GLB with its exact rate, root policy and root travel, events at
+exact fractional times, contacts with their limb, anchor and weight curve, curves
+key for key, every compiler receipt and the licence evidence. All paths are
+package-relative and every file is named with its sha256 and size. A reimport
+skips identical clips, lands a changed clip beside the old revision, and refuses
+an unrelated replacement by name. Events fire on `start + ceil(time * Hz)` in
+integer arithmetic; a cancellation wins over an event on its own tick. The
+schema is `schemas/motion-package.schema.json`; the format, the firing rule, the
+Unreal consumer and its plugin are in [MOTION_PACKAGE.md](MOTION_PACKAGE.md).
+
+### 18. A planned performance, as one continuous clip
+
+```
+rac run-stage animation-sequence --source <request.json> --output <recipe.json> --report <r.json>
+```
+
+A studio that plans a performance as overlapping action spans sends the plan
+(`reference-asset-compiler.animation-sequence-request.v1`): an inspected recipe by
+hash, made at the output rate, and the ordered spans, each with its clip, source
+frames, start on the output timeline and blend, which must equal the overlap with
+the span before (1 to round(0.5 s × fps) frames; no gap, touch or nesting). The
+stage crossfades each overlap (smoothstep, quaternion slerp per bone), keeps every
+span's own frames outside its blends, keeps the root in place or carries travel
+and heading on, and measures every transition: pose gap, worst joint velocity jump,
+slide of each foot both clips hold planted, and root continuity. A transition
+beyond its tolerances is refused, naming the pair and the number, and nothing is
+written. The output is a new inspected `animation-recipe.v1` binding the one
+assembled clip on the same character and skeleton, exported and reopened, its GLB
+carrying exactly the library skeleton; `interaction-candidate` names it with
+`clip_start_frame` 0, so every event lands on the performance's own frame. The
+receipt (`reference-asset-compiler.animation-sequence-receipt.v1`) carries every
+hash, the spans as placed, the events in output frames and the measurements. The
+full schema is in [ANIMATION_SEQUENCE.md](ANIMATION_SEQUENCE.md).
+
 ### The worked example both repositories assert
 
 Two joints, supplied out of order, with a rotation that is not the identity and

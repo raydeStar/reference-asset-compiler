@@ -35,6 +35,29 @@ Capture the asset in the target level with neutral exposure as well as ordinary
 game lighting. Run map check. Cook or package the sample. An editor-only render
 is useful evidence, but it is not the terminal gate.
 
+## Motion packages
+
+Clips handed over as a `framewright.motion-package/1` are imported and checked by
+`scripts/ue5/motion_package_import.py` in a marked sandbox only: explicit bone
+renaming with the same parents, a reference pose within 1 mm of the authored rest,
+root motion extracted rather than left in the pose, every event with its exact
+time, curves key for key, and a fresh-process verify after reload. A refused
+import leaves nothing behind. The `RACMotion` plugin's headless automation tests
+(`RAC.Motion.*`, fixed 30, 60 and 120 Hz, `-nullrhi`) cover locomotion, root-driven
+hand-over, bounded warping, hand IK on a contact, cancellation and interruption
+with their blend-out, montage crossover, and events firing once.
+See [MOTION_PACKAGE.md](MOTION_PACKAGE.md). These prove numbers, not how the
+motion looks.
+
+The cooked playtest (`RACMotionPlaytest`) is the runtime check: a Development Win64
+cook with rendering on, run unattended at a fixed 30, 60 and 120 Hz
+(`scripts/run_motion_playtest.ps1`) with a CSV profile, optionally an Unreal Insights
+trace, and a crash check around each launch. Its receipt (`scripts/ue5/motion_playtest.py`)
+requires every frame to advance exactly one tick, the rate to be held in real time,
+every event, release and exit on the firing rule's tick, and the clip played to be
+the package's. It reports frame and GPU time. The look is judged by a person
+(`scripts/play_motion_playtest.ps1`); the receipt leaves that verdict empty.
+
 ## Playable gallery and retargeted idles
 
 `work/ue5-validate` is a disposable UE 5.8 project. To make the gallery

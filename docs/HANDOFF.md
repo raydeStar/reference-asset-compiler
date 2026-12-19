@@ -10693,3 +10693,23 @@ bones, from the skin, each surface's own depth, surfaces crossed to open air), a
 normals by direction from the body's axis counted 135 "lining" vertices that were mostly coat lying correctly under
 his shirt's collar points. Evidence: `work/ennix-rigfix-20261219/` (binds `bound-capfix`, `bound-both`,
 `bound-final`, `bound-pair`).
+
+### 2026-12-19 - Directed Performance's motion chain on main
+
+`feat/directed-performance` (21 commits, 2026-12-17 and 18) merged into `main`. It is RAC's half of Framewright's
+Directed Performance goal; that goal's section 7 ledger holds the run records, numbers, sabotage sweeps and decisions
+for G01, P03, P04 and G02, and is not repeated here.
+
+- G01: one CC0 clip set traced through native authoring, reopened GLB and FBX and an isolated Unreal 5.8.4 sandbox
+  after a fresh reload, every pose within 1 mm. It found no root motion in Unreal (fixed: a native root bone stays on
+  top of the FBX) and a reference pose taken from a clip's first frame (the motion package's is the authored
+  rest, within 0.018 mm).
+- Stages `interaction-candidate`, `animation-recipe`, `animation-sequence` and `motion-package`
+  ([STATUS.md](STATUS.md#motion-from-a-library-to-a-cooked-game)), with exported clip GLBs keeping the library
+  skeleton exactly, so a candidate can be used in place of the clip it came from.
+- The Unreal consumer imports a package after a fresh reload (revision 2 lands beside revision 1 as a candidate) and
+  passes headless engine tests at 30, 60 and 120 Hz; `RACMotionPlaytest` cooks and plays it at those rates with a
+  receipt. Unreal Insights tracing is opt-in because `-trace` makes the cooked 5.8.4 game exit 777003.
+
+Checked before the merge: the branch merged onto `main` at 6cf5861 passed `scripts/verify.ps1` (2,048 passed, 12
+skipped). Left for the artist: watching the cooked playtest and judging the motion.

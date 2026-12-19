@@ -226,3 +226,21 @@ def test_contact_solver_keeps_existing_ik_target_with_foot():
     candidate = derive_packet(packet, [dict(op, sync_effectors=['ik_foot'])], rig)
     world = world_matrices(candidate['clips']['idle'], rig)
     assert np.max(abs(world[:, 4] - world[:, 3])) < 1e-8
+
+
+def test_a_native_route_export_restores_its_rest_pose_from_the_library_glb_the_recipe_binds(recipe):
+    from reference_asset_compiler.animation_workflow import load_recipe, skeleton_source
+    data, packet, _ = load_recipe(recipe)
+    assert skeleton_source(data, packet, recipe.parent) == (recipe.parent / 'library.glb').resolve()
+    # Another producer's packet was not imported from a library GLB: nothing to restore from.
+    other = copy.deepcopy(packet)
+    other['provenance']['producer'] = 'scripts/blender/bake_library_clips.py'
+    assert skeleton_source(data, other, recipe.parent) is None
+    # A packet naming a library the recipe does not bind has no source either.
+    other = copy.deepcopy(packet)
+    other['provenance']['library'] = dict(other['provenance']['library'], sha256='0' * 64)
+    assert skeleton_source(data, other, recipe.parent) is None
+    # The bound GLB must still be the bytes the recipe hashed.
+    (recipe.parent / 'library.glb').write_bytes(b'changed')
+    with pytest.raises(ValueError, match='hash mismatch'):
+        skeleton_source(data, packet, recipe.parent)
