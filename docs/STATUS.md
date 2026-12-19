@@ -53,21 +53,26 @@ tried by him):
 - the vertex paint is kept and the ink stays dark;
 - `-FaceLive` drives the face from the webcam page in play mode, tongue camera included.
 
-The build is `work/ennix-game-20261218/game/attempt07` (recipe `game-review-rac4.json`, a full
-run on rac4; attempt06 on rac3 is the rollback and reuses attempt01's steps 01-04). Its face pass
-matches attempt06 apart from the tongue. Driven from the page, the tongue came out in the game
-with no key held (`06-unreal/face-live-tongue.png`). The review sheet is
-`work/ennix-tongue-20261218/ennix-tongue-sheet.jpg`. The earlier sheet,
-`work/ennix-game-20261218/review/ennix-in-game-attempt06.jpg`, still shows the rest of the face.
-Awaiting the artist's review on his webcam and in game.
+The build is `work/ennix-game-20261219/game/attempt12` (recipe `game-review-v4.json`, a full run
+on v4: rac5's jaw repair, paint-matched colours, game weight with ink shells). It has the new body
+rig: joints measured from inside the limbs, so a long coat is not read as legs or arms, and the
+limb pass keeps his hands and thumbs off the coat ([GAME_REVIEW.md](GAME_REVIEW.md)). Before and
+after: `work/ennix-rigfix-20261219/ba-a10-a12.jpg` and `motion-a11-a12.jpg`. The face pass finds
+every morph the game drives, the smirk included. attempt07 (rac4, live face and tongue,
+`work/ennix-game-20261218`) is the last build the artist drove from the webcam. Not yet passed by
+the artist in the game.
 
 Known gaps:
-- The game's `Ennix signature smirk` has no morph; it is the rig's baked rest.
+- In long strides and lunges his trousers come through the back of the coat. The skirt needs
+  motion of its own, by physics or baked into the clips; the choice is open.
+- At 137,012 triangles (73,840 solid, the rest ink outline shells) he is over the hero ceiling
+  of 80,000, and the rig gate refuses him without a waiver.
+- Expressions in the game read, but subtly.
 - Upper canines show through the lip corners in wide open smiles from three-quarter views.
 - The rig is too large for Framewright.
 - The tongue camera is untested on a real webcam, and it has no `tongue_up`.
 
-All four are in AGENT_TASKS.md, "Face rig follow-ups".
+All are in AGENT_TASKS.md, "Face rig follow-ups" and "Ennix in the game".
 
 ### Ennix K face planes
 

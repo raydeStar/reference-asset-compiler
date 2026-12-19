@@ -4356,3 +4356,78 @@ real tongue-out, and the tongue was painted for the inside of the mouth (dark by
 what came out was liver-dark. The pose is now out 1.7 and down 0.6, and the rig keeps the
 tongue's colour over its front 14 mm, darkening by 34 mm (rac4). A brighter base made the
 tongue glow inside a talking mouth, so the colour stops short of that.
+
+### 2026-12-19 - Reduce a finished character part by part, not as one mesh
+
+A finished character is many parts with different needs: a face with 69 morphs and hand-placed UV seams, garments
+whose paint can be re-baked, card hair whose anisotropy maps need its own UVs. `rac game-weight` gives each part its
+own goal and route. MeshLab with every seam point locked keeps the face's vertices, so its morphs, UVs and colours are
+read back exactly (the non-inclusive vertex-to-face selection let 123 of 355 seam points move; the inclusive one
+holds them all). Garments that cannot meet the budget with seams locked (Ennix's coat stopped at 45,408 triangles)
+collapse freely and are re-baked from the dense part onto a fresh atlas. Hair goes to Blender's seam-delimited
+collapse, whose UVs are then held to the part's own range: on curved cards the interpolated UV landed past the
+island (u 1.0085) and sampled the far side of the atlas.
+
+### 2026-12-19 - An ink shell follows the surface it outlines
+
+An inverted-hull outline is its own mesh a few millimetres out. The bind weighted it as its own surface and the
+finish step then rewrote the neck's weights under it, and the face rig's shape keys moved the skin but not the shell.
+When Ennix turned his head, throat and shell parted and the shell's near side came through as a black wedge under the
+jaw. Each shell vertex now takes the weights and shape-key deltas of the nearest point that is not ink. Renders must
+also clear single-sided back faces as the game does; Cycles ignores the material flag, and without it the shell's
+near side covers the whole character.
+
+### 2026-12-19 - A line traced in one view is defined only where it was traced
+
+Ennix K's neck rules read "below the jaw" from G's jaw line, traced on the artwork's front view as a height per angle
+round the neck, -1.35 to 1.27 rad. `np.interp` holds its end values, so past those angles the side and back of the
+neck counted as under the jaw, and the neck half-tone and the jaw's shadow ran straight back to the nape at 1.57 m.
+From any angle that showed the side the jaw read as broken; the artist saw it as a busted chin and jaw on the left.
+Front-view checks could not show it. Past its ends the line now rises to the ear and the jaw's shadow thins to nothing
+at the jaw angle. Check painted rules unlit from the side as well as the front, and treat any interpolated feature
+line as undefined outside its samples.
+
+### 2026-12-19 - Garment colours come from the authority, measured
+
+Ennix's painted look lifted every texture's chroma by 1.3. That turned the turnaround's slate coat into a saturated
+navy, and the garments stayed darker than the artwork (coat linear luminance 0.035 against 0.043). `rac paint-match`
+reads each garment's colour from swatches on the authority image and grades its texture to match. Lightness moves by
+a power curve, so painted contrast keeps its order. Colour shifts only near the material's own colour, so copper
+edging and teal patches keep their hue. All eight garments landed within dE 0.5 of the artwork. Swatches avoid
+patches, seams and buttons, and the median is taken between the 10th and 90th lightness percentiles. A material
+tinted by vertex colour or a base-colour factor is refused, because grading its texture alone would miss what it
+shows. Off-colour detail that the authority lacks (cyan stitching across Ennix's coat) is not this stage's job.
+
+### 2026-12-19 - Measure a limb from inside it
+
+The landmark step sliced the point cloud and took each slice's middle. On Ennix's knee-length coat, with its closed
+back, flared skirt and hands resting against it, that read the coat as body. The crotch was found at the back vent,
+27 cm low. The legs ran down the skirt 22 cm out from the middle. The left elbow was placed 6 cm outside the forearm,
+and a puffy sleeve's bend was taken for the right elbow, two-thirds of the way to the wrist. In game he bent
+mid-thigh, mid-shin and mid-forearm, and much of what read as poor animation was this. Rays cast out from a point
+inside a limb meet the limb's own surface first. A ray counts only where it leaves through a surface facing away, and
+it passes through surfaces facing it, so a gap between a hand and a coat is not a limb. The crotch is the first surface
+above the floor between the legs, and the legs and a merged arm are followed from inside. An elbow must fit two lines
+well and lie where an elbow can be. Before blaming a character's animation, check its joints against its body.
+
+### 2026-12-19 - A voxel stand-in welds what touches
+
+The bind's voxel stand-in closes gaps under 6 mm. Ennix's hands rest on his coat skirt, so hand and skirt became one
+surface and the heat weights flowed both ways: the skirt and trousers followed the hands and the hands followed the
+thighs. A later pass made it worse, because layer-follow treated the hands' ink outlines and nails as garment layers
+and copied their thumb weights onto the cloth beneath. Now the last pass keeps a forearm, hand or finger weight only
+on what wraps that bone within a sleeve's, cuff's or glove's reach, and a hand moves only with its arm. Ink outlines
+are no longer layers. A first-surface rule was dropped: it changed nothing on Ennix and would free a flap sewn on a
+sleeve. Make the test fixture reproduce the fault without the fix (here the skirt followed the hands at up to 100%)
+before trusting that the fix removes it.
+
+## 2026-12-19 - A refill must not bring back what a pass took away
+
+The limb pass took the hands' weight off Ennix's coat, then refilled and smoothed the vertices it had changed from
+their neighbours. 27 coat vertices folded round his thumb tip had kept the thumb's weight by the wrap rule, and the
+refill and 40 smoothing passes carried it to 1,490 more across the coat's back, up to 30 cm from the thumb; in the
+game the back panel swung through his body with his left arm (the artist saw it first). Every count the pass
+reported looked right, because it counted what it took, not what came back. Two rules now: a weight a pass takes from
+a vertex may not come back to it by any refill or smoothing (`weight_fill.refill`, tested without Blender), and a
+finger's weight stays only on a piece that also wraps the hand. When a bind pass removes weight, measure the result
+against the invariant (no weight beyond the bone's reach), not the pass's own counts.

@@ -14,16 +14,36 @@ crash, never kill GPU processes) apply to every task below.
 
 ## No GPU needed
 
+### Ennix in the game (2026-12-19)
+
+The game review's build `work/ennix-game-20261219/game/attempt12` has his body rig measured from inside the limbs and
+his hands kept off the coat ([GAME_REVIEW.md](GAME_REVIEW.md)). These remain:
+
+- **The artist's pass on hands and coat.** Play it (`run_game_review.ps1 -Recipe work/ennix-game-20261219/game-review-v4.json -OutputDirectory <a new
+  attempt> -ReuseFrom <attempt12> -Play`) and judge the
+  hands, the coat in attack and the Aether powers, and the idle. Accept: the artist's word; record it in HANDOFF.
+- **Coat motion.** In long strides and lunges the trousers come through the back of the skirt
+  (`work/ennix-rigfix-20261219/brown-patch.jpg`): the skirt is skinned to the hips. Either chains with physics (the
+  game's `Tools/CoatPhysics.py`, an AnimDynamics post-process AnimBP; switched off for Character02 after it clipped)
+  or coat-follow baked into the clips (`scripts/anim/clip_retarget.py`, Character02's shipped route), which needs
+  the clips baked by RAC rather than retargeted in Unreal. The game review road would need `add_coat_chains.py`
+  after `04-finish` (it now always exports through the rebuild road's exporter). Accept: no trouser or leg through
+  the coat in the motion sheet's frames, and the coat clears the legs in play.
+
 ### Face rig follow-ups (2026-12-18)
 
 [`rac face-rig`](FACE_RIG.md) and `rac face-live` work for Ennix. The game review road takes a face rig into The
 Aether Wars ([GAME_REVIEW.md](GAME_REVIEW.md), Face rigs): bridge names for the game's face component, a 2 mm teeth
 push, vertex paint kept, and `-FaceLive` from the webcam page. These remain:
 
-- **Smirk as a control.** The game's installed head drives "Ennix signature smirk" (idle 0.2, zeroed in the tomb
-  scene). A face rig's smirk is its rest, which `bake_morphs` bakes at 0.25 in step 01 and removes. Keep the rest
-  control through steps 01-04, make the alias `{"rest_neutral": -1}` at export, then bake the neutral rest. Accept:
-  the face pass shows the smirk at 0 and 0.2, and the game no longer flags the name.
+- **Smirk as a control.** Done 2026-12-19: `rest_neutral` makes "Ennix signature smirk" the inverse of the neutral
+  control and the neutral rest is baked ([GAME_REVIEW.md](GAME_REVIEW.md), Face rigs). It reached Unreal as
+  "signature smirk" until the export stopped naming the mesh after a prefix of its morphs (the FBX import strips
+  it); the game review's face pass reports a missing morph under `unknown_morphs`.
+- **Outline budget.** Ennix at game weight is 73,840 solid triangles plus 63,172 of ink outline shells, 137,012 in
+  all against the hero ceiling of 80,000, and the rig gate refuses it without a `tri_budget_waiver`. The artist
+  chooses: a waiver, coarser or fewer shells, or an outline drawn by the game (a post-process or material pass) in
+  place of shells. Accept: the rig gate passes at the hero tier with the outline the artist approves in the game.
 - **Teeth without masks.** Add corrective shapes for smiles with an open jaw. From three-quarter views the upper
   canines come 7-18 mm through the lip corners (`work/ennix-face-20261218/depthsplit.py`), beyond any depth push.
   Accept: the check reaches zero, and the closed smirk and the grin look unchanged at the fixed views.

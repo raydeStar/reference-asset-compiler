@@ -54,11 +54,11 @@ UnrealEditor-Cmd.exe <project>.uproject -run=pythonscript -script="scripts\ue5\d
 |---|---|---|
 | `00` | `reference_asset_compiler.game_review resolve` | Validates the recipe, fills every default, hashes the source: `job.json` is what every step reads. |
 | `01-single` | `scripts/blender/game_review_single_mesh.py` | Joins the meshes; bakes glTF rest morph weights (and `bake_morphs`) into the basis, keeping every morph delta. Checks height and skin slots. With `closed_lids.clear`, repaints the lid skin a blink uncovers (`scripts/blender/clear_closed_lids.py`, below). With `mouth.fit`, seats the teeth under the lips and lets the tongue ride the jaw (`scripts/blender/fit_mouth.py`, below). |
-| `02-landmarks` | `derive_humanoid_landmarks.py`, then `scripts/blender/fit_hand_landmarks.py` | The landmark route's joints, with the finger and metacarpal joints refitted to the mesh's hands: each hand's frame (fingers, knuckle line, palm), size and centre measured, then Manny's hand placed by a bounded fit that keeps every joint inside the hand without folding the fingers into the palm. Refused (landmarks kept) unless more joints end up inside. `hand_fit: false` skips it. Overlays in `02-landmarks/hands/`. With `arm_joints: measured` the landmark step finds the elbow and wrist on the arm itself instead of placing them by template (below); how each was found is in `humanoid-landmarks.json` and the receipt's `arm_joints`. |
+| `02-landmarks` | `derive_humanoid_landmarks.py`, then `scripts/blender/fit_hand_landmarks.py` | The landmark route's joints, with the finger and metacarpal joints refitted to the mesh's hands: each hand's frame (fingers, knuckle line, palm), size and centre measured, then Manny's hand placed by a bounded fit that keeps every joint inside the hand without folding the fingers into the palm. Refused (landmarks kept) unless more joints end up inside. `hand_fit: false` skips it. Overlays in `02-landmarks/hands/`. With `arm_joints: measured` the landmark step finds the elbow and wrist on the arm itself instead of placing them by template (below); how each was found is in `humanoid-landmarks.json` and the receipt's `arm_joints`. The crotch and the leg centrelines are measured from inside the legs, so a long coat is not read as leg (`legs` in the landmark file; see Legs and arms in a long coat). |
 | `02-rig` | `scripts/run_rig_candidate.ps1 -Profile ue5_manny -Backbone landmark` | Landmark skeleton + heat weights. The production gate usually fails on triangles and UVs; that is recorded in `game-review.json` and the review goes on. |
-| `02b-bind` | `scripts/blender/game_review_bind.py` | Heat weights on a watertight voxel stand-in of body and outfit (hair, eyes and mouth left out), copied to every vertex from the nearest stand-in surface. Layers that lie together move together. `bind.method: rig` keeps the rig's own weights. |
+| `02b-bind` | `scripts/blender/game_review_bind.py` | Heat weights on a watertight voxel stand-in of body and outfit (hair, eyes and mouth left out), copied to every vertex from the nearest stand-in surface. Layers that lie together move together. Last, a forearm or hand keeps its weight only on what wraps it (`bind.limb_enclosure_cm`). `bind.method: rig` keeps the rig's own weights. |
 | `03-manny` | `scripts/blender/manny_axes.py` | Manny's bone axes (torso frames exact), joints and rest mesh unmoved (< 0.1 mm). Without it every Manny clip rolls forearms and knees. |
-| `04-finish` | `scripts/blender/game_review_finish.py` | Rigid head and neck blend from the measured chin; under-hair scatter mask; hair sway shapes; `neck-pose.png` (head turned and tilted, rendered at the jaw) and `hair-sway-*.png` (each sway shape at full weight). |
+| `04-finish` | `scripts/blender/game_review_finish.py` | Rigid head and neck blend from the measured chin; under-hair scatter mask; hair sway shapes; ink outline shells given the weights and shape-key deltas of the surface they outline (`scripts/blender/ink_shells.py`, below); `neck-pose.png` (head turned and tilted, rendered at the jaw) and `hair-sway-*.png` (each sway shape at full weight). The renders clear single-sided back faces as the game does (`scripts/blender/single_sided.py`), or an ink shell's near side covers the character. |
 | `05-export` | `scripts/blender/export_game_review.py` | Centimetre FBX with the 100x applied into bones and vertices; textures by slot plus `textures.json`. When a look uses hair shading, also the hair's flow map (below). |
 | `06-unreal` | `scripts/ue5/game_review_import.py` | Headless import to `<content_root>/<Name>/<Version>`, materials and look sets, and the animations by `unreal.animation_source`: `player` retargets what the player plays now (the player Blueprint's AnimBP with everything it references, and every montage and traversal slot) from the player Blueprint's own mesh; `manny` retargets Manny's combat AnimBP, montages and traversal clips. Player animations with no Manny source come through a second retargeter from the character that owns them (`unreal.secondary_source_mesh`; for The Aether Wars, Character02's Aether push, left push and recall), built the installer's way in the review's own folder. With `unreal.retarget_pose` the Manny retargeter is built here (the installer's way) and calibrated before the batch; `unreal.gait_style` then rewrites the matching retargeted clips (`scripts/ue5/retarget_calibration.py`, below). |
 | `07-closeups` | `scripts/ue5/game_review_play.py` + `scripts/game_review_sheet.py` | In game: idle frozen at 1 s, face front / three-quarter / low per look, body front / three-quarter / side / back; labelled `closeups.jpg`. Both modes put the recipe's lip-sync gains on the player's face component and its `unreal.climb_reach` on the climbing component. |
@@ -91,12 +91,14 @@ Optional fields, each with the default that Remora needed:
 | `rigid_head_materials` | `hair scalp eyes Eye_Lashes Eye_Occlusion teeth tongue Mouth_Interior` (substrings) | Ride the head bone alone; expressions are morphs, so nothing is lost. |
 | `hand_fit` | `true` | The landmark route drops Manny's hand in by forearm direction alone; Remora's finger joints sat 2-18 mm outside her hands. |
 | `arm_joints` | `measured_shoulder` | `measured` finds the elbow where the arm's centreline bends and the wrist just past the forearm's thinnest girth, the same share of the arm on both sides (below). `measured_shoulder` does that and also finds the shoulder joint in the shoulder instead of at a share of the height (below). `template` is the original placement, kept so earlier builds repeat: it put Remora's elbow joint 8 cm below her elbow and her shoulder joint 2 cm below the middle of her shoulder and 2 to 5 cm outside it. Mark passed `measured_shoulder` on Remora V25 and it is the default. A change needs a fresh rig (steps 01-04). |
-| `bind` | `{"method": "voxel_heat", "voxel_m": 0.006}` plus the three weight fixes below (hip release, layer follow, armhole hold) | The rig's own heat bind fails on a layered character and falls back to envelope capsules. `method: rig` keeps the rig's weights and none of the fixes below apply. |
+| `bind` | `{"method": "voxel_heat", "voxel_m": 0.006}` plus the four weight fixes below (hip release, layer follow, armhole hold, limb enclosure) | The rig's own heat bind fails on a layered character and falls back to envelope capsules. `method: rig` keeps the rig's weights and none of the fixes below apply. |
 | `bind.shoulder_release_cm` | off (0), opt-in | The stand-in heat leaves the top of the upper arm on the collarbone (Remora: 63% in its first fifth, 21% in its second), so a raised arm lumps at the shoulder, sags at the armpit and stretches the upper arm thin ("stringy", Mark on V13). Past the shoulder joint, collarbone and upper-spine weight moves to the upper arm, faded in along the arm over this distance, by how much of the vertex is already arm and by distance from the arm's axis (a hard edge tore the tunic's armhole). Remora V14: 4. Bent elbows are unaffected. Evidence: `work/remora-run-20261109/shoulder/`. **It made up for a shoulder joint placed too low** (the top of the upper arm was above the joint, so it was the collarbone's): with `arm_joints: measured_shoulder` leave it off, as Remora V25 does. |
 | `bind.armhole_hold_cm` | 4 (0 turns it off) | A sleeveless outfit modelled in one surface with the body takes the arm's weights around its armhole, so the armhole wings out with a raised arm and the flank tents up after it (Remora hanging from a ledge: the tunic's shoulders stood out like caps). On: the arm's own surface is told from the outfit by colour (what has the tint and brightness of the free upper arm and is joined to it), the outfit gives its arm weights back to the torso, and the arm's own skin is held where it lies against the held outfit and let go over this distance (below). A sleeved arm is detected and left alone. Mark passed it on Remora V25 ("Looks right", 2026-11-10) and it is the default. |
 | `bind.hip_release_cm`, `bind.hip_release_take` | 20, 0.75 (0 turns it off) | The stand-in heat gives the buttock to the thigh (Remora: 69-98% thigh from 8 cm above the hip joint down, 6-23% pelvis), so it rides the leg: seen from behind in a run it balloons into a faceted lump when the knee lifts and creases when the leg goes back (Mark on V19; present with no hip sway at all, so not the gait layer). On the back of the hip, `take` of the thigh's weight moves to the pelvis at and above the hip joint, fading out over this distance down the thigh and toward the front of the hip. A 9 cm blend only moved the crease down; 16-22 cm bends smoothly. The release reaches 7 cm ahead of the hip joint (V20 stopped 3 cm ahead and the outer hip still bulged). Mark passed it on Remora V22 ("that looks really good", 2026-11-09) and it is the default. Evidence: `work/remora-run-20261109/hips/`. |
-| `bind.layer_follow_mm` | 20 (0 turns it off) | Outfit layers a few millimetres apart get slightly different weights from the stand-in (each samples its own nearest point), and any leg lift pushes the under layer through the upper one: Remora's trousers came through the tunic's front panel as jagged dark triangles in every run frame (Mark on V20; there in V19 too). 11,700 of her outfit vertices sit under another outfit layer at a median 4 mm. On: an outfit vertex whose outward normal meets a covering outfit surface within this distance takes that surface's weights where it meets, so the two move as one. The cover is another connected piece, or the same piece wrapped over itself (her crossover tunic is one piece); the search passes through a flap's own lining and stops at skin. Covered vertices keep up to **eight** influences: trimming the copied blend to four put the marks straight back (V21). Dead ends: the cover riding the layer beneath (a flap has too few vertices to carry what it covers), and tucking covered vertices 3 mm inward (it also sank tunic that sits under the belt). Skin, hair and rigid head parts are left alone. Mark passed it on Remora V22 and it is the default. Test poses and renders: `work/remora-run-20261109/tools/hip_pose_test.py`. |
+| `bind.layer_follow_mm` | 20 (0 turns it off) | Outfit layers a few millimetres apart get slightly different weights from the stand-in (each samples its own nearest point), and any leg lift pushes the under layer through the upper one: Remora's trousers came through the tunic's front panel as jagged dark triangles in every run frame (Mark on V20; there in V19 too). 11,700 of her outfit vertices sit under another outfit layer at a median 4 mm. On: an outfit vertex whose outward normal meets a covering outfit surface within this distance takes that surface's weights where it meets, so the two move as one. The cover is another connected piece, or the same piece wrapped over itself (her crossover tunic is one piece); the search passes through a flap's own lining and stops at skin. Covered vertices keep up to **eight** influences: trimming the copied blend to four put the marks straight back (V21). Dead ends: the cover riding the layer beneath (a flap has too few vertices to carry what it covers), and tucking covered vertices 3 mm inward (it also sank tunic that sits under the belt). Skin, hair and rigid head parts are left alone, and an ink outline is neither cover nor covered (as a cover it handed Ennix's thumb weights to the coat skirt under them). Mark passed it on Remora V22 and it is the default. Test poses and renders: `work/remora-run-20261109/tools/hip_pose_test.py`. |
+| `bind.limb_enclosure_cm` | 15 (0 turns it off) | A hand resting on a coat in the bind pose is one surface with it on the stand-in, so the heat weights flow both ways: Ennix's coat skirt took 8-9% of its weight from each hand and his trousers 5% (4,429 and 2,680 vertices with forearm or hand weight), his hands took weight from the thighs and pelvis, and in every stride the arms swung the skirt out into flaps and tore it round the hands. Run after the other fixes: a piece whose weight is mostly one forearm and hand (a hand, a glove) keeps only its arm's weights; elsewhere a forearm, hand or finger bone keeps its weight only where the vertex's piece wraps the bone (rays across the bone meet that piece on 13 of 16 sides) within this distance of a forearm, 6 cm of a hand and 2 cm of a finger. A sleeve keeps its forearm; a skirt beside the hand does not wrap it; and the folds of a skirt round a thumb pressed 6 mm into it lie farther out than a glove's. A finger keeps its weight only on a piece that also wraps the hand (a glove, a body that is one piece with its hands): Ennix's left thumb tip is pressed 5 mm into the skirt, whose folds wrap it within 2 cm. The weight taken away is made up from the vertex's other weights; a vertex left with none takes its neighbours' along the mesh, never across a gap, and the changed vertices are smoothed with the rest held (`weight_fill.refill`). Neither brings back a weight the pass took away: in attempt11 they carried the thumb's weight from 27 vertices of that fold to 1,490 across the coat's back, and the back panel swung through him with his left arm. Vertex normals are not used (a generated garment may face either way). Ennix (attempt11's rig): no coat vertex below 1 m and no trouser vertex with forearm, hand or finger weight (806 coat vertices keep the forearm's, all sleeve at 1.12-1.23 m), hands 0 thigh or pelvis. Not yet passed by the artist in the game. Evidence: `work/ennix-rigfix-20261219/`. |
 | `bake_morphs` | `{}` | A face variant picked in review, baked into the basis and removed (`{"rac_lids_soft": 1}`). |
+| `character_tier` | none | The tier in `profiles/triangle-budgets.json` (`hero`, `boss`, ...). Step 02's rig gate then holds the mesh to the top of that tier's range (hero 80,000) instead of the skeleton profile's flat 20,000. The gate counts every triangle the skeletal mesh ships, ink outline shells included; a failure is recorded, never waived. |
 | `head_weights` | head 5 mm, neck_02 35 mm, neck_01 70 mm, untouched 90 mm below the chin (scaled by height / 1.7 m) | The envelope rig hung the chin a quarter on the spine; it stepped whenever the idle tilted the head. |
 | `scatter_mask_m` | `[0.02, 0.05]` | No skin scatter within 2 cm of hair, full by 5 cm. |
 | `skin_look` | subsurface, saturation 0.82, albedo 0.92, specular 0.35, scatter 1, scatter mask on | Flat orange paint read sunburnt in warm light; the mask stops the hairline glow. |
@@ -145,12 +147,27 @@ at rest), the lids by a blink held open-ended, a mouth shape by a one-cue line a
 flutter are stopped for the shots. `done.json` records the weights each state settles on. Mouth shapes are shot over
 the idle face, as the game speaks over it.
 
+A player Blueprint tuned for an older head can leave an expression's table empty, and in the game that state then
+looks like rest (Ennix attempt07: combat, hurt, climb, hang and glide were all empty on a Blueprint set up for a
+three-morph head). On a face-rig head the pass fills an empty table from the face component's own defaults, keeping
+the names the mesh has, and records it in `done.json` (`expressions_from_defaults`); the sheet prints it as a
+problem, because installing the head must set the same tables. The sheet also flags any expression whose weights are
+empty or the same as idle.
+
 **Vertex paint.** Any glTF source whose COLOR_0 paints a material keeps that paint, though the FBX's one colour
 layer is the scatter mask. The export (`vertex_paint_export.py`) bakes texture x colour into a copy of the texture,
 spread 4 texels past each UV island. A material coloured by vertex colour alone takes its mean as the base factor.
 Plain white paint is ignored, and `<fbx>.paint.json` reports each material. A glTF unlit material, such as an ink
 outline, is exported as an unlit entry. Unreal draws it lit with no highlight: unlit emissive ignores the room's light,
 and a dark tomb's exposure turned Ennix's brown ink pale lilac.
+
+**Ink outlines.** A comic outline (`rac portrait-finish`, or rebuilt by `rac game-weight`) is a shell pushed 1-3 mm
+out from its part and wound inward, so the game draws only its far side, a rim past the silhouette. The bind weights
+it as its own surface, and step 04 then rewrote the neck's weights under it: when Ennix's head turned, the throat's
+shell and the throat moved apart and the shell came through as black blotches under the jaw. Step 04 now gives every
+shell vertex the weights and shape-key deltas of the nearest point that is not ink (`ink_shells.follow_outlined`;
+the report's `ink_shells` gives the gaps, 2-3 mm on Ennix). Evidence: `neck-before-after.png` in the 2026-12-19
+handoff entry.
 
 **Face rigs.** A source built by `rac face-rig` ([FACE_RIG.md](FACE_RIG.md)) is found from its glTF extras, and the road
 changes four things on its own:
@@ -161,9 +178,13 @@ changes four things on its own:
   written once and mirrored). The mixes were set against Remora's MakeHuman peak motion (`mouth-open` 41 mm,
   `mouth-corner-puller` 13 mm, `mouth-compression` 9 mm). Nostril flare has no OpenXR control and stays unset. Since
   2026-12-11 the player's face component drives the game's installed hero head instead: a shared `Blink`, `Speak`
-  (the jaw) and `Ennix signature smirk`. The table carries both. `Blink` closes both lids and `Speak` is the jaw;
-  the smirk is a face rig's rest, baked by `bake_morphs`, so it is reported as missing (AGENT_TASKS.md). The face
-  pass flags whatever names the component drives that the mesh lacks. The OpenXR controls stay on the mesh for the
+  (the jaw) and `Ennix signature smirk`. The table carries both. `Blink` closes both lids and `Speak` is the jaw.
+  A rig whose rest is an expression (Ennix's smirk) carries `rest_neutral`; the export makes `Ennix signature smirk`
+  as minus that control and bakes the neutral rest into the basis (`face_rig_export.bake_rest`), so Unreal rests
+  neutral and the game's own control brings the smirk. Baking `rest_neutral` in `bake_morphs` instead fixes the
+  smirk at step 01 and leaves the game's control unmade (reported). `mouth-compression` (the closed M B P shape and
+  combat's pressed lips) has no chin raiser: it pouts the lower lip forward, which from the front parted Ennix's
+  lips and bared his teeth. The face pass flags whatever names the component drives that the mesh lacks. The OpenXR controls stay on the mesh for the
   webcam. A recipe override changes a mix without rerunning the rig steps.
 - *Its own fits.* The rig already seated the teeth and repainted the lids, so `closed_lids` and `mouth` default off
   (an explicit `true` still runs them). The eyes, teeth, tongue and hair cards ride the head bone with the other
@@ -284,6 +305,11 @@ mesh is a normal length; only the joints were off.
   toward the side with the clearer bend. Two separate measurements never quite agree, and unequal left and right
   bones play every animation lopsided.
 
+**A bend is an elbow only where one can be.** It must fit two straight lines well (error ratio at most 0.25) and lie
+40-62% of the way from the shoulder joint to the wrist. Remora's fit with 0.04 and 0.11 at 45%. Ennix's puffy right
+sleeve bent at 67% with 0.32, which left him an 18 cm forearm and put most of each hand on the upper arm bone; a bend
+that fails either test is noted and the body's proportion is used instead.
+
 `humanoid-landmarks.json` and the receipt record, per arm, how each joint was found, the arm's own measurement and
 the bone lengths. Remora V24: elbows at 19.4 and 19.6 cm from the shoulder joint, upper arm 20.0 and 20.3 cm, forearm
 23.7 and 24.0 cm. The hand fit then starts from a hand that is already close; it now also refines from the incoming
@@ -303,6 +329,34 @@ import recomputes it; look at the hands on the handles). Remora's jogs are the e
 her fists at chest height on the template arms (0.85) was dropped for V24 because it brought her hands to her hip,
 and without it the true 24 cm forearm pumped her fists up to her face (knuckles 10 cm from her mouth). V25 refits it:
 0.75 on the forward jog, measured in the game against V22, the build Mark passed.
+
+## Legs and arms in a long coat
+
+Slices of the point cloud cannot tell a limb from what hangs against it. Ennix wears a coat to the knee with a closed
+back and an open front, and his hands rest on its skirt. The middle column was full of coat down to the back vent, so
+the crotch was found at 0.57 m (0.84 m in fact); the leg centrelines averaged in the flaring skirt, 22 cm from the
+middle instead of 10; his left arm merged with the coat, so its elbow took the other arm's share and was placed 6 cm
+outside the forearm. Every animation then bent him mid-thigh, mid-shin and mid-forearm, with the coat dragged along.
+
+The landmark step now also measures from inside the limbs: rays cast out from a point inside a limb meet the limb's
+own surface first, whatever hangs beside it.
+
+- **Crotch:** the first surface straight above the floor between the legs, at the legs' own depth (a coat's back
+  panel or open front hangs behind or in front of that line). Nine rays; at least five must agree on a height a body
+  could have (35-62% of the height), or the column measurement stands. A disagreement over 2% of the height is noted.
+- **Legs:** each leg followed up from inside the ankle a centimetre at a time to just under the crotch, each
+  cross-section re-centred on the leg's own surface. Fewer than 60% of the cross-sections found falls back to the
+  cloud centreline, with a note.
+- **Arms:** where the cloud slices leave too little of the arm clear of the body, the arm is followed from inside
+  its wrist up to the shoulder joint and down to the fingertip, and the elbow and wrist are measured on that track.
+- A ray counts where it leaves through a surface facing away from where it started and passes through surfaces
+  facing it (a skirt that a hand is pressed into cuts through the hand), so a point between a hand and the coat is
+  not inside a limb. Ink outlines are not cast against: a shell turned inside out faces inward.
+
+The landmark file's `legs` says how the crotch and each leg were found. Ennix: crotch 0.842 m (0.574 from the column),
+hip joints at x +-0.10, knees 0.50 m (0.36 before), elbows 1.11 and 1.13 m, upper arm 30-31 cm and forearm 22-24 cm
+(36 and 18 before). Tests: `tests/test_landmark_helpers.py` (exact rays against cylinders and discs) and a capsule
+figure in a coat in `tests/test_derive_humanoid_landmarks.py`.
 
 ## Shoulders
 
