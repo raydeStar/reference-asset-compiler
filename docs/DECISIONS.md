@@ -4268,11 +4268,91 @@ toward that eye's own lid colour, fixed it and kept the lash line.
 ### 2026-12-18 - The webcam tracker has no tongue
 
 MediaPipe Face Landmarker's blendshapes carry no usable tongue signal, so the rig's five tongue
-controls never moved. The page drives tongue_out from a held T key. A tongue needs another
-tracker or authored animation.
+controls never moved. The page drives the tongue from a held T key or an on-screen button that
+lights while held, so a key lost to another window is visible. tongue_out alone at 1 with the
+jaw at 0.45 barely cleared the lower teeth and read as an open mouth from the front. Out 1.3
+plus tongue_down 0.4 with the jaw at 0.5 reads as a tongue from the front and the side. A
+tracked tongue needs another tracker or authored animation.
 
 ### 2026-12-18 - Serve module pages with explicit types
 
 Python's http.server on Windows serves .mjs from the registry's MIME map as text/plain, and
 browsers refuse the module. rac face-live sets explicit types (.mjs, .wasm, .glb, .task) and
 serves only the page, its two pinned libraries, the rig and the model.
+
+### 2026-12-18 - In Unreal, bridge names and a small depth offset, not a stencil
+
+The game's face component drives MakeHuman morph names; a face rig carries OpenXR controls. The
+game review adds each MakeHuman name the component uses as a mix of OpenXR controls at export,
+so tuning a mix reuses the rig steps. The mixes were tuned to Remora's MakeHuman peak motion. A
+first table made mouth-compression 2.5 mm against her 9.2 and mouth-corner-puller 16.8 against
+13.4. The tuned table lands at 70-100% of hers on every name. Nostril flare has no OpenXR
+control and stays unset.
+
+The page's stencil (teeth drawn only over the mouth bag) has no equivalent on one skeletal mesh
+in Unreal, so the teeth take a pixel depth offset. Measured on Ennix over the mouth poses from
+the front and both three-quarters:
+- Front-view pokes stay under 1.3 mm.
+- The bag sits within 2 mm behind 3-6% of the teeth, and within 5 mm behind 9-14%.
+- Eyes have their socket under 1 mm behind 9% of the eye.
+
+The teeth take 2 mm, the eyes none, and the tongue none, since it is meant to come out over the
+lips. Wide smiles with the jaw open put the upper canines 7-18 mm through the lip corners from
+three-quarter views; no offset reaches that without the bag swallowing the teeth. That needs a
+corrective teeth shape on those combinations, not a bigger offset.
+
+Unreal reads only the first FBX colour layer, which the road uses for the scatter mask. The
+export copies the rig's painted mouth colour into it on the teeth and tongue.
+
+Slot names from a face rig carry `|`, brackets and spaces. Windows refuses `|` in a texture
+file name, and the first export failed there, so texture files take a safe name while
+textures.json keeps the slot name.
+
+The same one-layer limit was dropping more than the mouth. Blender's glTF importer multiplies
+the base colour by COLOR_0. Ennix's skin carries K's painted planes there (down to 0.31 on the
+throat), and three hair-card materials take their whole colour from it. The export had kept only
+the texture, or Blender's default 0.8 grey. The export now bakes texture x colour into a copy of
+the texture (10 s for Ennix's 3072 skin, 625 of 5.65M texels overlapped). Colour alone becomes
+the material's base factor. The glTF unlit outline had no Principled BSDF and was skipped
+outright, which would have left a grey shell in Unreal; it is now exported as an unlit entry.
+
+The first in-game face pass then showed four more things:
+- **No expression moved.** Since 2026-12-11 the game's face component drives the installed hero
+  head's names, `Blink`, `Speak` and `Ennix signature smirk`, not MakeHuman's. The bridge now
+  carries both conventions. The smirk is a face rig's rest, baked out by `bake_morphs`, so it
+  is reported missing rather than faked. The game treats a mesh with all three names as its own
+  fitted hero and restyles named materials, so the bridge must not add the smirk name without
+  meaning it.
+- **The teeth and tongue rendered white.** The material multiplied base by
+  `VertexColor` 'RGB', but VertexColor's outputs are unnamed, so the link returned False and the
+  input stayed 1. Every link in the import now raises on False.
+- **The ink outline was pale lilac.** It was unlit emissive, so the tomb's exposure and warm
+  white balance lifted its dark brown. It is now a lit surface with no specular, which stays
+  dark ink under any light.
+- **Close-ups were not close.** The character's tick now reframes the boom every frame, so play
+  mode's face close-ups (the line, the webcam) pause the actor tick while they last, as closeups
+  always did.
+
+### 2026-12-18 - The tongue from GNM's landmark uncertainty
+
+Mark saw tongue-out face tracking everywhere after Google released GNM Prediction. MediaPipe still
+has none, but GNM's GLR landmark model puts 30 of its 729 points on the tongue tip. Where those
+points sit was not enough: below the lower lip's inner edge caught a straight tongue in three of
+GNM's four sample clips but missed a tongue lying on the lip and every sideways lick (AUC 0.72).
+GLR's own uncertainty on the tip points separated tongue out from tongue in at AUC 0.997 on all
+four clips, closed, smiling, puckered and wide-open mouths included. Out is counted from that
+sigma against a running baseline; where the points sit gives only the side. The large GLR model
+followed side licks no better and took 3.2 s a frame on the CPU, so the 33 MB edge model runs
+in face-live's GNM worker. GNM's OpenXR mapper also has a tongue step, but it needs GNM's fitted
+expression, which needs the large regressor or the fitter: not live on a CPU.
+
+Two things cost speed. LiteRT's default thread count ran 130 ms a crop on the 14900K, against
+40 ms on 4 threads, and its GPU path did not load (dxcompiler.dll). Then the browser's canvas
+JPEG encoder took a second a crop while the face tracker kept the page busy (toBlob and
+OffscreenCanvas alike), so crops go to 127.0.0.1 as raw RGB (2-3 ms to capture).
+
+Once tracked, the old held-key mix looked weak: out 1.3 and down 0.4 stopped well short of a
+real tongue-out, and the tongue was painted for the inside of the mouth (dark by 14 mm back), so
+what came out was liver-dark. The pose is now out 1.7 and down 0.6, and the rig keeps the
+tongue's colour over its front 14 mm, darkening by 34 mm (rac4). A brighter base made the
+tongue glow inside a talking mouth, so the colour stops short of that.

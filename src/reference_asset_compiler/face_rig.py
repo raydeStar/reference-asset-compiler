@@ -30,7 +30,10 @@ EPS = 1e-5  # metres; smaller morph offsets are dropped from the sparse targets
 EXACT = 2e-5  # metres; a registration vertex this close to a placed GNM vertex is that vertex
 ROLES = {"skin": "g_skin", "eyes": "g_eyes", "upper_teeth": "g_upper_teeth_and_gums",
          "lower_teeth": "g_lower_teeth_and_gums", "tongue": "g_tongue"}
-MOUTH_COLOURS = dict(enamel=[.52, .45, .34], gum=[.19, .045, .04], tongue=[.20, .042, .036])
+MOUTH_COLOURS = dict(enamel=[.52, .45, .34], gum=[.19, .045, .04], tongue=[.36, .085, .08])
+TONGUE_SHADE_M = (.014, .034)
+"""The tongue keeps its colour over the first 14 mm, the part that comes out, and darkens to 0.3 by 34 mm
+back; the teeth darken over their first 14 mm. A tongue painted for the inside of the mouth came out liver-dark."""
 PAGE = Path(__file__).resolve().parents[2] / "scripts" / "face_live"
 MIME = {".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript",
         ".wasm": "application/wasm", ".glb": "model/gltf-binary", ".json": "application/json",
@@ -71,6 +74,15 @@ def add_cli(commands) -> None:
                       help="MediaPipe face_landmarker.task (default: RAC_FACE_LANDMARKER)")
     live.add_argument("--port", type=int, default=5288)
     live.add_argument("--no-browser", action="store_true")
+    live.add_argument("--unreal", type=int, nargs="?", const=RELAY_PORT, metavar="PORT",
+                      help="Also send the weights to a game review's play session over UDP on 127.0.0.1 "
+                           "(default port %d; run_game_review.ps1 -FaceLive)" % RELAY_PORT)
+    live.add_argument("--python", help="GNM prediction interpreter: the page then reads your tongue from the "
+                                       "camera with GNM's landmark model (without it, hold T)")
+    live.add_argument("--gnm-root", type=Path, help="Optional Google GNM checkout")
+    live.add_argument("--cache-dir", type=Path, help="GNM weights cache")
+    live.add_argument("--tongue-threads", type=int, default=4,
+                      help="CPU threads for the tongue tracker (default 4)")
 
 
 # ---------------------------------------------------------------- glTF helpers
@@ -516,16 +528,21 @@ def _load_shapes(path):
     return data
 
 
-def _bake(args, out):
+def _gnm_env(gnm_root=None, cache_dir=None):
     env = dict(os.environ, CUDA_VISIBLE_DEVICES="-1", JAX_PLATFORMS="cpu")
     env.pop("PYTHONPATH", None)
-    if args.gnm_root:
-        root = args.gnm_root.resolve(strict=True)
+    if gnm_root:
+        root = Path(gnm_root).resolve(strict=True)
         if not (root / "gnm" / "shape" / "conversion" / "openxr").is_dir():
             raise ValueError("Expected a Google GNM checkout with gnm/shape/conversion/openxr")
         env["PYTHONPATH"] = str(root)
-    if args.cache_dir:
-        env["GNM_CACHE_DIR"] = str(args.cache_dir.resolve())
+    if cache_dir:
+        env["GNM_CACHE_DIR"] = str(Path(cache_dir).resolve())
+    return env
+
+
+def _bake(args, out):
+    env = _gnm_env(args.gnm_root, args.cache_dir)
     worker = Path(__file__).with_name("face_rig_worker.py").resolve()
     rest = str(args.rest_head.resolve(strict=True)) if args.rest_head else "-"
     command = [args.python, "-P", str(worker), str(args.identity.resolve(strict=True)), rest,
@@ -681,7 +698,7 @@ def build(character, shapes, settings, registration=None, placement=None, named=
             teeth_for_check[role] = (moved, part)
         if not settings["keep_mouth_materials"]:
             front = moved[:, 2].max()
-            shade = 1 - .7 * _smooth(0, .014, front - moved[:, 2])
+            shade = 1 - .7 * _smooth(*(TONGUE_SHADE_M if role == "tongue" else (0, .014)), front - moved[:, 2])
             if role == "tongue":
                 colour = np.tile(MOUTH_COLOURS["tongue"], (len(moved), 1))
             else:
@@ -833,6 +850,97 @@ def run(args: argparse.Namespace) -> dict:
 
 # ---------------------------------------------------------------- the live page
 
+RELAY_PORT = 54777
+"""UDP port on 127.0.0.1 where a game review's play session (-FaceLive) listens for the page's weights."""
+RELAY_MAX_BYTES = 16384
+TONGUE_CROP = 448
+"""Largest face crop side the page sends for tongue tracking: raw RGB, GLR's own input size."""
+TONGUE_OFF = ("Start rac face-live with --python <GNM interpreter> to read the tongue from the camera "
+              "(docs/FACE_RIG.md). Until then, hold T.")
+
+
+class TongueWorker:
+    """GNM's landmark model in its own environment (face_tongue_worker.py), one face crop at a time."""
+
+    def __init__(self, command, env):
+        from collections import deque
+        import threading
+
+        self.state, self.reason, self.info = "starting", "", {}
+        self.lock = threading.Lock()
+        self.errors = deque(maxlen=40)
+        self.proc = subprocess.Popen(command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE)
+        threading.Thread(target=self._drain, daemon=True).start()
+        threading.Thread(target=self._wait_ready, daemon=True).start()
+
+    def _drain(self):
+        for line in self.proc.stderr:
+            self.errors.append(line.decode("utf-8", "replace").rstrip())
+
+    def _wait_ready(self):
+        line = self.proc.stdout.readline()
+        try:
+            reply = json.loads(line)
+        except ValueError:
+            reply = {}
+        if reply.get("ready"):
+            self.info, self.state = reply, "ready"
+        else:
+            self._fail(reply.get("error") or "the GNM worker stopped")
+
+    def _fail(self, reason):
+        self.proc.poll()
+        tail = [e for e in self.errors if e.strip() and "WARNING" not in e and not e.startswith("INFO")]
+        self.reason = reason + (" (%s)" % tail[-1] if tail and tail[-1] not in reason else "")
+        self.state = "failed"
+
+    def status(self) -> dict:
+        return {"state": self.state, "reason": self.reason, **self.info}
+
+    def ask(self, header: dict, data: bytes):
+        """The worker's JSON reply for one raw RGB crop, or None once it has stopped."""
+        with self.lock:
+            if self.state != "ready":
+                return None
+            try:
+                self.proc.stdin.write(json.dumps({**header, "n": len(data)}).encode() + b"\n" + data)
+                self.proc.stdin.flush()
+                line = self.proc.stdout.readline()
+            except OSError:
+                line = b""
+            if not line:
+                self._fail("the GNM worker stopped")
+                return None
+            return json.loads(line)
+
+    def close(self):
+        if self.proc.poll() is None:
+            self.proc.kill()
+        self.proc.wait(timeout=10)
+
+
+def _crop_header(raw):
+    """The page's X-Face-Crop header, checked: square side, crop [ox, oy, scale], MediaPipe box, time, mirror,
+    sensitivity. The body is then exactly side x side x 3 bytes of RGB."""
+    if not raw or len(raw) > 512:
+        return None
+    try:
+        h = json.loads(raw)
+        size = int(h["size"])
+        crop = [float(v) for v in h["crop"]]
+        box = [float(v) for v in h["box"]]
+        out = {"size": size, "crop": crop, "box": box, "t": float(h.get("t", 0)),
+               "mirror": bool(h.get("mirror", True)),
+               "sensitivity": min(max(float(h.get("sensitivity", 1.0)), 0.25), 4.0)}
+    except (ValueError, TypeError, KeyError):
+        return None
+    if (not 32 <= size <= TONGUE_CROP or len(crop) != 3 or len(box) != 4 or not all(np.isfinite(crop + box))
+            or crop[2] <= 0 or box[2] <= box[0] or box[3] <= box[1]):
+        return None
+    return out
+
+
 def page_files(page=None):
     vendor = (page or PAGE) / "node_modules"
     return {"/three/": vendor / "three", "/mediapipe/": vendor / "@mediapipe" / "tasks-vision"}
@@ -860,9 +968,30 @@ def resolve(path, glb, model, page=None):
     return None
 
 
-def _handler(glb, model, page):
+def _handler(glb, model, page, relay=None, tongue=None):
+    import socket
+
+    sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM) if relay else None
+
     class Handler(SimpleHTTPRequestHandler):
+        def _json(self, payload, code=200):
+            body = json.dumps(payload).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return body
+
         def send_head(self):
+            path = urlsplit(self.path).path
+            if path == "/relay":
+                if not relay:
+                    self.send_error(404, "Not sending to Unreal")
+                    return None
+                return BytesIO(self._json({"port": relay}))
+            if path == "/tongue":
+                return BytesIO(self._json(tongue.status() if tongue else {"state": "off", "reason": TONGUE_OFF}))
             target = resolve(self.path, glb, model, page)
             if target is None or not target.is_file():
                 self.send_error(404, "Not part of the face page")
@@ -874,6 +1003,43 @@ def _handler(glb, model, page):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             return data
+
+        def do_POST(self):
+            """/live: the page's weights, passed on unchanged to the play session's UDP port on this machine.
+            /tongue: a raw RGB face crop for the GNM tongue tracker, answered with tongue weights.
+
+            Only this page: a cross-site form cannot send application/json, application/octet-stream or a custom header
+            without a CORS preflight, which this server never answers, and a browser's Origin must be this
+            server's own."""
+            length = int(self.headers.get("Content-Length") or 0)
+            own = "http://%s" % self.headers.get("Host", "")
+            kind = self.headers.get("Content-Type", "").split(";")[0]
+
+            if urlsplit(self.path).path == "/tongue":
+                header = _crop_header(self.headers.get("X-Face-Crop"))
+                if (not tongue or kind != "application/octet-stream" or header is None
+                        or self.headers.get("Origin", own) != own or length != header["size"] ** 2 * 3):
+                    self.send_error(403, "Not a face page tongue crop")
+                    return
+                reply = tongue.ask(header, self.rfile.read(length))
+                if reply is None:
+                    self.wfile.write(self._json(tongue.status(), 503))
+                    return
+                self.wfile.write(self._json(reply))
+                return
+            if (urlsplit(self.path).path != "/live" or not relay or kind != "application/json"
+                    or self.headers.get("Origin", own) != own or not 0 < length <= RELAY_MAX_BYTES):
+                self.send_error(403, "Not a face page relay")
+                return
+            body = self.rfile.read(length)
+            try:
+                json.loads(body)
+            except ValueError:
+                self.send_error(400, "Not JSON")
+                return
+            sender.sendto(body, ("127.0.0.1", relay))
+            self.send_response(204)
+            self.end_headers()
 
         def log_message(self, *args):
             pass
@@ -897,10 +1063,35 @@ def live(args: argparse.Namespace, serve=True) -> dict:
     url = "http://127.0.0.1:%d/index.html" % args.port
     report = dict(url=url, glb=str(glb), model=str(Path(model).resolve()),
                   model_sha256=sha256_file(model))
+    relay = getattr(args, "unreal", None)
+    if relay is not None:
+        if not 1024 <= relay <= 65535:
+            raise ValueError("--unreal takes a UDP port from 1024 to 65535")
+        report["unreal_udp"] = "127.0.0.1:%d" % relay
+    command = env = None
+    if getattr(args, "python", None):
+        threads = args.tongue_threads
+        if not 1 <= threads <= 64:
+            raise ValueError("--tongue-threads takes 1 to 64")
+        import shutil
+
+        python = (str(Path(args.python).resolve()) if Path(args.python).is_file()
+                  else shutil.which(args.python))
+        if not python:
+            raise ValueError("--python: no interpreter at %s" % args.python)
+        env = _gnm_env(args.gnm_root, args.cache_dir)
+        worker = Path(__file__).with_name("face_tongue_worker.py").resolve()
+        command = [python, "-P", str(worker), "--threads", str(threads)]
+        report["tongue"] = dict(tracker="GNM GLR edge_xxs landmarks", python=python, threads=threads,
+                                worker_sha256=sha256_file(worker),
+                                rules_sha256=sha256_file(worker.with_name("face_tongue.py")))
+    else:
+        report["tongue"] = "held T key (no --python)"
     if not serve:
         return report
+    tongue = TongueWorker(command, env) if command else None
     server = ThreadingHTTPServer(("127.0.0.1", args.port),
-                                 partial(_handler(glb, Path(model).resolve(), PAGE)))
+                                 partial(_handler(glb, Path(model).resolve(), PAGE, relay, tongue)))
     print(json.dumps(report, indent=2), flush=True)
     if not args.no_browser:
         import webbrowser
@@ -912,4 +1103,6 @@ def live(args: argparse.Namespace, serve=True) -> dict:
         pass
     finally:
         server.server_close()
+        if tongue:
+            tongue.close()
     return report

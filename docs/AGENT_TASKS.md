@@ -16,24 +16,31 @@ crash, never kill GPU processes) apply to every task below.
 
 ### Face rig follow-ups (2026-12-18)
 
-[`rac face-rig`](FACE_RIG.md) and `rac face-live` work for Ennix. These remain:
+[`rac face-rig`](FACE_RIG.md) and `rac face-live` work for Ennix. The game review road takes a face rig into The
+Aether Wars ([GAME_REVIEW.md](GAME_REVIEW.md), Face rigs): bridge names for the game's face component, a 2 mm teeth
+push, vertex paint kept, and `-FaceLive` from the webcam page. These remain:
 
-- **Unreal.** Import the rig's morph targets onto Ennix's skeletal mesh. Map
-  Live Link Face's ARKit curves onto the OpenXR names, as the page's `MAP` in
-  `scripts/face_live/live.js` does. Add a stencil or custom-depth material that
-  draws teeth and eyes only over the mouth bag and sockets.
-  Accept: a cooked build shows a blink, a grin, talking and gaze from the
-  front, three-quarter and side, with no teeth or eye white outside the lips
-  and lids.
-- **Teeth without masks.** Add corrective shapes for smiles with an open jaw,
-  where `face-rig.json`'s teeth check still flags vertices. Accept: the check
-  reaches zero, and the closed smirk and the grin look unchanged at the fixed
-  views.
-- **Tongue.** Drive it from something other than a key, or author it in clips.
-- **Size.** Keep the rig under Framewright's 65 MiB, for example by using
-  resized atlases, so it can be posted for review.
+- **Smirk as a control.** The game's installed head drives "Ennix signature smirk" (idle 0.2, zeroed in the tomb
+  scene). A face rig's smirk is its rest, which `bake_morphs` bakes at 0.25 in step 01 and removes. Keep the rest
+  control through steps 01-04, make the alias `{"rest_neutral": -1}` at export, then bake the neutral rest. Accept:
+  the face pass shows the smirk at 0 and 0.2, and the game no longer flags the name.
+- **Teeth without masks.** Add corrective shapes for smiles with an open jaw. From three-quarter views the upper
+  canines come 7-18 mm through the lip corners (`work/ennix-face-20261218/depthsplit.py`), beyond any depth push.
+  Accept: the check reaches zero, and the closed smirk and the grin look unchanged at the fixed views.
+- **Eyes without masks.** At rest the eye cap shows up to 3 mm past the lid corners from the front (5 mm from the
+  side), and the socket is under 1 mm behind 9% of the eye, so no depth push fits. Accept: no eye white outside the
+  lids in the game's face pass, front and three-quarter.
+- **Live Link.** `-FaceLive` is a review path (UDP into the play script). A shipped game would map Live Link Face's
+  ARKit curves onto the OpenXR names (the page's `MAP` in `scripts/face_live/live.js`) in an Anim Blueprint.
+- **Tongue camera on a real webcam.** `rac face-live … --python <GNM>` reads the tongue with GNM's landmark
+  uncertainty ([FACE_RIG.md](FACE_RIG.md#tongue-camera)); it is measured on GNM's sample clips and a fake webcam only.
+  Accept: on Mark's camera, tongue out and in follow within about a quarter second at sensitivity 1, and talking,
+  smiling and a wide-open mouth do not set it off; if not, tune `face_tongue.FLOOR`/`RATIO` from his crops. Later,
+  `tongue_up` (tip above the upper lip's inner edge) and a working LiteRT GPU path (`dxcompiler.dll` failed here).
+- **Size.** Keep the rig under Framewright's 65 MiB, for example by using resized atlases, so it can be posted for
+  review.
 
-Nothing is approved until the artist has tested it live.
+Nothing is approved until the artist has seen it in the game and tested it live.
 
 ### Pictures the stretch guard stops in models already made (2026-12-01)
 

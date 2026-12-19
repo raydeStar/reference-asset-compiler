@@ -5,12 +5,15 @@ blender -b <game.blend> --python export_game_review.py -- <job.json>
 Unreal works in centimetres. The 100x goes into the bones and vertices themselves (unit scale 0.01, objects scaled
 100 and applied): a scale left on the armature node is reset by retargeted animation, and Remora shrank to 1 cm in
 every clip. Axes and bone axes match rig_from_landmarks.py and manny_axes.py (forward -Y, up Z, primary bone Y).
-Vertex colours go as LINEAR so the scatter mask arrives as written.
+Vertex colours go as LINEAR so the scatter mask arrives as written. glTF vertex colour that paints a material is
+baked into its texture or base factor first (vertex_paint_export.py). A `rac face-rig` head then gets the game's
+MakeHuman names and carries its mouth colour in that layer (face_rig_export.py; report <fbx>.face.json).
 
 <textures>/textures.json: per material, base colour / roughness / metallic / normal / alpha files and constants, and
 the base colour's mean linear luminance (a look can scale specular by base brightness against it).
 """
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -21,6 +24,61 @@ job = json.loads(Path(sys.argv[sys.argv.index('--') + 1]).read_text(encoding='ut
 fbx, tex = Path(job['paths']['fbx']), Path(job['paths']['textures'])
 fbx.parent.mkdir(parents=True, exist_ok=True)
 tex.mkdir(parents=True, exist_ok=True)
+def linked_image(socket):
+    for link in socket.links:
+        node = link.from_node
+        while node.type != 'TEX_IMAGE' and node.inputs and any(i.links for i in node.inputs):
+            node = next(i for i in node.inputs if i.links).links[0].from_node
+        if node.type == 'TEX_IMAGE' and node.image:
+            return node.image
+    return None
+
+
+SAVED = set()
+
+
+def save(image, name, direct=False):
+    """A PNG named after the slot. Slot names may carry | ( ) and spaces (rac face-rig's do), which Windows and
+    Unreal asset names refuse, so the file takes a safe form and textures.json keeps the slot name as its key.
+    direct: write this image itself (one made here, whose pixels a copy may not carry)."""
+    stem = re.sub(r'[^0-9A-Za-z_-]+', '_', name).strip('_')
+    while stem.lower() in SAVED:
+        stem += '_'
+    SAVED.add(stem.lower())
+    path = tex / f'{stem}.png'
+    if direct:
+        image.filepath_raw = str(path)
+        image.file_format = 'PNG'
+        image.save()
+        return path.name
+    copy = image.copy()
+    copy.filepath_raw = str(path)
+    copy.file_format = 'PNG'
+    copy.save()
+    bpy.data.images.remove(copy)
+    return path.name
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from vertex_paint_export import bake_vertex_paint  # noqa: E402
+
+# glTF vertex colour that paints a material goes into its texture or base factor first: the FBX's one colour layer
+# is the scatter mask (vertex_paint_export.py; report <fbx>.paint.json).
+rig = job.get('face_rig') or {}
+paint_overrides, paint_report = bake_vertex_paint(
+    [o for o in bpy.data.objects if o.type == 'MESH'],
+    set(rig.get('teeth_materials', [])) | set(rig.get('tongue_materials', [])), linked_image, save)
+Path(str(fbx) + '.paint.json').write_text(json.dumps(paint_report, indent=1), encoding='utf-8')
+face_report = None
+if job.get('face_rig'):      # a rac face-rig head: the game's names, and the mouth's colour in the one colour layer
+    from face_rig_export import add_aliases, carry_mouth_colour  # noqa: E402
+    head = max((o for o in bpy.data.objects if o.type == 'MESH' and o.data.shape_keys),
+               key=lambda o: len(o.data.shape_keys.key_blocks))
+    face_report = {'aliases': add_aliases(head, job.get('face_aliases') or {}, set(job['face_rig']['controls'])),
+                   'no_equivalent': job['face_rig'].get('aliases_missing', {}),
+                   'mouth_colour': carry_mouth_colour(
+                       head, job['face_rig']['teeth_materials'] + job['face_rig'].get('tongue_materials', []))}
+    Path(str(fbx) + '.face.json').write_text(json.dumps(face_report, indent=1), encoding='utf-8')
 bpy.ops.object.select_all(action='DESELECT')
 for o in bpy.data.objects:
     if o.type in ('ARMATURE', 'MESH'):
@@ -39,26 +97,6 @@ bpy.ops.export_scene.fbx(
     primary_bone_axis='Y', secondary_bone_axis='X', mesh_smooth_type='FACE', colors_type='LINEAR')
 
 
-def linked_image(socket):
-    for link in socket.links:
-        node = link.from_node
-        while node.type != 'TEX_IMAGE' and node.inputs and any(i.links for i in node.inputs):
-            node = next(i for i in node.inputs if i.links).links[0].from_node
-        if node.type == 'TEX_IMAGE' and node.image:
-            return node.image
-    return None
-
-
-def save(image, name):
-    path = tex / f'{name}.png'
-    copy = image.copy()
-    copy.filepath_raw = str(path)
-    copy.file_format = 'PNG'
-    copy.save()
-    bpy.data.images.remove(copy)
-    return path.name
-
-
 def mean_linear_luminance(image):
     px = np.empty(image.size[0] * image.size[1] * image.channels, np.float32)
     image.pixels.foreach_get(px)
@@ -68,23 +106,64 @@ def mean_linear_luminance(image):
     return float((px @ np.array([0.2126, 0.7152, 0.0722], np.float32)).mean())
 
 
+def colour_factor(socket):
+    """A colour socket's constant: its own value, an RGB node's, or the unlinked colour of a Mix node (the glTF
+    importer multiplies baseColorFactor by COLOR_0 that way, leaving the socket's own value at Blender's 0.8 grey)."""
+    value = list(socket.default_value)
+    if socket.links:
+        source = socket.links[0].from_node
+        if source.type in ('ATTRIBUTE', 'VERTEX_COLOR'):      # the colour alone: a white factor (glTF's default)
+            value = [1.0, 1.0, 1.0, value[3]]
+        elif source.type == 'RGB':
+            value = list(source.outputs[0].default_value)
+        elif source.type == 'MIX':
+            free = [i for i in source.inputs if i.enabled and i.type == 'RGBA' and not i.links]
+            if free:
+                value = list(free[0].default_value)
+    return value
+
+
+def unlit_entry(m):
+    """A glTF unlit material (KHR_materials_unlit; rac portrait-finish's ink outline) as Blender imports it: no
+    Principled BSDF, its colour on a Background or Emission shader. None for anything else."""
+    shader = next((n for n in m.node_tree.nodes if n.type in ('BACKGROUND', 'EMISSION')), None)
+    if shader is None:
+        return None
+    socket = shader.inputs['Color']
+    entry = {'unlit': True, 'roughness': 1.0, 'metallic': 0.0, 'base_factor': colour_factor(socket)}
+    image = linked_image(socket)
+    if image:
+        entry['base'] = save(image, f"{m.name.replace('.', '_')}__base")
+    return entry
+
+
 out = {}
 for m in bpy.data.materials:
     if not m.node_tree:
         continue
     bsdf = next((n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None)
     if not bsdf:
+        unlit = unlit_entry(m) if m.users else None
+        if unlit:
+            out[m.name.replace('.', '_')] = unlit
         continue
     key = m.name.replace('.', '_')
     entry = {'roughness': bsdf.inputs['Roughness'].default_value, 'metallic': bsdf.inputs['Metallic'].default_value,
-             'base_factor': list(bsdf.inputs['Base Color'].default_value)}
+             'base_factor': colour_factor(bsdf.inputs['Base Color'])}
     for role, socket in (('base', 'Base Color'), ('rough', 'Roughness'), ('metal', 'Metallic'),
                          ('normal', 'Normal'), ('alpha', 'Alpha')):
         image = linked_image(bsdf.inputs[socket])
+        if role == 'base' and 'base' in paint_overrides.get(m.name, {}):
+            continue      # the painted copy replaces it
         if image:
             entry[role] = save(image, f'{key}__{role}')
             if role == 'base':
                 entry['base_mean_linear'] = round(mean_linear_luminance(image), 5)
+    paint = {k: v for k, v in paint_overrides.get(m.name, {}).items() if not k.startswith('_')}
+    if paint:      # the vertex paint baked into the texture, or its mean as the factor
+        entry.update(paint, vertex_paint=paint_report[m.name]['paint'])
+        if '_image' in paint_overrides[m.name]:
+            entry['base_mean_linear'] = round(mean_linear_luminance(paint_overrides[m.name]['_image']), 5)
     out[key] = entry
 
 
@@ -184,7 +263,7 @@ def bake_hair_flow(material_name, key):
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
     bpy.ops.object.bake(type='EMIT', margin=8, use_clear=True)
-    path = tex / f'{key}__flow.png'
+    path = tex / f"{re.sub(r'[^0-9A-Za-z_-]+', '_', key).strip('_')}__flow.png"
     image.filepath_raw = str(path)
     image.file_format = 'PNG'
     image.save()

@@ -105,7 +105,7 @@ Optional fields, each with the default that Remora needed:
 | `teeth_look` | albedo 1.6, roughness 0.35, specular 0.45 | The game installer's own teeth for Remora. The stock MakeHuman teeth texture at 1x read grey-brown with black gaps in the game's shadowed mouth. |
 | `closed_lids` | `{"clear": "auto"}` | Repaints the lid skin a blink uncovers (below); Mark passed it on Remora. `auto` skips a head without closure morphs and records why; `true` requires it, `false` turns it off. Settings `stretch`, `seen_open`, `lash_band_m`. |
 | `mouth` | `{"fit": "auto"}` | Seats the teeth and tongue (below); Mark passed it on Remora. `auto` skips a head without teeth or a jaw morph and records why; `true` requires it, `false` turns it off. Settings `show_m` (incisor edge below the lip line, 1 mm), `tongue_follow` (0.85), `max_shift_m` (8 mm), `rest_tolerance` (0.01). |
-| `face` | `{"mouth_morph_gain": {}}` | This face's lip-sync gains (the face component's `MouthMorphGain`, morph -> gain); empty keeps the game's table, which was tuned on another face. Set at runtime, so a gain change reuses steps 01-04. |
+| `face` | `{"mouth_morph_gain": {}}` | This face's lip-sync gains (the face component's `MouthMorphGain`, morph -> gain); empty keeps the game's table, which was tuned on another face. Set at runtime, so a gain change reuses steps 01-04. A `rac face-rig` source also takes `aliases` (`"auto"`, `false`, or `{game name: {control: weight}}` overriding single entries) and `depth_offset_cm` (`teeth`, `eyes`, 0-2); see Face rigs below. |
 | `looks` | none | Named alternatives (`skin`, `hair` or a slot name -> settings), shot side by side; at most six. |
 | `height_cm` | `[150, 200]` | Refuses a 1.7 cm or 17 m import before anyone looks at it. |
 | `manny_refpose` | `work/_unreal/manny_refpose.json` | |
@@ -137,12 +137,59 @@ stops, turns or lands, then settle (about 1.3 Hz, a little bouncy). It runs in t
 everything else here; for the shipped game the same idea belongs in the animation blueprint (hair bones plus a rigid
 body or AnimDynamics node). The braid and the hair on the crown stay on the head.
 
-**Face pass.** The game's face component (`UAetherFaceComponent`) drives MakeHuman expression morphs by name: random
-blinks, an expression per situation (idle, combat, hurt, climb, hang, glide) and lip-sync from Rhubarb mouth shapes.
+**Face pass.** The game's face component (`UAetherFaceComponent`) drives expression morphs by name (MakeHuman names on
+Remora's review; the installed hero head's three since 2026-12-11): random blinks, an expression per situation (idle,
+combat, hurt, climb, hang, glide) and lip-sync from Rhubarb mouth shapes.
 `-Face` uses the component itself, not a copy of its tables: an expression goes into its idle slot (the one it plays
 at rest), the lids by a blink held open-ended, a mouth shape by a one-cue line a minute long; random blinks and eye
 flutter are stopped for the shots. `done.json` records the weights each state settles on. Mouth shapes are shot over
 the idle face, as the game speaks over it.
+
+**Vertex paint.** Any glTF source whose COLOR_0 paints a material keeps that paint, though the FBX's one colour
+layer is the scatter mask. The export (`vertex_paint_export.py`) bakes texture x colour into a copy of the texture,
+spread 4 texels past each UV island. A material coloured by vertex colour alone takes its mean as the base factor.
+Plain white paint is ignored, and `<fbx>.paint.json` reports each material. A glTF unlit material, such as an ink
+outline, is exported as an unlit entry. Unreal draws it lit with no highlight: unlit emissive ignores the room's light,
+and a dark tomb's exposure turned Ennix's brown ink pale lilac.
+
+**Face rigs.** A source built by `rac face-rig` ([FACE_RIG.md](FACE_RIG.md)) is found from its glTF extras, and the road
+changes four things on its own:
+
+- *Game names.* The rig carries 68 OpenXR face controls; the game's face component drives MakeHuman names. At export,
+  each MakeHuman name the component uses (blinks, slits, brows, nose wrinkle, the mouth shapes and the lip-sync
+  units) is added as a morph mixed from the rig's own controls (`FACE_RIG_ALIASES` in `game_review.py`, left side
+  written once and mirrored). The mixes were set against Remora's MakeHuman peak motion (`mouth-open` 41 mm,
+  `mouth-corner-puller` 13 mm, `mouth-compression` 9 mm). Nostril flare has no OpenXR control and stays unset. Since
+  2026-12-11 the player's face component drives the game's installed hero head instead: a shared `Blink`, `Speak`
+  (the jaw) and `Ennix signature smirk`. The table carries both. `Blink` closes both lids and `Speak` is the jaw;
+  the smirk is a face rig's rest, baked by `bake_morphs`, so it is reported as missing (AGENT_TASKS.md). The face
+  pass flags whatever names the component drives that the mesh lacks. The OpenXR controls stay on the mesh for the
+  webcam. A recipe override changes a mix without rerunning the rig steps.
+- *Its own fits.* The rig already seated the teeth and repainted the lids, so `closed_lids` and `mouth` default off
+  (an explicit `true` still runs them). The eyes, teeth, tongue and hair cards ride the head bone with the other
+  rigid parts.
+- *Mouth colour.* The rig paints enamel, gums and the back of the mouth as vertex colour. Unreal reads only the
+  first colour layer, which the road uses for the scatter mask, so the export copies the mouth's colour into that
+  layer on the teeth and tongue and drops the glTF layer. Their materials multiply their base by it.
+- *Teeth behind lips.* The browser page masks teeth to the mouth bag; Unreal has no such mask on one skeletal mesh.
+  The teeth material pushes them back by `depth_offset_cm.teeth` (default 0.2 cm) along the camera's line of sight, so
+  a lip pressed that far through the teeth still covers them. Unreal hides Pixel Depth Offset from Python, so this is
+  a world position offset away from the camera: the same depth difference, with the teeth unmoved on screen. It must exceed the pokes and stay under the room to the mouth
+  bag behind, or the bag swallows molars and gums. On Ennix, front-view pokes stay under 1.3 mm and the bag is within
+  2 mm behind 3-6% of the teeth. The eyes take no offset (their socket is under 1 mm behind 9% of the eye) and the
+  tongue none (it comes out over the lips). Wide smiles with the jaw open put the upper canines 7-18 mm through the
+  lip corners from three-quarter views, beyond any offset. `work/ennix-face-20261218/depthcheck.py` and
+  `depthsplit.py` measure all of this.
+
+`-FaceLive` (implies `-Play`) drives the face from the webcam page. Start the game with it, then
+`rac face-live <rig glb> --unreal` (add the GNM interpreter, `--python …`, and the tongue comes from the camera too;
+[FACE_RIG.md](FACE_RIG.md#tongue-camera)). The page sends its weights about 30 times a second to its own server, which passes
+them on over UDP on 127.0.0.1 (port 54777, `-FaceLivePort`). The play script sets the OpenXR morphs each frame. While
+weights arrive the game's face component waits (it resumes a second after they stop) and the camera comes in on the
+face; **O** toggles that close-up. The character's own tick reframes the camera every frame, so it waits while the
+close-up lasts (the body keeps its animation). Head turn is not sent; the body's animation owns the head.
+`06-unreal/face-live.json` records packets and rate, `face-live.png` is the face four seconds into the feed, and
+`face-live-tongue.png` is the first moment the feed's tongue is out past 1.0.
 
 **Closed lids.** A head painted from reference views carries the reference's lashes and liner on the lid margin. Open,
 that skin is folded into the crease; a blink unfolds it across the eye and the paint stretches into a dark smear

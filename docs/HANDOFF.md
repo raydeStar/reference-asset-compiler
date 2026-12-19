@@ -10520,3 +10520,56 @@ Its Ennix replay (rac3) matches the prototype: placement within 0.01 mm, identic
 outline trim and paint, and the same renders. It tracked through face-live at about 55 fps.
 K's buffer length is understated, as I's was; face-rig corrects it only in its own output.
 The artist's second live test is pending.
+
+### 2026-12-18 - Ennix face rig in The Aether Wars
+
+The artist asked whether Unreal can take the live expressions ("Yes, do Unreal next"). The game review road now takes
+a `rac face-rig` head into the game. Steps 01-04 came from attempt01 (`-ReuseFrom`); attempts 04-06 re-ran export,
+import, closeups and play.
+
+- **Names.** The face component drove nothing at first: since 2026-12-11 it drives the installed hero head's `Blink`,
+  `Speak` and `Ennix signature smirk`, not MakeHuman names. Blink and Speak are bridged. The smirk is the rig's
+  baked rest and stays reported. Adding all three would make the game treat the mesh as its own fitted hero
+  (`EnnixPresentation::IsFittedHero`).
+- **Mouth.** The teeth and tongue rendered white because the VertexColor link used pin 'RGB', which matches nothing
+  (the outputs are unnamed), and the call returned False. Every material link in the import now raises on False.
+- **Ink.** It rendered pale lilac as unlit emissive in the dark tomb. It is now lit with no specular, and stays dark.
+- **Close-ups.** The character's `TickCamera` reframes the boom every frame, so the play close-ups (line, webcam)
+  pause the actor tick and aim at the head bone with a 20 degree lens. Closeups now compile shaders synchronously
+  after a ten-frame warm-up per look; attempt04's first face shots caught the grey stand-in.
+- **Live.** The fake webcam drove the game through `rac face-live --unreal` at 15-17 packets a second, with no bad
+  packets and all 68 controls on the mesh.
+
+Evidence: `work/ennix-game-20261218/review/ennix-in-game-attempt06.jpg`, and `07-closeups/face.jpg` in attempt06.
+Attempts 02-05 were flushed to logs, reports and sheets (`flushed.json` in each); their finish blends were
+byte-identical copies of attempt01's. `scripts\verify.ps1` passed. Nothing is committed; the artist's review in
+game and on the webcam is pending.
+
+### 2026-12-18 - Ennix tongue from the camera
+
+The artist saw tongue-out face tracking "everyone on twitter" posts since Google's GNM release and asked to keep
+fine-tuning. MediaPipe has no tongue, so `rac face-live` now takes the GNM interpreter (`--python`, `--gnm-root`,
+`--cache-dir`, `--tongue-threads`) and starts `face_tongue_worker.py` there. The page sends raw RGB face crops to
+`/tongue`, and `face_tongue.py` turns GLR `edge_xxs`'s uncertainty on its 30 tongue-tip points into tongue weights.
+
+- **Measured** on GNM's four sample clips (`work/ennix-tongue-20261218`: `labels.json` by eye, `glr_set_*.npz`,
+  `simulate.py`): the tip sigma separates tongue out from in at AUC 0.997; where the points sit managed 0.72. Replayed
+  through the tracker it finds 59 of 61 tongue-out frames with 2 false of 327 (`tests/fixtures/gnm_tongue_clips.json`).
+- **Speed** on the 14900K, CPU only: 40 ms a crop on 4 LiteRT threads (130 ms at the default thread count, slower again
+  at 8-16). LiteRT's GPU path failed (`dxcompiler.dll`); GLR's large model took 3.2 s a frame and saw no more.
+  Canvas JPEG encoding took a second a crop in Chrome while the tracker ran, so crops go raw.
+- **Live chain.** A fake webcam made from the four clips (`fake-tongue.y4m`, 553 MB) drove the page at about 9 crops
+  a second with no failures, and through `--unreal` drove The Aether Wars on attempt06: 1,044 packets, none bad;
+  `face-live-tongue.png`, the play script's new shot, shows the tongue out with no key held.
+- **Tongue look.** Tracked, the old mix (out 1.3, down 0.4) stopped short and the tongue was liver-dark, painted for
+  the inside of the mouth. The pose is now out 1.7, down 0.6 for both the camera and T, and `rac face-rig` keeps the
+  tongue's colour over its front 14 mm (rac4: `work/ennix-face-20261218/rac4/Ennix-K-face.glb`). Candidates p1-p3
+  were tried in the browser first (`paints_b`, `paints_c`); a brighter one glowed inside a talking mouth.
+- **Game.** attempt07 is a full game-review run on rac4 (`game-review-rac4.json`). Its face pass matches attempt06
+  apart from the tongue. Live from the page it took 969 packets with none bad, and its `face-live-tongue.png` shows
+  the new tongue. The tongue tracker now eases by elapsed time, so a slower camera or machine reaches the same level
+  in the same time. The page holds the last answer for 1.5 s.
+
+Evidence: `work/ennix-tongue-20261218/ennix-tongue-sheet.jpg` and the folder's `README.md`. The fake webcam and raw
+page shots were flushed (`flushed.json`, 558 MiB). `scripts\verify.ps1` passed. Nothing is committed; the artist's
+review on his own webcam is pending.

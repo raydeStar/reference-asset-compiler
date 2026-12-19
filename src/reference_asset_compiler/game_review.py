@@ -86,6 +86,78 @@ FACE_STATES = ("rest", "idle", "combat", "hurt", "climb", "hang", "glide", "blin
 """The face pass (-Face): no expression, then each expression the game's face component plays, then the lids shut."""
 VISEMES = ("X", "A", "B", "C", "D", "E", "F", "G", "H")
 """Rhubarb's mouth shapes, the game's lip-sync set, each held by the face component itself."""
+_LEFT_ALIASES = {
+    # MakeHuman name the game's face component drives (left side; the right is mirrored) -> OpenXR controls of a
+    # `rac face-rig` head. Sized against Remora's MakeHuman units (face89, peak travel in brackets) and Ennix's
+    # converted GNM shapes; the game's own weights then mean what they meant on her.
+    "eye-left-closure": {"eyes_closed_l": 1.0},                                   # the blink (10.7 mm)
+    "eye-left-slit": {"lid_tightener_l": 1.0, "eyes_closed_l": 0.15},             # narrowed lids (4 mm)
+    "eyebrows-left-down": {"brow_lowerer_l": 0.9},                                # (6.8 mm)
+    "eyebrows-left-inner-up": {"inner_brow_raiser_l": 1.0},                       # (5.4 mm)
+    "eyebrows-left-up": {"inner_brow_raiser_l": 0.5, "outer_brow_raiser_l": 1.0},  # the whole brow (5.3 mm)
+    "nose-left-elevation": {"nose_wrinkler_l": 0.8},                              # (5.3 mm)
+}
+_MOUTH_ALIASES = {
+    "mouth-open": {"jaw_drop": 1.0},                                              # the game keeps it under 0.55
+    "mouth-compression": {"lip_pressor_l": 1.0, "lip_pressor_r": 1.0, "chin_raiser_t": 1.0,
+                          "lip_tightener_l": 0.4, "lip_tightener_r": 0.4},                 # M B P (9.2 mm)
+    "mouth-pursing": {"lip_pucker_l": 1.0, "lip_pucker_r": 1.0},                  # OO W O (17.1 mm)
+    "mouth-protusion": {"lip_funneler_lb": 1.0, "lip_funneler_lt": 1.0, "lip_funneler_rb": 1.0,
+                        "lip_funneler_rt": 1.0, "lip_pucker_l": 0.3, "lip_pucker_r": 0.3},   # SH CH (17.6 mm)
+    "mouth-parling": {"upper_lip_raiser_l": 0.25, "upper_lip_raiser_r": 0.25,
+                      "lower_lip_depressor_l": 0.3, "lower_lip_depressor_r": 0.3},   # S T D N, teeth part (3.6 mm)
+    "mouth-retraction": {"lip_stretcher_l": 0.8, "lip_stretcher_r": 0.8},         # EE (8.8 mm)
+    "mouth-elevation": {"chin_raiser_t": 1.0, "lip_suck_lb": 1.0, "lip_suck_rb": 1.0},   # F V lower lip up (8.3 mm)
+    "mouth-depression": {"lip_corner_depressor_l": 1.0, "lip_corner_depressor_r": 1.0,
+                         "lower_lip_depressor_l": 0.3, "lower_lip_depressor_r": 0.3},      # corners down (8.9 mm)
+    "mouth-depression-retraction": {"lower_lip_depressor_l": 0.8, "lower_lip_depressor_r": 0.8,
+                                    "lip_stretcher_l": 0.6, "lip_stretcher_r": 0.6},       # the hurt grimace (11.1 mm)
+    "mouth-corner-puller": {"lip_corner_puller_l": 0.65, "lip_corner_puller_r": 0.65},   # smile (13.4 mm)
+    "mouth-upward-retraction": {"lip_corner_puller_l": 0.4, "lip_corner_puller_r": 0.4, "lip_stretcher_l": 0.5,
+                                "lip_stretcher_r": 0.5, "upper_lip_raiser_l": 0.3,
+                                "upper_lip_raiser_r": 0.3},                                # grin (13.2 mm)
+}
+_INSTALLED_HEAD_ALIASES = {
+    # The game's installed hero head (since 2026-12-11) has three controls, and the player's face component drives
+    # them: a shared Blink, Speak (the jaw; lip-sync peaks at 0.855 on the wide AA shape, about 30 mm here) and
+    # "Ennix signature smirk" (idle 0.2). A face rig's smirk is its rest, baked by bake_morphs; see below.
+    "Blink": {"eyes_closed_l": 1.0, "eyes_closed_r": 1.0},
+    "Speak": {"jaw_drop": 1.0},
+}
+FACE_RIG_NO_EQUIVALENT = {
+    "nose-left-dilatation": "OpenXR face tracking has no nostril flare (1.4 mm on Remora)",
+    "nose-right-dilatation": "OpenXR face tracking has no nostril flare (1.4 mm on Remora)",
+    "Ennix signature smirk": "the face rig's smirk is its rest, baked into the basis by bake_morphs "
+                             "(rest_neutral 0.75 = smirk 0.25; the game idles at 0.2)",
+}
+
+
+def _mirror(name: str) -> str:
+    """The other side's name: MakeHuman's -left- and OpenXR's _l/_lb/_lt endings."""
+    if "-left-" in name:
+        return name.replace("-left-", "-right-")
+    for left, right in (("_lb", "_rb"), ("_lt", "_rt"), ("_l", "_r")):
+        if name.endswith(left):
+            return name[: -len(left)] + right
+    return name
+
+
+FACE_RIG_ALIASES = {**{alias: dict(combo) for alias, combo in _LEFT_ALIASES.items()},
+                    **{_mirror(alias): {_mirror(c): w for c, w in combo.items()}
+                       for alias, combo in _LEFT_ALIASES.items()},
+                    **_MOUTH_ALIASES, **_INSTALLED_HEAD_ALIASES}
+"""The morph names the game's face component drives, made on a `rac face-rig` head from its OpenXR controls (step 05
+adds them as morphs, so the game's blinks, expressions and lip-sync drive the head unchanged; a change reuses 01-04):
+the MakeHuman names of the detailed rig (Remora) and the installed hero head's Blink and Speak. The OpenXR controls
+stay on the mesh for live capture. Recipe `face.aliases`: "auto" (on for a face rig), false, or entries to change."""
+FACE_RIG_DEPTH_OFFSET_CM = {"teeth": 0.2, "eyes": 0.0}
+"""Pixel depth offset for a face rig's teeth and eyes in Unreal (centimetres). The browser draws teeth only over the
+mouth bag; Unreal pushes the teeth this far back in depth instead, so a lip pressed up to that far through them still
+covers them. Measured on Ennix (work/ennix-face-20261218/depthsplit.py): from the front, pokes stay under 1.3 mm,
+and the bag sits within 2 mm behind 3-6% of the teeth (molars and gums, seen from the side). The eye has its socket
+under 1 mm behind 9% of its surface, so any offset would sink it. The tongue never takes one: it comes out over the
+lips. Three-quarter pokes in a wide smile with the jaw open (7-18 mm) are beyond any offset (docs/DECISIONS.md)."""
+
 SCATTER_MASK_M = (0.02, 0.05)
 """No scatter within 2 cm of hair, full scatter from 5 cm (the wider band Mark picked over 1-3 cm)."""
 
@@ -227,6 +299,38 @@ def blend_weights(z: float, old: dict[str, float], chain: dict[str, float]) -> d
     for bone, weight in chain_weights(z, chain).items():
         new[bone] = new.get(bone, 0.0) + s * weight
     return {bone: weight for bone, weight in new.items() if weight > 1e-4}
+
+
+def face_rig_info(source: Path) -> dict[str, Any] | None:
+    """What step 01 and the import need from a `rac face-rig` GLB's extras (None for any other source)."""
+    try:
+        with open(source, "rb") as handle:
+            head = handle.read(20)
+            if len(head) < 20 or head[:4] != b"glTF":
+                return None
+            length = int.from_bytes(head[12:16], "little")
+            doc = json.loads(handle.read(length))
+    except (OSError, ValueError):
+        return None
+    rig = (doc.get("extras") or {}).get("rac_face_rig")
+    if not isinstance(rig, dict):
+        return None
+    materials = [m.get("name", "") for m in doc.get("materials", [])]
+    by_node = {}
+    for node in doc.get("nodes", []):
+        if "mesh" in node:
+            prims = doc["meshes"][node["mesh"]].get("primitives", [])
+            by_node[node.get("name", "")] = sorted({materials[p["material"]] for p in prims if "material" in p})
+    mouth, eyes = rig.get("mouth_mask") or {}, rig.get("eye_mask") or {}
+    skin = mouth.get("node")
+    pick = lambda names: sorted({m for n in names for m in by_node.get(n, [])})  # noqa: E731
+    controls = sorted({n for mesh in doc.get("meshes", []) for n in (mesh.get("extras") or {}).get("targetNames", [])})
+    return {"version": rig.get("version"), "controls": controls,
+            "rest_label": rig.get("rest_label"),
+            "head_part_materials": pick(n for n in rig.get("head_parts", []) if n != skin),
+            "teeth_materials": pick(mouth.get("teeth", [])),
+            "tongue_materials": pick(["Tongue"]),
+            "eye_materials": pick(eyes.get("eyes", []))}
 
 
 def material_kind(name: str, job: dict[str, Any]) -> str | None:
@@ -395,7 +499,10 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
     hair = recipe.get("hair_materials", [])
     if not isinstance(hair, list) or not all(isinstance(s, str) and s for s in hair):
         raise GameReviewError("hair_materials must be a list of slot names (or omitted to match hair/scalp)")
+    rig = face_rig_info(source)
     rigid = recipe.get("rigid_head_materials", list(RIGID_HEAD_MATERIALS))
+    if rig and "rigid_head_materials" not in recipe:     # the rig lists what turns with the head
+        rigid = rigid + [m for m in rig["head_part_materials"] if m not in skin and m not in rigid]
     if not isinstance(rigid, list) or not all(isinstance(s, str) and s for s in rigid):
         raise GameReviewError("rigid_head_materials must be a list of name substrings")
     bake = recipe.get("bake_morphs", {})
@@ -450,13 +557,43 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
     face = {"mouth_morph_gain": dict(FACE["mouth_morph_gain"])}
     raw_face = recipe.get("face") or {}
     if not isinstance(raw_face, dict):
-        raise GameReviewError("face must be an object (mouth_morph_gain)")
+        raise GameReviewError("face must be an object (mouth_morph_gain, aliases, depth_offset_cm)")
+    aliases_setting: Any = "auto"
+    depth = dict(FACE_RIG_DEPTH_OFFSET_CM)
     for key, value in raw_face.items():
+        if key == "aliases":
+            aliases_setting = value
+            continue
+        if key == "depth_offset_cm":
+            if not isinstance(value, dict) or set(value) - set(depth):
+                raise GameReviewError("face.depth_offset_cm takes teeth and eyes (centimetres)")
+            depth.update({k: _number(v, f"face.depth_offset_cm.{k}", 0.0, 2.0) for k, v in value.items()})
+            continue
         if key != "mouth_morph_gain":
             raise GameReviewError(f"face has an unknown setting {key!r}")
         if not isinstance(value, dict) or not all(isinstance(k, str) and k for k in value):
             raise GameReviewError("face.mouth_morph_gain must map morph names to gains")
         face["mouth_morph_gain"] = {k: _number(v, f"face.mouth_morph_gain.{k}", 0.0, 4.0) for k, v in value.items()}
+    if aliases_setting is False:
+        aliases: dict[str, dict[str, float]] = {}
+    elif aliases_setting == "auto" or isinstance(aliases_setting, dict):
+        aliases = {k: dict(v) for k, v in FACE_RIG_ALIASES.items()} if rig else {}
+        for alias, combo in (aliases_setting if isinstance(aliases_setting, dict) else {}).items():
+            if not isinstance(combo, dict) or not combo or not all(isinstance(c, str) and c for c in combo):
+                raise GameReviewError(f"face.aliases.{alias} must map OpenXR controls to weights")
+            aliases[alias] = {c: _number(w, f"face.aliases.{alias}.{c}", -2.0, 2.0) for c, w in combo.items()}
+        if rig:
+            unknown_controls = sorted({c for combo in aliases.values() for c in combo} - set(rig["controls"]))
+            if unknown_controls:
+                raise GameReviewError("face.aliases name controls the face rig does not have: "
+                                      + ", ".join(unknown_controls))
+    else:
+        raise GameReviewError("face.aliases must be auto, false or an object of alias -> {control: weight}")
+    if rig:      # rac face-rig already fitted the teeth and repainted the lids against its own blink
+        for key in ("closed_lids", "mouth"):
+            setting = (recipe.get(key) or {}).get("clear" if key == "closed_lids" else "fit", "auto")
+            if setting == "auto":
+                recipe = {**recipe, key: {**(recipe.get(key) or {}), "clear" if key == "closed_lids" else "fit": False}}
     lids = dict(CLOSED_LIDS)
     for key, value in (recipe.get("closed_lids") or {}).items():
         if key == "clear":
@@ -554,6 +691,9 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
         "arm_joints": arm_joints,
         "hair_motion": motion,
         "face": face,
+        "face_rig": ({**rig, "aliases_missing": FACE_RIG_NO_EQUIVALENT if aliases else {},
+                      "depth_offset_cm": depth} if rig else None),
+        "face_aliases": aliases,
         "face_states": list(FACE_STATES),
         "visemes": list(VISEMES),
         "head_weights": weights,

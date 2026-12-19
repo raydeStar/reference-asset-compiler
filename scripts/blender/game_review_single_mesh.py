@@ -10,7 +10,8 @@ basis-only copies of the shared keys, so face morphs survive the join by name. T
 Remora: the upper-lid skin a blink uncovers is repainted from the lid skin around it (clear_closed_lids.py; report
 'closed_lids'), and the teeth are seated under the lips with the tongue riding the jaw (fit_mouth.py; report 'mouth').
 Each runs by default ("auto": skipped with its reason when the head lacks what it needs), is required with true and
-off with false.
+off with false. A `rac face-rig` head has both done already, against its own blink and teeth fit, so the job turns
+them off (its game names are added at export: export_game_review.py).
 """
 import json
 import sys
@@ -88,7 +89,8 @@ for o in list(bpy.context.scene.objects):      # the empty parents the glTF impo
 def face_fix(label, setting, run, done_key):
     """Run a face fix: required (true) must succeed, auto records why it did not, false skips it."""
     if setting is False:
-        report[label] = {done_key: False, 'reason': 'off in the recipe'}
+        reason = 'rac face-rig fitted it' if job.get('face_rig') else 'off in the recipe'
+        report[label] = {done_key: False, 'reason': reason}
         return
     report[label] = run()
     if setting is True:
@@ -100,6 +102,7 @@ face_fix('closed_lids', lids.pop('clear', 'auto'),
          lambda: clear_closed_lids(joined, job['skin_materials'], lids), 'cleared')
 mouth = dict(job.get('mouth', {'fit': 'auto'}))
 face_fix('mouth', mouth.pop('fit', 'auto'), lambda: fit_mouth(joined, job['skin_materials'], mouth), 'fitted')
+
 z = np.array([v.co.z for v in joined.data.vertices])
 report['joined'] = {'vertices': len(joined.data.vertices), 'polygons': len(joined.data.polygons),
                     'shape_keys': len(joined.data.shape_keys.key_blocks) - 1 if joined.data.shape_keys else 0,

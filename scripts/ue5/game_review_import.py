@@ -23,6 +23,7 @@ Adapted from the Remora game86 import (2026-11-07), itself from the Raider v5 im
 import hashlib
 import json
 import os
+import re
 import sys
 import traceback
 from pathlib import Path
@@ -46,6 +47,25 @@ FBX = JOB['paths']['fbx']
 TEX = Path(JOB['paths']['textures'])
 OUT = Path(JOB['paths']['unreal'])
 SPEC = json.loads((TEX / 'textures.json').read_text(encoding='utf-8'))
+
+
+def _key(name):
+    """A slot name as compared here: an FBX import may tidy ' | ', brackets and dots in material names."""
+    return re.sub(r'[^0-9a-z]+', '_', str(name).lower()).strip('_')
+
+
+SPEC_BY_KEY = {_key(k): v for k, v in SPEC.items()}
+FACE_RIG = JOB.get('face_rig') or {}
+FACE_RIG_MOUTH_LOOK = {'roughness': 0.4, 'specular': 0.4}
+"""A face rig's teeth and tongue carry their own colour (vertex colour x the base), so no albedo boost."""
+
+
+def spec_for(slot):
+    return SPEC.get(slot) or SPEC_BY_KEY.get(_key(slot))
+
+
+def _among(slot, names):
+    return _key(slot) in {_key(n) for n in names or ()}
 TRAVERSAL = {p.lower(): f'/Game/AetherWars/Animations/Traversal/AW_{p}' for p in (
     'Climb_Idle', 'Climb_Up', 'Climb_Down', 'Climb_Left', 'Climb_Right', 'Climb_Leap', 'Hang_Idle', 'Hang_Left',
     'Hang_Right', 'Mantle', 'Glide')}
@@ -64,6 +84,19 @@ ANIM_SLOTS = [      # (component class or None for the character, properties tha
 ]
 REPORT = {'job': os.environ['RAC_GAME_REVIEW_JOB']}
 TEXTURES = {}
+
+
+def link(a, a_out, b, b_in):
+    """connect_material_expressions, loudly. A pin name that matches nothing only returns False, and the input keeps
+    its default: VertexColor's outputs are unnamed, so 'RGB' left the face rig's teeth white (use '' or R/G/B/A)."""
+    if not unreal.MaterialEditingLibrary.connect_material_expressions(a, a_out, b, b_in):
+        raise RuntimeError(f'material link failed: {a.get_name()} {a_out!r} -> {b.get_name()} {b_in!r}')
+
+
+def link_property(a, a_out, prop):
+    """connect_material_property, loudly (see link)."""
+    if not unreal.MaterialEditingLibrary.connect_material_property(a, a_out, prop):
+        raise RuntimeError(f'material link failed: {a.get_name()} {a_out!r} -> {prop}')
 
 
 def save(asset):
@@ -157,11 +190,19 @@ def skin_profile():
 
 
 def slot_kind(slot):
-    if slot in JOB['skin_materials']:
+    if _among(slot, JOB['skin_materials']):
         return 'skin'
     hair = JOB.get('hair_materials')
-    if (slot in hair) if hair else ('hair' in slot.lower() or 'scalp' in slot.lower()):
+    if _among(slot, hair) if hair else ('hair' in slot.lower() or 'scalp' in slot.lower()):
         return 'hair'
+    if _among(slot, FACE_RIG.get('teeth_materials')):
+        return 'mouth'      # a face rig's teeth: vertex colour, depth offset
+    if _among(slot, FACE_RIG.get('tongue_materials')):
+        return 'tongue'     # vertex colour, no offset: it is meant to come out over the lips
+    if _among(slot, FACE_RIG.get('eye_materials')):
+        return 'eyes'
+    if FACE_RIG and 'ink_outline' in _key(slot):
+        return 'ink'
     if 'teeth' in slot.lower():
         return 'teeth'
     return None
@@ -170,25 +211,26 @@ def slot_kind(slot):
 def look_for(slot, look_name=None):
     """The default look for a slot's kind, with a named look's overrides on top."""
     kind = slot_kind(slot)
-    defaults = {'skin': JOB['skin_look'], 'hair': JOB['hair_look'], 'teeth': JOB.get('teeth_look', {})}
+    defaults = {'skin': JOB['skin_look'], 'hair': JOB['hair_look'], 'teeth': JOB.get('teeth_look', {}),
+                'mouth': FACE_RIG_MOUTH_LOOK, 'tongue': FACE_RIG_MOUTH_LOOK}
     settings = dict(defaults.get(kind, {}))
     if look_name:
         named = JOB['looks'][look_name]
         settings.update(named.get(kind, {}) if kind else {})
-        settings.update(named.get(slot, {}))
+        settings.update(next((v for k, v in named.items() if _key(k) == _key(slot)), {}))
     return settings
 
 
 def look_touches(slot, look_name):
     named = JOB['looks'][look_name]
-    return slot in named or (slot_kind(slot) in named)
+    return any(_key(k) == _key(slot) for k in named) or (slot_kind(slot) in named)
 
 
 def make_material(slot, e, look, suffix=''):
     """One material for a slot's textures.json entry under a look."""
     lib = unreal.MaterialEditingLibrary
     P = unreal.MaterialProperty
-    name = f'M_{TAG}_{slot}{suffix}'
+    name = f"M_{TAG}_{re.sub(r'[^0-9A-Za-z]+', '_', slot).strip('_')}{suffix}"      # asset names take no | ( ) .
     path = f'{DEST}/Materials/{name}'
     if unreal.EditorAssetLibrary.does_asset_exist(path):
         m = unreal.load_asset(path)
@@ -198,8 +240,11 @@ def make_material(slot, e, look, suffix=''):
                                                                      unreal.MaterialFactoryNew())
     m.set_editor_property('used_with_skeletal_mesh', True)
     m.set_editor_property('used_with_morph_targets', True)
+    kind = slot_kind(slot)
+    if e.get('unlit'):      # glTF unlit (an inverted-hull ink outline): flat dark colour, no highlight
+        kind = 'ink'
     translucent = bool(e.get('alpha'))
-    subsurface = look.get('subsurface')
+    subsurface = look.get('subsurface') and kind != 'ink'
     hair_shading = look.get('shading') == 'hair' and e.get('flow')
     if hair_shading:      # Marschner hair along the baked flow: highlights run along the strands
         m.set_editor_property('shading_model', unreal.MaterialShadingModel.MSM_HAIR)
@@ -215,7 +260,7 @@ def make_material(slot, e, look, suffix=''):
         base_tex.texture = import_texture(e['base'], True, 'colour')
         colour, pin = base_tex, 'RGB'
         if translucent:
-            lib.connect_material_property(base_tex, 'A', P.MP_OPACITY)
+            link_property(base_tex, 'A', P.MP_OPACITY)
     else:
         colour = lib.create_material_expression(m, unreal.MaterialExpressionConstant3Vector, -900, 0)
         colour.constant = unreal.LinearColor(*e['base_factor'][:3], 1)
@@ -223,31 +268,61 @@ def make_material(slot, e, look, suffix=''):
     saturation, albedo, tint = look.get('saturation', 1.0), look.get('albedo', 1.0), look.get('base_tint')
     if saturation != 1.0:
         des = lib.create_material_expression(m, unreal.MaterialExpressionDesaturation, -650, 0)
-        lib.connect_material_expressions(colour, pin, des, '')
+        link(colour, pin, des, '')
         fraction = lib.create_material_expression(m, unreal.MaterialExpressionConstant, -850, 150)
         fraction.r = 1 - saturation
-        lib.connect_material_expressions(fraction, '', des, 'Fraction')
+        link(fraction, '', des, 'Fraction')
         colour, pin = des, ''
     if albedo != 1.0 or tint:
         k = lib.create_material_expression(m, unreal.MaterialExpressionConstant3Vector, -650, 150)
         t = tint or [1.0, 1.0, 1.0]
         k.constant = unreal.LinearColor(t[0] * albedo, t[1] * albedo, t[2] * albedo, 1)
         mul = lib.create_material_expression(m, unreal.MaterialExpressionMultiply, -450, 0)
-        lib.connect_material_expressions(colour, pin, mul, 'A')
-        lib.connect_material_expressions(k, '', mul, 'B')
+        link(colour, pin, mul, 'A')
+        link(k, '', mul, 'B')
         colour, pin = mul, ''
-    lib.connect_material_property(colour, pin, P.MP_BASE_COLOR)
+    if kind in ('mouth', 'tongue'):      # enamel, gums and the dark back of the mouth, painted by rac face-rig
+        vc = lib.create_material_expression(m, unreal.MaterialExpressionVertexColor, -650, -150)
+        mul = lib.create_material_expression(m, unreal.MaterialExpressionMultiply, -300, -50)
+        link(colour, pin, mul, 'A')
+        link(vc, '', mul, 'B')      # the first output, RGB (unnamed)
+        colour, pin = mul, ''
+    link_property(colour, pin, P.MP_BASE_COLOR)
+    offset_cm = {'mouth': FACE_RIG.get('depth_offset_cm', {}).get('teeth', 0),
+                 'eyes': FACE_RIG.get('depth_offset_cm', {}).get('eyes', 0)}.get(kind, 0)
+    if offset_cm:      # lips and lids pressed up to this far through the teeth and eyes still cover them
+        # Pixel Depth Offset is hidden from Python (EMaterialProperty MP_PixelDepthOffset UMETA(Hidden)), so the
+        # vertices move this far away from the camera along its line of sight instead: the same depth difference
+        # against the lips, and the teeth stay where they are on screen.
+        away = lib.create_material_expression(m, unreal.MaterialExpressionWorldPosition, -800, 1300)
+        away.set_editor_property('world_position_shader_offset',      # the camera to this vertex, single precision
+                                 unreal.WorldPositionIncludedOffsets.WPT_CAMERA_RELATIVE_NO_OFFSETS)
+        unit = lib.create_material_expression(m, unreal.MaterialExpressionNormalize, -550, 1300)
+        link(away, '', unit, '')
+        push = lib.create_material_expression(m, unreal.MaterialExpressionMultiply, -400, 1300)
+        link(unit, '', push, 'A')
+        push.set_editor_property('const_b', float(offset_cm))
+        link_property(push, '', P.MP_WORLD_POSITION_OFFSET)
+    if kind == 'ink':      # lit, not emissive: an emissive line ignores the room's light, so a dark tomb's exposure
+        # and warm white balance lifted Ennix's brown ink to pale lilac. Lit with no highlight it stays dark ink.
+        for value, prop in ((0.0, P.MP_SPECULAR), (1.0, P.MP_ROUGHNESS), (0.0, P.MP_METALLIC)):
+            k = lib.create_material_expression(m, unreal.MaterialExpressionConstant, -450, 300)
+            k.r = value
+            link_property(k, '', prop)
+        lib.recompile_material(m)
+        save(m)
+        return m
     textured_rough = e.get('rough') and ('roughness' not in look or look.get('roughness_from_texture'))
     if textured_rough:
         t = lib.create_material_expression(m, unreal.MaterialExpressionTextureSample, -900, 300)
         t.texture = import_texture(e['rough'], False, 'masks')
         t.sampler_type = unreal.MaterialSamplerType.SAMPLERTYPE_MASKS
-        lib.connect_material_property(t, 'G', P.MP_ROUGHNESS)     # glTF packs roughness in G, metal in B
-        lib.connect_material_property(t, 'B', P.MP_METALLIC)
+        link_property(t, 'G', P.MP_ROUGHNESS)     # glTF packs roughness in G, metal in B
+        link_property(t, 'B', P.MP_METALLIC)
     else:
         r = lib.create_material_expression(m, unreal.MaterialExpressionConstant, -450, 300)
         r.r = look.get('roughness', e.get('roughness', 0.6))
-        lib.connect_material_property(r, '', P.MP_ROUGHNESS)
+        link_property(r, '', P.MP_ROUGHNESS)
     strength = look.get('normal_strength', 1.0)
     if e.get('normal') and strength > 0:
         n = lib.create_material_expression(m, unreal.MaterialExpressionTextureSample, -900, 600)
@@ -256,9 +331,9 @@ def make_material(slot, e, look, suffix=''):
         flip = lib.create_material_expression(m, unreal.MaterialExpressionConstant3Vector, -900, 800)
         flip.constant = unreal.LinearColor(strength, -strength, 1, 1)      # green flipped; xy scaled by strength
         mul = lib.create_material_expression(m, unreal.MaterialExpressionMultiply, -450, 600)
-        lib.connect_material_expressions(n, 'RGB', mul, 'A')
-        lib.connect_material_expressions(flip, '', mul, 'B')
-        lib.connect_material_property(mul, '', P.MP_NORMAL)
+        link(n, 'RGB', mul, 'A')
+        link(flip, '', mul, 'B')
+        link_property(mul, '', P.MP_NORMAL)
     if 'specular' in look:
         spec = lib.create_material_expression(m, unreal.MaterialExpressionConstant, -450, 450)
         spec.r = look['specular']
@@ -267,20 +342,20 @@ def make_material(slot, e, look, suffix=''):
             lum = lib.create_material_expression(m, unreal.MaterialExpressionDotProduct, -650, 450)
             weights = lib.create_material_expression(m, unreal.MaterialExpressionConstant3Vector, -900, 450)
             weights.constant = unreal.LinearColor(0.2126, 0.7152, 0.0722, 1)
-            lib.connect_material_expressions(base_tex, 'RGB', lum, 'A')
-            lib.connect_material_expressions(weights, '', lum, 'B')
+            link(base_tex, 'RGB', lum, 'A')
+            link(weights, '', lum, 'B')
             scale = lib.create_material_expression(m, unreal.MaterialExpressionConstant, -650, 550)
             scale.r = look['specular'] / max(e['base_mean_linear'], 1e-4)
             mul = lib.create_material_expression(m, unreal.MaterialExpressionMultiply, -450, 500)
-            lib.connect_material_expressions(lum, '', mul, 'A')
-            lib.connect_material_expressions(scale, '', mul, 'B')
+            link(lum, '', mul, 'A')
+            link(scale, '', mul, 'B')
             cap = lib.create_material_expression(m, unreal.MaterialExpressionMin, -300, 500)
             top = lib.create_material_expression(m, unreal.MaterialExpressionConstant, -450, 650)
             top.r = min(1.0, 3 * look['specular'])
-            lib.connect_material_expressions(mul, '', cap, 'A')
-            lib.connect_material_expressions(top, '', cap, 'B')
+            link(mul, '', cap, 'A')
+            link(top, '', cap, 'B')
             spec = cap
-        lib.connect_material_property(spec, '', P.MP_SPECULAR)
+        link_property(spec, '', P.MP_SPECULAR)
     if hair_shading:
         flow = lib.create_material_expression(m, unreal.MaterialExpressionTextureSample, -900, 1000)
         flow.texture = import_texture(e['flow'], False, 'flow')
@@ -288,26 +363,26 @@ def make_material(slot, e, look, suffix=''):
         two = lib.create_material_expression(m, unreal.MaterialExpressionConstantBiasScale, -650, 1000)
         two.set_editor_property('bias', -0.5)
         two.set_editor_property('scale', 2.0)
-        lib.connect_material_expressions(flow, 'RGB', two, '')
+        link(flow, 'RGB', two, '')
         axes = lib.create_material_expression(m, unreal.MaterialExpressionConstant3Vector, -650, 1150)
         axes.constant = unreal.LinearColor(1, -1, 0, 1)      # baked in Blender's (OpenGL) frame: flip y for Unreal
         tangent = lib.create_material_expression(m, unreal.MaterialExpressionMultiply, -450, 1000)
-        lib.connect_material_expressions(two, '', tangent, 'A')
-        lib.connect_material_expressions(axes, '', tangent, 'B')
-        lib.connect_material_property(tangent, '', P.MP_TANGENT)
+        link(two, '', tangent, 'A')
+        link(axes, '', tangent, 'B')
+        link_property(tangent, '', P.MP_TANGENT)
         scatter = lib.create_material_expression(m, unreal.MaterialExpressionConstant, -450, 1150)
         scatter.r = look.get('scatter', 0.3)
-        lib.connect_material_property(scatter, '', P.MP_METALLIC)      # the hair model's Scatter input
+        link_property(scatter, '', P.MP_METALLIC)      # the hair model's Scatter input
     if subsurface:      # the profile's opacity is how much the skin scatters
         op = lib.create_material_expression(m, unreal.MaterialExpressionConstant, -450, 750)
         op.r = look.get('scatter', 1.0)
         if look.get('scatter_mask'):      # game_review_finish.py ScatterMask: none in the band under the hair
             vc = lib.create_material_expression(m, unreal.MaterialExpressionVertexColor, -650, 800)
             mm = lib.create_material_expression(m, unreal.MaterialExpressionMultiply, -300, 750)
-            lib.connect_material_expressions(op, '', mm, 'A')
-            lib.connect_material_expressions(vc, 'G', mm, 'B')
+            link(op, '', mm, 'A')
+            link(vc, 'G', mm, 'B')
             op = mm
-        lib.connect_material_property(op, '', P.MP_OPACITY)
+        link_property(op, '', P.MP_OPACITY)
     lib.recompile_material(m)
     save(m)
     return m
@@ -318,7 +393,7 @@ def make_materials(mesh):
     done = {}
     for i, slot in enumerate(slots):
         name = str(slot.material_slot_name)
-        entry = SPEC.get(name)
+        entry = spec_for(name)
         if entry is None:
             done[name] = 'no textures.json entry'
             continue
@@ -330,8 +405,8 @@ def make_materials(mesh):
     save(mesh)
     REPORT['materials'] = done
     REPORT['material_sets'] = {
-        look: {name: make_material(name, SPEC[name], look_for(name, look), '_' + look).get_path_name()
-               for name in SPEC if name in done and look_touches(name, look)}
+        look: {name: make_material(name, spec_for(name), look_for(name, look), '_' + look).get_path_name()
+               for name in done if isinstance(done[name], dict) and look_touches(name, look)}
         for look in JOB['looks']}
 
 
