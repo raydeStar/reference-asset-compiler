@@ -24,12 +24,14 @@ his hands kept off the coat, his forearms kept in the stand-in and his shirt und
   attempt> -ReuseFrom <attempt14> -Play`) and judge the
   hands, the forearms, the coat in attack and the Aether powers, and the idle. Accept: the artist's word; record it in
   HANDOFF.
-- **Coat motion.** Built on `feat/game-review-coat` (2026-12-19): the game review's `coat` block adds chains in
-  `04b-coat`, `06-unreal` builds the game's AnimDynamics coat physics with the recipe's `unreal.coat_physics`
-  tuning, and `bind.upperarm_reach_cm` keeps the coat's back off the upper arms ([GAME_REVIEW.md](GAME_REVIEW.md#coat-motion)).
-  Ennix attempt19: no trouser through the skirt in the film's frames, side and back chains under 61 degrees.
-  Left: the artist judges the coat in play (`work/ennix-motion-20261219/ennix-walk-jump-climb-v2.mp4`), the front
-  panels riding up on a high knee among it; and the installer (`CharacterInstall`) does not take the tuning yet.
+- **Coat motion.** Built (2026-12-19, PR #61, merged): the game review's `coat` block adds chains in
+  `04b-coat`, `06-unreal` builds the game's AnimDynamics coat physics with the recipe's `unreal.coat_physics` tuning,
+  and `bind.upperarm_reach_cm` keeps the coat's back off the upper arms
+  ([GAME_REVIEW.md](GAME_REVIEW.md#coat-motion)). `unreal.coat_physics.groups` tunes a chain group on its own. Ennix
+  attempt20: no trouser through the skirt in the film's frames; the front panels at most 79 degrees from hanging (a
+  jump's tuck), the side and back at most 43 outside the ledge pull-up. Left: the artist judges the coat in play
+  (`work/ennix-motion-20261219/ennix-walk-jump-climb-v3.mp4`); the coat has no wall collision (the mantle, and the
+  back's kick at the start of a ledge pull-up); and the installer (`CharacterInstall`) does not take the tuning yet.
   Accept: the artist passes the coat in play.
 
 ### Face rig follow-ups (2026-12-18)

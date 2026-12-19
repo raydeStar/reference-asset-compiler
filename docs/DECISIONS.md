@@ -4463,3 +4463,13 @@ A weight correction that later passes can undo has to be re-runnable without com
 scaled weights by a factor; `layer_follow` copied covers' weights back and `limb_enclosure`'s refill smoothed
 neighbours' back, and running the factor twice would have squared it. As a cap (at most this share at this
 distance) it runs again after them and changes nothing the first run already settled.
+
+### 2026-12-19 - Tune a coat's chain groups apart, by switching one force off at a time
+
+A knee-length coat's front panels sit on the thighs and its back trails behind, so one setting for every chain
+either lets the front ride up or stiffens the back. The recipe tunes a group on its own (`unreal.coat_physics.groups`)
+and RAC builds the AnimBP from the game's own pieces when it does, rather than asking the game to change its builder.
+
+To find what lifted the panels, each diagnostic variant switched one force off for one group (the leg spheres, the
+pelvis plane, the pawn's motion) and kept everything else. Chains simulate independently, so the untouched groups'
+numbers double as a check that the change reached only the group named.
