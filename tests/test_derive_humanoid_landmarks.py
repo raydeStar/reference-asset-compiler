@@ -24,9 +24,7 @@ def blender(*args):
     return result.stdout
 
 
-@pytest.fixture(scope='module')
-def humanoid(tmp_path_factory):
-    folder = tmp_path_factory.mktemp('humanoid')
+def make_humanoid(folder, coat=False):
     mesh = folder / 'humanoid.fbx'
     script = folder / 'make.py'
     script.write_text(f'''
@@ -61,6 +59,27 @@ for x in (0.10, -0.10):
     tube((x, -0.02, 0.03), (x, -0.20, 0.03), 0.03)  # feet on the floor, toes to -y (front)
 for sign in (1, -1):
     tube((sign * 0.16, 0, 1.42), (sign * 0.85, 0, 1.42), 0.04)  # T-pose arms
+if {coat!r}:
+    # where the legs meet, closed underneath at z=0.80
+    base = len(verts)
+    verts.append((0.0, 0.0, 0.80))
+    for k in range(24):
+        a = 2 * math.pi * k / 24
+        verts.append((0.15 * math.cos(a), 0.15 * math.sin(a), 0.80))
+    for k in range(24):
+        faces.append((base, base + 1 + (k + 1) % 24, base + 1 + k))
+    # a knee-length coat: flared from the waist (0.95 m) to the hem (0.45 m), the back closed, the front open
+    base = len(verts)
+    angles = [math.radians(d) for d in range(-50, 231, 10)]          # the open front faces -y (270 degrees)
+    levels = [0.95 - 0.02 * i for i in range(26)]
+    for z in levels:
+        r = 0.17 + (0.95 - z) * 0.2
+        for a in angles:
+            verts.append((r * math.cos(a), r * math.sin(a), z))
+    n = len(angles)
+    for i in range(len(levels) - 1):
+        for k in range(n - 1):
+            faces.append((base + i * n + k, base + i * n + k + 1, base + (i + 1) * n + k + 1, base + (i + 1) * n + k))
 data = bpy.data.meshes.new('Humanoid')
 data.from_pydata(verts, [], faces)
 ob = bpy.data.objects.new('Humanoid', data)
@@ -69,6 +88,11 @@ bpy.ops.export_scene.fbx(filepath={str(mesh)!r}, use_selection=False, add_leaf_b
 ''')
     blender('--python', script)
     return mesh
+
+
+@pytest.fixture(scope='module')
+def humanoid(tmp_path_factory):
+    return make_humanoid(tmp_path_factory.mktemp('humanoid'))
 
 
 SKELETON = ROOT / 'profiles/skeletons/ue5_manny.json'
@@ -109,3 +133,21 @@ def test_rig_from_landmarks_takes_the_derived_landmarks(humanoid, derived, tmp_p
     landmarks = json.loads((out / 'humanoid-landmarks.json').read_text(encoding='utf-8'))
     assert set(report['bones']) == set(landmarks['bones']) - {'root'}  # root is the armature object
     assert report['geometry_unchanged'] and (tmp_path / 'rigged.fbx').is_file()
+
+
+def test_a_knee_length_coat_does_not_move_the_crotch_or_the_legs(tmp_path):
+    """Ennix (2026-12-19): the coat's closed back filled the middle column down to its vent and the skirt flared round
+    the legs, so the crotch came out 27 cm low and the legs 12 cm out at the skirt. The legs and crotch are measured
+    from inside now; the same capsule humanoid in a coat keeps them where they are."""
+    mesh = make_humanoid(tmp_path, coat=True)
+    out = tmp_path / 'derived'
+    blender('--python', ROOT / 'scripts/blender/derive_humanoid_landmarks.py', '--', mesh, out,
+            '--profile', SKELETON, '--no-overlays')
+    landmarks = json.loads((out / 'humanoid-landmarks.json').read_text(encoding='utf-8'))
+    assert landmarks['crotch_z'] == pytest.approx(0.80, abs=0.01)
+    assert landmarks['legs']['crotch_from_below_m'] == pytest.approx(0.80, abs=0.01)
+    for side, x in (('l', 0.10), ('r', -0.10)):
+        for joint in ('thigh_', 'calf_'):
+            assert landmarks['joints'][joint + side][0] == pytest.approx(x, abs=0.01), joint + side
+    assert landmarks['legs']['l']['centreline'] == landmarks['legs']['r']['centreline'] == 'from inside'
+    assert landmarks['joints']['thigh_l'][2] == pytest.approx(0.80 + 0.04 * landmarks['height_m'], abs=0.01)

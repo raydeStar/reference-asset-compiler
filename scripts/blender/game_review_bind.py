@@ -24,6 +24,7 @@ job = json.loads(Path(args[0]).read_text(encoding='utf-8'))
 out = Path(args[1])
 sys.path.insert(0, str(Path(job['repo_root']) / 'src'))
 from reference_asset_compiler.game_review import is_hair, material_kind  # noqa: E402
+from reference_asset_compiler.weight_fill import refill  # noqa: E402
 
 settings = {'voxel_m': 0.006, **job.get('bind', {})}
 rig = next(o for o in bpy.data.objects if o.type == 'ARMATURE')
@@ -137,6 +138,205 @@ bpy.ops.object.vertex_group_normalize_all(group_select_mode='ALL', lock_active=F
 bpy.data.objects.remove(proxy, do_unlink=True)
 unweighted = sum(1 for v in body.data.vertices if not any(g.weight > 1e-5 for g in v.groups))
 assert unweighted == 0, f'{unweighted} vertices took no weight'
+
+
+def limb_enclosure(max_m, cap=4, rays=16, wrap=13):
+    """A hand that rests against a coat in the bind pose is one surface with it on the voxel stand-in, so the heat
+    weights flow both ways: Ennix's coat skirt took 8-9% of its weight from each hand and his trousers 5%, and his
+    hands took weight from the thigh and pelvis (2026-12-19); every stride swung the skirt out with the arm and
+    tore it round the hand. The rules, by geometry rather than by the stand-in's surface:
+
+    - a part whose weight is mostly one forearm and hand (a hand, a glove) moves only with that arm;
+    - elsewhere a forearm, hand or finger bone moves a vertex only where the vertex's part wraps that bone: rays
+      across the bone meet the part on at least `wrap` of `rays` sides, within max_m of a forearm, 6 cm of a hand
+      and 2 cm of a finger (a sleeve's, a cuff's and a glove's reach). A sleeve passes; a skirt beside the hand does
+      not wrap it, and the folds of a skirt round a thumb pressed into it (Ennix, 2026-12-19: 0.6 cm away) lie
+      farther out than a glove's. A garment that is one piece with its sleeve keeps the forearm's weight on that
+      piece within reach of a sleeved forearm (none on Ennix; a flap sewn on a sleeve should keep it);
+    - a finger's weight stays only on a part that also wraps the hand (a glove, a body that is one piece with its
+      hands): Ennix's left thumb tip pressed into his coat skirt, and its folds wrapped the tip within 2 cm
+      (attempt11, 27 vertices);
+    - a vertex still mostly on one forearm and hand after that moves only with that arm.
+
+    Vertex normals are not used: a generated garment may face either way. What is dropped is made up from the
+    vertex's other weights; a vertex left with none takes its neighbours' along the mesh (never across a gap), and
+    the changed vertices are smoothed among their neighbours, the rest held (weight_fill.refill). A weight taken
+    away is never brought back by that: in attempt11 the refill carried the thumb's weight from those 27 vertices
+    to 1,490 more across the coat's back, and the back panel swung through him with his arm. Ink shells, hair and
+    rigid parts are left alone (they take their weights later). Runs after the other passes; `cap` keeps
+    layer_follow's eight influences where it ran."""
+    import math
+
+    import numpy as np
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+    from mathutils.kdtree import KDTree
+
+    me = body.data
+    n = len(me.vertices)
+    names = [g.name for g in body.vertex_groups]
+    world = np.array(body.matrix_world)
+    co = np.empty(n * 3)
+    me.vertices.foreach_get('co', co)
+    P = co.reshape(-1, 3) @ world[:3, :3].T + world[:3, 3]
+    W = np.zeros((n, len(names)), np.float64)
+    for v in me.vertices:
+        for g in v.groups:
+            W[v.index, g.group] = g.weight
+    skip = np.zeros(n, bool)
+    for poly in me.polygons:
+        m = me.materials[poly.material_index] if poly.material_index < len(me.materials) else None
+        if m and ('ink outline' in m.name.lower() or is_hair(m.name, job) or material_kind(m.name, job) == 'rigid'):
+            skip[list(poly.vertices)] = True
+    # one point per position (the import splits vertices along UV seams), joined by the edges
+    key, point = {}, np.empty(n, np.int64)
+    for i, q in enumerate(np.round(P / 2e-5).astype(np.int64)):
+        point[i] = key.setdefault((int(q[0]), int(q[1]), int(q[2])), len(key))
+    npts = len(key)
+    edges = np.empty(len(me.edges) * 2, np.int64)
+    me.edges.foreach_get('vertices', edges)
+    pairs = point[edges].reshape(-1, 2)
+    pairs = np.unique(np.sort(pairs[pairs[:, 0] != pairs[:, 1]], axis=1), axis=0)
+    parent = np.arange(npts)
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    for x, y in pairs.tolist():
+        rx, ry = find(x), find(y)
+        if rx != ry:
+            parent[rx] = ry
+    part = np.array([find(k) for k in range(npts)])[point]
+
+    def chain(s, upper):
+        bases = ('lowerarm', 'hand', 'thumb', 'index', 'middle', 'ring', 'pinky') + (('upperarm', 'clavicle') if upper else ())
+        return [i for i, nm in enumerate(names) if nm.endswith('_' + s) and nm.split('_')[0] in bases]
+    segment = {bone.name: (np.array(rig.matrix_world @ bone.head_local), np.array(rig.matrix_world @ bone.tail_local))
+               for bone in rig.data.bones}
+    before = W.copy()
+    report = {'max_cm': round(max_m * 100, 1)}
+    limb = np.zeros(n, bool)
+    for s in 'lr':
+        end, arm = chain(s, False), chain(s, True)
+        if not end:
+            continue
+        others = [i for i in range(len(names)) if i not in arm]
+        share = W[:, end].sum(axis=1)
+        parts = 0
+        for pid in np.unique(part[(share > 0) & ~skip]):
+            sel = (part == pid) & ~skip
+            total = float(W[sel].sum())
+            if total > 0 and float(share[sel].sum()) > 0.5 * total:
+                limb |= sel
+                W[np.ix_(sel, others)] = 0.0
+                parts += 1
+        report[s] = {'hand_parts': parts}
+
+    trees = {}
+
+    def tree_of(pid):
+        if pid not in trees:
+            polys = [tuple(poly.vertices) for poly in me.polygons if part[poly.vertices[0]] == pid]
+            trees[pid] = BVHTree.FromPolygons([tuple(x) for x in P.tolist()], polys, all_triangles=False)
+        return trees[pid]
+    wraps = {}
+
+    def reach_of(gi):
+        base = names[gi].split('_')[0]
+        return max_m if base == 'lowerarm' else min(max_m, 0.06 if base == 'hand' else 0.02)
+
+    def wrapped(pid, gi, u, a, ab, reach=None):
+        """gi: the bone's vertex group (its reach by kind), or its name with `reach` given."""
+        slot = (pid, gi, int(round(u * 8)))
+        if slot not in wraps:
+            q = a + ab * (slot[2] / 8)
+            axis = ab / max(np.linalg.norm(ab), 1e-12)
+            side = np.cross(axis, [0.0, 0.0, 1.0] if abs(axis[2]) < 0.9 else [1.0, 0.0, 0.0])
+            side /= np.linalg.norm(side)
+            other = np.cross(axis, side)
+            tree = tree_of(pid)
+            hits = sum(1 for k in range(rays) if tree.ray_cast(
+                Vector(q), Vector(math.cos(2 * math.pi * k / rays) * side + math.sin(2 * math.pi * k / rays) * other),
+                reach if reach is not None else reach_of(gi))[0] is not None)
+            wraps[slot] = hits >= wrap
+        return wraps[slot]
+    worn = {}
+
+    def wears_hand(pid, s):
+        """The part wraps the hand somewhere along it (a glove, a one-piece body's hand), not just a fingertip."""
+        if (pid, s) not in worn:
+            if 'hand_' + s not in segment:        # no hand bone to wear: the finger's own wrap decides
+                worn[(pid, s)] = True
+            else:
+                a, b = segment['hand_' + s]
+                worn[(pid, s)] = any(wrapped(pid, 'hand_' + s, k / 8, a, b - a, min(max_m, 0.06)) for k in range(9))
+        return worn[(pid, s)]
+    released = {}
+    for s in 'lr':
+        for gi in chain(s, False):
+            if names[gi] not in segment:
+                continue
+            a, b = segment[names[gi]]
+            ab = b - a
+            finger = names[gi].split('_')[0] not in ('lowerarm', 'hand')
+            for i in np.nonzero((W[:, gi] > 0) & ~limb & ~skip)[0].tolist():
+                u = float(np.clip((P[i] - a) @ ab / max(float(ab @ ab), 1e-12), 0.0, 1.0))
+                q = a + ab * u
+                d = float(np.linalg.norm(P[i] - q))
+                if not (d < reach_of(gi) and wrapped(int(part[i]), gi, u, a, ab)
+                        and (not finger or wears_hand(int(part[i]), s))):
+                    W[i, gi] = 0.0
+                    released[s] = released.get(s, 0) + 1
+    for s in 'lr':
+        end, arm = chain(s, False), chain(s, True)
+        if end:
+            mostly = ~limb & ~skip & (W[:, end].sum(axis=1) > 0.5 * np.maximum(W.sum(axis=1), 1e-12))
+            W[np.ix_(mostly, [i for i in range(len(names)) if i not in arm])] = 0.0
+    lost = before.sum(axis=1) - W.sum(axis=1)
+    changed = np.nonzero(lost > 1e-4)[0]
+    report.update({'released_vertices': released, 'changed_vertices': int(len(changed)),
+                   'weight_moved': round(float(lost[changed].sum()), 1)})
+    if not len(changed):
+        return report
+    # per point: the remaining weights, refilled and smoothed; a changed point may carry only the forearm, hand and
+    # finger weights it kept itself
+    cols = np.nonzero(W.sum(axis=0) > 0)[0]
+    pw = np.zeros((npts, len(cols)))
+    cnt = np.zeros(npts)
+    np.add.at(pw, point, W[:, cols])
+    np.add.at(cnt, point, 1)
+    pw /= np.maximum(cnt, 1)[:, None]
+    free = np.zeros(npts, bool)
+    free[point[changed]] = True
+    ends = [k for k, gi in enumerate(cols.tolist()) if gi in set(chain('l', False) + chain('r', False))]
+    allow = np.ones(pw.shape, bool)
+    allow[np.ix_(free, ends)] = pw[np.ix_(free, ends)] > 0
+    pp = np.zeros((npts, 3))
+    pp[point] = P
+
+    def nearest(donors, positions, queries):
+        tree = KDTree(len(donors))
+        for k, j in enumerate(donors.tolist()):
+            tree.insert(positions[j], k)
+        tree.balance()
+        return np.array([donors[tree.find(positions[j])[1]] for j in queries.tolist()], np.int64)
+    pw, empty_before, stranded = refill(pw, pairs, free, allow, pp, nearest=nearest)
+    W[np.ix_(changed, cols)] = pw[point[changed]]
+    W[changed] /= np.maximum(W[changed].sum(axis=1), 1e-12)[:, None]
+    for gi in range(len(names)):
+        group = body.vertex_groups[gi]
+        for i, w in zip(changed.tolist(), W[changed, gi].tolist()):
+            if w > 1e-4:
+                group.add([i], w, 'REPLACE')
+            elif before[i, gi] > 0:
+                group.remove([i])
+    bpy.ops.object.vertex_group_limit_total(group_select_mode='ALL', limit=cap)
+    bpy.ops.object.vertex_group_normalize_all(group_select_mode='ALL', lock_active=False)
+    report.update({'filled_from_neighbours': empty_before, 'filled_from_nearest': stranded,
+                   'wrap_checks': len(wraps)})
+    return report
 
 
 def shoulder_release(ramp_m):
@@ -454,11 +654,15 @@ def layer_follow(gap_m, passes=3):
     flap's lining) and stops at skin. Covered vertices keep up to eight influences: a blend of three cover vertices
     is often five or six bones, and trimming it to four put the marks straight back (V21). The reverse direction (the
     cover rides the layer beneath) left them too: a flap has far fewer vertices than what it covers. Skin, hair and
-    rigid head parts are left alone; mesh data other than weights is not touched (the bmesh is read only)."""
+    rigid head parts are left alone, and ink outlines are neither cover nor covered; mesh data other than weights is
+    not touched (the bmesh is read only)."""
     from mathutils.bvhtree import BVHTree
     from mathutils.interpolate import poly_3d_calc
+    # an ink outline is no layer: it takes the weights of what it outlines later (game_review_finish), and as a cover
+    # it handed the weights of Ennix's thumbs to the coat skirt under them (2026-12-19)
     garment = {i for i, m in enumerate(body.data.materials)
-               if m and material_kind(m.name, job) is None and not is_hair(m.name, job)}
+               if m and material_kind(m.name, job) is None and not is_hair(m.name, job)
+               and 'ink outline' not in m.name.lower()}
     unit = body.matrix_world.to_scale().x or 1.0
     step, reach = 0.0008 / unit, gap_m / unit
     bm = bmesh.new()
@@ -531,6 +735,11 @@ def layer_follow(gap_m, passes=3):
 
 if settings.get('layer_follow_mm', 0) > 0:
     report['layer_follow'] = layer_follow(settings['layer_follow_mm'] / 1000)
+# last, so no earlier pass hands a forearm's or hand's weights back to what it only touches (layer_follow copied the
+# weights of Ennix's nails onto the coat skirt under his thumbs)
+if settings.get('limb_enclosure_cm', 0) > 0:
+    report['limb_enclosure'] = limb_enclosure(settings['limb_enclosure_cm'] / 100,
+                                              cap=8 if settings.get('layer_follow_mm', 0) > 0 else 4)
 per_bone = {g.name: 0 for g in body.vertex_groups}
 names = {g.index: g.name for g in body.vertex_groups}
 for v in body.data.vertices:

@@ -187,6 +187,128 @@ def ball(centre, radius, count=6000):
     return centre + radius * np.stack([np.cos(turn) * np.sin(polar), np.sin(turn) * np.sin(polar), np.cos(polar)], axis=1)
 
 
+def bent_arm(upper_m, fore_m, bend_deg=20.0):
+    """A left arm's joints: shoulder, elbow (the upper arm hanging 20 degrees out), wrist (the forearm bent forward by
+    bend_deg) and fingertip (an 18 cm hand), and the elbow and wrist as distances along the shoulder-to-tip line."""
+    upper = np.array([np.sin(np.radians(20)), 0.0, -np.cos(np.radians(20))])
+    fore = upper + np.tan(np.radians(bend_deg)) * np.array([0.0, -1.0, 0.0])
+    fore /= np.linalg.norm(fore)
+    elbow = SHOULDER + upper * upper_m
+    wrist = elbow + fore * fore_m
+    tip = wrist + fore * 0.18
+    axis = (tip - SHOULDER) / np.linalg.norm(tip - SHOULDER)
+    return upper, fore, elbow, wrist, tip, float((elbow - SHOULDER) @ axis), float((wrist - SHOULDER) @ axis)
+
+
+class Scene:
+    """An exact ray caster over open cylinders and flat discs, with Blender's answer: (hit, outward normal) or None.
+
+    A cylinder's normal faces away from its axis, so a ray from inside it leaves through a surface facing away."""
+
+    def __init__(self):
+        self.cylinders, self.discs = [], []
+
+    def cylinder(self, start, direction, length, radius):
+        d = np.asarray(direction, float) / np.linalg.norm(direction)
+        self.cylinders.append((np.asarray(start, float), d, float(length), float(radius)))
+        return self
+
+    def disc(self, centre, normal, radius):
+        self.discs.append((np.asarray(centre, float), np.asarray(normal, float) / np.linalg.norm(normal), float(radius)))
+        return self
+
+    def __call__(self, origin, direction, reach):
+        o, v = np.asarray(origin, float), np.asarray(direction, float) / np.linalg.norm(direction)
+        best = None
+        for a, d, length, r in self.cylinders:
+            w, u = o - a, v - (v @ d) * d
+            w_perp = w - (w @ d) * d
+            qa, qb, qc = u @ u, 2 * (u @ w_perp), w_perp @ w_perp - r * r
+            disc = qb * qb - 4 * qa * qc
+            if qa < 1e-12 or disc < 0:
+                continue
+            for t in sorted(((-qb - np.sqrt(disc)) / (2 * qa), (-qb + np.sqrt(disc)) / (2 * qa))):
+                if 1e-9 < t <= reach and (best is None or t < best[0]):
+                    p = o + v * t
+                    along = (p - a) @ d
+                    if 0.0 <= along <= length:
+                        n = p - (a + d * along)
+                        best = (t, p, n / np.linalg.norm(n))
+                        break
+        for c, n, r in self.discs:
+            den = v @ n
+            if abs(den) < 1e-12:
+                continue
+            t = ((c - o) @ n) / den
+            if 1e-9 < t <= reach and (best is None or t < best[0]) and np.linalg.norm(o + v * t - c) <= r:
+                best = (t, o + v * t, n)
+        return None if best is None else (best[1], best[2])
+
+
+class LimbsFromInsideTests(unittest.TestCase):
+    """Ennix (2026-12-19): a knee-length coat with the hands resting on its skirt. Slices of the point cloud found the
+    crotch at the back vent and the legs in the skirt; rays from inside a limb meet the limb's own surface first."""
+
+    def test_a_point_between_a_hand_and_the_coat_it_touches_is_not_inside_a_limb(self):
+        scene = Scene().cylinder([0.0, 0.0, 0.4], [0, 0, 1], 0.6, 0.30)       # the coat skirt round the legs
+        scene.cylinder([0.34, 0.0, 0.6], [0, 0, 1], 0.3, 0.03)                 # a hand hanging against it
+        inside = humanoid.ray_slice(scene, [0.34, 0.0, 0.75], [0, 0, 1], 0.2)
+        self.assertIsNotNone(inside)
+        np.testing.assert_allclose(inside[0], [0.34, 0.0, 0.75], atol=0.002)    # the hand's own middle
+        self.assertAlmostEqual(inside[1], 0.06, delta=0.002)
+        # between the two, every surface the rays meet faces this point: it is outside both
+        self.assertIsNone(humanoid.ray_slice(scene, [0.305, 0.0, 0.75], [0, 0, 1], 0.2))
+
+    def test_a_leg_is_followed_from_inside_past_the_skirt_hanging_against_it(self):
+        scene = Scene().cylinder([0.10, 0.0, 0.0], [0, 0, 1], 0.85, 0.06)     # a leg
+        scene.cylinder([0.0, 0.0, 0.40], [0, 0, 1], 0.55, 0.16)               # a skirt touching its outer side
+        track = humanoid.track_limb(scene, [0.12, 0.01, 0.12], [0, 0, 1], 0.01, 60, 0.2, follow=False)
+        centres = np.array([t["centre"] for t in track if t])
+        self.assertGreater(len(centres), 55)
+        np.testing.assert_allclose(centres[:, :2], np.tile([0.10, 0.0], (len(centres), 1)), atol=0.002)
+        self.assertTrue(all(abs(t["wide"] - 0.12) < 0.004 for t in track if t))
+
+    def test_the_crotch_is_the_first_surface_above_the_floor_between_the_legs(self):
+        scene = Scene()
+        for x in (0.10, -0.10):
+            scene.cylinder([x, 0.0, 0.0], [0, 0, 1], 0.85, 0.06)
+        scene.disc([0.0, 0.0, 0.80], [0, 0, -1], 0.16)                       # where the legs meet
+        scene.disc([0.0, 0.16, 0.70], [0, 1, 0], 0.25)                       # a coat's back panel, down to 0.45
+        self.assertAlmostEqual(humanoid.crotch_from_below(scene, 0.0, 0.0, 0.0, 1.8), 0.80, places=6)
+        open_below = Scene()
+        for x in (0.10, -0.10):
+            open_below.cylinder([x, 0.0, 0.0], [0, 0, 1], 0.85, 0.06)
+        self.assertIsNone(humanoid.crotch_from_below(open_below, 0.0, 0.0, 0.0, 1.8))   # nothing there: not guessed
+
+    def test_an_arm_resting_on_a_coat_is_measured_from_inside(self):
+        upper, fore, elbow, wrist, tip, elbow_t, wrist_t = bent_arm(0.22, 0.24)
+        scene = Scene().cylinder(SHOULDER, upper, 0.225, 0.04)                # each piece runs on a little past its
+        scene.cylinder(elbow - fore * 0.005, fore, 0.265, 0.034)              # joint, so the surface has no gap there
+        scene.cylinder(wrist - fore * 0.02, fore, 0.20, 0.024)                # the hand, thinner than the forearm
+        hand_x = (wrist + fore * 0.09)[0]
+        scene.cylinder([0.0, 0.0, 0.5], [0, 0, 1], 0.6, hand_x - 0.024)       # the coat skirt the hand rests on
+        slices, total = humanoid.arm_slices_from_inside(scene, SHOULDER, tip, HEIGHT)
+        self.assertAlmostEqual(total, float(np.linalg.norm(tip - SHOULDER)))
+        self.assertFalse(any(s["merged"] for s in slices))
+        got = humanoid.measure_arm(None, SHOULDER, tip, None, HEIGHT, tracked=(slices, total))
+        self.assertTrue(got["elbow_measured"] and got["wrist_measured"])
+        self.assertAlmostEqual(got["elbow_t"], elbow_t, delta=0.015)
+        self.assertAlmostEqual(got["thinnest_t"], wrist_t, delta=0.02)        # where the hand's thinner girth starts
+
+    def test_a_bend_where_no_elbow_can_be_is_not_taken_for_one(self):
+        """Ennix's puffy right sleeve bent 67% of the way to the wrist: an 18 cm forearm, the hands on the upper arm."""
+        upper, fore, elbow, wrist, tip, elbow_t, wrist_t = bent_arm(0.31, 0.13)
+        points = np.vstack([tube(SHOULDER, upper, 0.31, lambda d: 0.040),
+                            tube(elbow, fore, 0.13, lambda d: 0.040 - 0.018 * d / 0.13),
+                            tube(wrist, fore, 0.18, lambda d: min(0.022 + 0.018 * d / 0.06, 0.040))])
+        got = humanoid.measure_arm(points, SHOULDER, tip, np.array([1.0, 0.0, 0.0]), HEIGHT)
+        self.assertGreater(elbow_t / wrist_t, humanoid.ELBOW_SHARE_RANGE[1])   # the fixture's bend is too far down
+        self.assertFalse(got["elbow_measured"])
+        self.assertTrue(any("where no elbow is" in note for note in got["notes"]))
+        self.assertTrue(got["wrist_measured"])
+        self.assertAlmostEqual(got["thinnest_t"], wrist_t, delta=0.02)
+
+
 class MeasuredShoulderTests(unittest.TestCase):
     """--arm-joints measured_shoulder: the joint found in the shoulder (Remora's template one sat 2 cm low and 2-5 cm
     outside it, so the cap of her shoulder stayed with the collarbone and the arm hinged underneath)."""

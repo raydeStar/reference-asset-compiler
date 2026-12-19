@@ -140,6 +140,11 @@ def at_arc(centres, arc, fraction):
 
 ELBOW_BY_PROPORTION = 0.56      # shoulder joint to elbow, as a share of shoulder joint to wrist (0.186 H : 0.146 H)
 WRIST_PAST_THINNEST = 0.018     # of the height: the wrist joint sits just beyond the forearm's thinnest girth
+# A bend is an elbow only where it fits two straight lines well and lies where an elbow can be. Remora's arms fit with
+# error ratios 0.04 and 0.11, the elbow 45% of the way from the template shoulder to the wrist. Ennix's puffy right
+# sleeve (2026-12-19) bent at 67% with 0.32: that "elbow" left him an 18 cm forearm and put the hands on the upper arm.
+ELBOW_MAX_ERROR_RATIO = 0.25
+ELBOW_SHARE_RANGE = (0.40, 0.62)    # shoulder joint to elbow over shoulder joint to wrist, along the arm
 
 
 def sample_triangles(tri, spacing, seed=0):
@@ -234,32 +239,48 @@ def two_line_break(points):
     return best[0], best[1], (best[2] / whole if whole > 1e-12 else 1.0)
 
 
-def measure_arm(points, shoulder, tip, lateral, H):
+def measure_arm(points, shoulder, tip, lateral, H, tracked=None):
     """One arm's elbow and wrist, measured along the line from the shoulder joint to the fingertip.
 
     The elbow is where the arm's centreline bends (an A-pose or T-pose mesh is modelled with the elbow a little
     bent); a straight arm has none to find and says so. The wrist is a fixed step past the forearm's thinnest girth.
+    `tracked` is (slices, total) from `arm_slices_from_inside`, used in place of the cloud slices.
     """
-    slices, total = arm_slices(points, shoulder, tip, lateral, H)
+    slices, total = tracked if tracked is not None else arm_slices(points, shoulder, tip, lateral, H)
     clean = [s for s in slices if s and not s["merged"]]
     out = {"total": total, "slices": clean, "elbow_measured": False, "wrist_measured": False, "notes": []}
     # from below the shoulder's own bulge to short of the wrist, so neither is taken for the elbow
     line = [s for s in clean if 0.15 * total <= s["t"] <= 0.60 * total]
     found = two_line_break([s["centre"] for s in line]) if len(line) >= 12 else None
-    if found and found[1] >= 5.0 and found[2] <= 0.6:
+    if found and found[1] >= 5.0 and found[2] <= ELBOW_MAX_ERROR_RATIO:
         out.update(elbow_measured=True, elbow_t=line[found[0]]["t"], elbow_bend_deg=round(found[1], 1),
                    elbow_error_ratio=round(found[2], 3))
+    elif found and found[1] >= 5.0:
+        out["notes"].append("the bend found fits two straight lines poorly (error ratio {0:.2f}): a garment's shape, "
+                            "not taken for the elbow".format(found[2]))
+        out.update(elbow_bend_deg=round(found[1], 1), elbow_error_ratio=round(found[2], 3))
     else:
         out["notes"].append("no bend found in the arm's centreline" if found else "too little of the arm is clear of the body")
         if found:
             out.update(elbow_bend_deg=round(found[1], 1), elbow_error_ratio=round(found[2], 3))
-    start = out.get("elbow_t", 0.33 * total)
-    window = [s for s in clean if start + 0.40 * (total - start) <= s["t"] <= start + 0.62 * (total - start)]
-    if len(window) >= 5:
+
+    def wrist(start):
+        window = [s for s in clean if start + 0.40 * (total - start) <= s["t"] <= start + 0.62 * (total - start)]
+        if len(window) < 5:
+            return None
         girth = np.array([s["wide"] + s["deep"] for s in window])
         smooth = np.convolve(np.pad(girth, 1, mode="edge"), np.ones(3) / 3, mode="valid")
         thin = window[int(np.argmin(smooth))]["t"]
-        out.update(wrist_measured=True, thinnest_t=thin, wrist_t=min(thin + WRIST_PAST_THINNEST * H, total - 0.07 * H))
+        return thin, min(thin + WRIST_PAST_THINNEST * H, total - 0.07 * H)
+    got = wrist(out.get("elbow_t", 0.33 * total))
+    if got and out["elbow_measured"] and not ELBOW_SHARE_RANGE[0] <= out["elbow_t"] / got[1] <= ELBOW_SHARE_RANGE[1]:
+        out["notes"].append("the bend found is {0:.0%} of the way to the wrist, where no elbow is: a garment's shape, "
+                            "not taken for the elbow".format(out["elbow_t"] / got[1]))
+        out["elbow_measured"] = False
+        del out["elbow_t"]
+        got = wrist(0.33 * total)
+    if got:
+        out.update(wrist_measured=True, thinnest_t=got[0], wrist_t=got[1])
     else:
         out["notes"].append("the forearm near the wrist is not clear of the body")
     return out
@@ -285,6 +306,145 @@ def centre_at(slices, t):
     """The arm's centre at a distance t from the shoulder joint, between the measured slices."""
     ts = np.array([s["t"] for s in slices])
     return np.array([np.interp(t, ts, [s["centre"][k] for s in slices]) for k in range(3)])
+
+
+# --- limbs measured from inside ------------------------------------------------------------------------------------
+# Slices of the point cloud cannot tell a limb from a garment touching it. Ennix (2026-12-19) wears a coat to the
+# knee with hands that rest against its skirt: the crotch was found at the back vent (0.57 m, 30 cm under his pelvis),
+# the leg centrelines followed the flaring skirt out to 22 cm from the midline, and the left arm merged with the coat
+# so its elbow was placed 6 cm outside the forearm. Every animation then bent him mid-thigh and mid-shin. Rays cast
+# out from a point inside a limb meet the limb's own surface first, whatever hangs beside it.
+
+def ray_slice(cast, centre, axis, reach, rays=16):
+    """One cross-section of a limb from inside: rays from `centre` across `axis`, each stopping at the first surface.
+
+    `cast(origin, direction, reach)` returns (hit point, surface normal) or None. A ray counts where it leaves
+    through a surface facing away from the centre; it passes on through surfaces facing it (a coat skirt that a hand
+    is pressed into cuts through the hand). A point between a hand and the coat it touches is ringed by surfaces too,
+    but only the few rays that cross the hand ever leave one. Returns (centre, wide, deep), the middle and the extents
+    of the exits, or None when fewer than three quarters of the rays leave (the centre is not inside a limb).
+    """
+    centre, axis = np.asarray(centre, float), np.asarray(axis, float) / np.linalg.norm(axis)
+    side = np.cross(axis, [0.0, 0.0, 1.0] if abs(axis[2]) < 0.9 else [1.0, 0.0, 0.0])
+    u = side / np.linalg.norm(side)
+    v = np.cross(axis, u)
+    hits = []
+    for k in range(rays):
+        a = 2.0 * math.pi * k / rays
+        direction = math.cos(a) * u + math.sin(a) * v
+        origin, left = centre, reach
+        for _cross in range(4):
+            hit = cast(origin, direction, left)
+            if hit is None:
+                break
+            point = np.asarray(hit[0], float)
+            if float(np.dot(hit[1], direction)) > 0.0:
+                hits.append(point)
+                break
+            left -= float(np.linalg.norm(point - origin)) + 1e-4
+            origin = point + direction * 1e-4
+            if left <= 0:
+                break
+    if len(hits) < 0.75 * rays:
+        return None
+    rel = np.asarray(hits) - centre
+    a_, b_ = rel @ u, rel @ v
+    middle = centre + u * (a_.max() + a_.min()) / 2 + v * (b_.max() + b_.min()) / 2
+    return middle, float(a_.max() - a_.min()), float(b_.max() - b_.min())
+
+
+def track_limb(cast, start, direction, step, count, reach, follow=True):
+    """Follow a limb from a point inside it, one cross-section a `step` further each time, re-centred on the limb's own
+    surface (twice, so an off-centre start settles). With `follow` the direction turns with the centreline (an arm
+    bending at the elbow); without it the slices stay square to `direction` (a leg, measured level). Returns slices
+    {"centre", "wide", "deep"}, None where the limb was lost; three losses in a row end the track."""
+    d = np.asarray(direction, float) / np.linalg.norm(direction)
+    c = np.asarray(start, float)
+    out, misses = [], 0
+    for _ in range(count):
+        got = None
+        for _settle in range(2):
+            found = ray_slice(cast, c, d, reach)
+            if found is None:
+                break
+            got, c = found, found[0]
+        if got is None:
+            out.append(None)
+            misses += 1
+            if misses >= 3:
+                break
+        else:
+            misses = 0
+            out.append({"centre": c.copy(), "wide": got[1], "deep": got[2]})
+            recent = [s["centre"] for s in out[-6:] if s]
+            if follow and len(recent) >= 4 and np.linalg.norm(recent[-1] - recent[0]) > 1e-6:
+                turned = d + (recent[-1] - recent[0]) / np.linalg.norm(recent[-1] - recent[0])
+                d = turned / np.linalg.norm(turned)
+        c = c + d * step
+    return out
+
+
+def crotch_from_below(cast, mid_x, leg_y, floor_z, H):
+    """The crotch as the first surface above the floor between the legs, at the legs' own depth: a coat's back panel
+    or open front hangs behind or in front of that line, not on it. Nine rays round the point; None unless five
+    agree on a height a body could have (0.35-0.62 of the height)."""
+    found = []
+    for dx in (-0.008 * H, 0.0, 0.008 * H):
+        for dy in (-0.012 * H, 0.0, 0.012 * H):
+            hit = cast(np.array([mid_x + dx, leg_y + dy, floor_z + 0.002]), np.array([0.0, 0.0, 1.0]), 0.7 * H)
+            if hit is not None and floor_z + 0.35 * H < hit[0][2] < floor_z + 0.62 * H:
+                found.append(float(hit[0][2]))
+    return float(np.median(found)) if len(found) >= 5 else None
+
+
+def arm_slices_from_inside(cast, shoulder, tip, H, step=0.01):
+    """An arm's cross-sections tracked from inside it, as `arm_slices` gives them (t along the shoulder-to-fingertip
+    line). Used where the cloud slices merge with what the arm touches. The track starts at the slimmest cross-section
+    rays find inside a limb 7-14% of the height back from the fingertip (the wrist or forearm: the palm is wider, and
+    the fingers let rays out between them) and runs from there to the shoulder joint and on toward the fingertip."""
+    shoulder, tip = np.asarray(shoulder, float), np.asarray(tip, float)
+    axis = tip - shoulder
+    total = float(np.linalg.norm(axis))
+    axis /= total
+    best = None
+    for back in np.arange(0.07, 0.141, 0.01):
+        found = ray_slice(cast, tip - axis * back * H, axis, 0.06 * H)
+        if found is not None and found[1] < 0.08 * H and found[2] < 0.08 * H:
+            if best is None or found[1] * found[2] < best[1] * best[2]:
+                best = found
+    if best is None:
+        return [], total
+    up = track_limb(cast, best[0], -axis, step, int(total / step) + 10, 0.09 * H)
+    down = track_limb(cast, best[0], axis, step, int(0.14 * H / step) + 2, 0.06 * H)
+    slices = []
+    for s in [s for s in up + down[1:] if s is not None]:
+        t = float((s["centre"] - shoulder) @ axis)
+        if 0.0 <= t <= total:
+            slices.append({"t": t, "centre": s["centre"], "wide": s["wide"], "deep": s["deep"],
+                           "merged": s["wide"] > 0.075 * H or s["deep"] > 0.075 * H})
+    return sorted(slices, key=lambda s: s["t"]), total
+
+
+def surface_caster(meshes):
+    """`cast(origin, direction, reach)` against the faces of the meshes in world space (a BVH tree). Ink outlines are
+    left out: a shell pushed a few millimetres off its part and turned inside out faces inward, so a point between it
+    and the part it outlines looks like the inside of a limb."""
+    from mathutils.bvhtree import BVHTree
+    verts, polys = [], []
+    for obj in meshes:
+        m = obj.matrix_world
+        base = len(verts)
+        ink = {i for i, slot in enumerate(obj.material_slots)
+               if (slot.material and "ink outline" in slot.material.name.lower()) or "ink outline" in obj.name.lower()}
+        verts += [tuple(m @ v.co) for v in obj.data.vertices]
+        polys += [tuple(base + i for i in p.vertices) for p in obj.data.polygons
+                  if p.material_index not in ink and "ink outline" not in obj.name.lower()]
+    tree = BVHTree.FromPolygons(verts, polys, all_triangles=False)
+
+    def cast(origin, direction, reach):
+        hit, normal, _index, _distance = tree.ray_cast(Vector(tuple(origin)), Vector(tuple(direction)), reach)
+        return None if hit is None else (np.array(hit[:]), np.array(normal[:]))
+    return cast
 
 
 # --- measured shoulder joint (--arm-joints measured_shoulder) -------------------------------------------------------
@@ -449,13 +609,45 @@ def main() -> int:
         crotch_z = lo[2] + 0.47 * H
         notes.append("crotch not detected; Manny proportion used")
 
-    # Legs: per side, centreline from just below the crotch to the ankle.
+    # The same from inside the legs, which a coat or a skirt panel cannot confuse: each leg tracked up from inside
+    # the ankle, the crotch as the first surface straight above the floor between the legs at their depth.
+    cast = surface_caster(meshes)
     ankle_z = lo[2] + 0.046 * H
+    start_z = ankle_z + 0.03 * H
+    starts = {}
     for side, sign in (("l", 1.0), ("r", -1.0)):
-        leg = pts[(pts[:, 2] < crotch_z) & (pts[:, 2] > ankle_z - 0.01 * H) & (sign * (pts[:, 0] - mid_x) > 0)]
-        if len(leg) < 50:
-            raise RuntimeError("leg_{0}: too few vertices below the crotch".format(side))
-        centres, _arc = centerline(leg, -leg[:, 2], 24)
+        ring = slab(pts, start_z, 0.01 * H)
+        ring = ring[sign * (ring[:, 0] - mid_x) > 0.01 * H]
+        if len(ring) >= 8:
+            starts[side] = np.array([np.median(ring[:, 0]), np.median(ring[:, 1]), start_z])
+    from_below = None
+    if len(starts) == 2:
+        from_below = crotch_from_below(cast, mid_x, float(np.mean([p[1] for p in starts.values()])), float(lo[2]), H)
+    leg_report = {"crotch_from_column_m": round(float(crotch_z), 4),
+                  "crotch_from_below_m": None if from_below is None else round(from_below, 4)}
+    if from_below is not None:
+        if abs(from_below - crotch_z) > 0.02 * H:
+            notes.append("crotch: {0:.3f} m between the legs, not {1:.3f} m from the centre column (something "
+                         "hangs across the middle)".format(from_below, crotch_z))
+        crotch_z = from_below
+
+    # Legs: per side, centreline from just below the crotch to the ankle.
+    for side, sign in (("l", 1.0), ("r", -1.0)):
+        track = []
+        if side in starts:
+            track = [s for s in track_limb(cast, starts[side], [0.0, 0.0, 1.0], 0.01 * H,
+                                           int((crotch_z - 0.01 * H - start_z) / (0.01 * H)) + 1, 0.12 * H, follow=False)
+                     if s is not None]
+        if len(track) >= 0.6 * (crotch_z - start_z) / (0.01 * H):
+            centres = np.array([s["centre"] for s in track])
+            leg_report[side] = {"centreline": "from inside", "slices": len(track)}
+        else:
+            leg = pts[(pts[:, 2] < crotch_z) & (pts[:, 2] > ankle_z - 0.01 * H) & (sign * (pts[:, 0] - mid_x) > 0)]
+            if len(leg) < 50:
+                raise RuntimeError("leg_{0}: too few vertices below the crotch".format(side))
+            centres, _arc = centerline(leg, -leg[:, 2], 24)
+            leg_report[side] = {"centreline": "cloud", "tracked_slices": len(track)}
+            notes.append("leg_{0}: could not be followed from inside; cloud centreline used".format(side))
         # centres run top (high z) to bottom; interpolate on z directly.
         zs = centres[:, 2]
         def leg_xy(z):
@@ -497,7 +689,15 @@ def main() -> int:
                 measured_arms[side] = None
                 continue
             tip = far[np.argmax(np.linalg.norm(far - shoulder, axis=1))]
-            measured_arms[side] = dict(measure_arm(dense, shoulder, tip, np.array([sign, 0.0, 0.0]), H), tip=tip)
+            got = measure_arm(dense, shoulder, tip, np.array([sign, 0.0, 0.0]), H)
+            if not got["elbow_measured"] and any("clear of the body" in n for n in got["notes"]):
+                # the arm touches the body or a garment along its length: follow it from inside the hand instead
+                inside = arm_slices_from_inside(cast, shoulder, tip, H)
+                if sum(1 for s_ in inside[0] if not s_["merged"]) >= 12:
+                    got = measure_arm(dense, shoulder, tip, np.array([sign, 0.0, 0.0]), H, tracked=inside)
+                    got["notes"].append("followed from inside the hand: the arm touches what hangs beside it")
+                    got["from_inside"] = True
+            measured_arms[side] = dict(got, tip=tip)
         reconcile_arms(measured_arms)
         arm_report = {"mode": "measured"}
 
@@ -554,6 +754,7 @@ def main() -> int:
                 for note in got["notes"]:
                     notes.append("arm_{0}: {1}".format(side, note))
                 arm_report[side] = {
+                    "slices": "from inside" if got.get("from_inside") else "cloud",
                     "shoulder_joint_to_fingertip_cm": round(got["total"] * 100, 1),
                     "elbow": "measured" if got["elbow_measured"] else ("from the other arm" if got["elbow_share"] else "by proportion"),
                     "wrist": "measured" if got["wrist_measured"] else ("from the other arm" if got["wrist_share"] else "by hand length"),
@@ -712,6 +913,11 @@ def main() -> int:
             if measured_shoulders:
                 payload["measured_bones"] = sorted(payload["measured_bones"] + ["upperarm_l", "upperarm_r"])
                 payload["template_bones"] = [b for b in payload["template_bones"] if b not in ("upperarm_l", "upperarm_r")]
+    payload["legs"] = leg_report
+    payload["method"] = payload["method"].replace(
+        "crotch and per-leg centrelines from the mesh",
+        "crotch as the first surface above the floor between the legs and per-leg centrelines followed from inside each "
+        "leg (a coat hanging round them is not read as leg; legs says how each was found)")
     landmarks_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     summary = "[LANDMARKS] {0} bones={1} height={2:.3f} crotch_z={3:.3f} notes={4}".format(
         landmarks_path, len(bones), H, crotch_z, notes)

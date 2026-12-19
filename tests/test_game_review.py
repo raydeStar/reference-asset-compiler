@@ -34,8 +34,9 @@ def test_defaults_are_the_remora_fixes(tmp_path):
     assert job["hair_look"] == {"shading": "hair", "roughness": 0.55, "specular": 0.3, "scatter": 0.5}
     assert job["scatter_mask_m"] == [0.02, 0.05]
     assert job["bind"] == {"method": "voxel_heat", "voxel_m": 0.006, "hip_release_cm": 20.0, "hip_release_take": 0.75,
-                           "layer_follow_mm": 20.0, "armhole_hold_cm": 4.0}      # not the rig's envelope fallback; the
-    #                                                                              buttock, layer and armhole fixes
+                           "layer_follow_mm": 20.0, "armhole_hold_cm": 4.0,      # not the rig's envelope fallback; the
+                           "limb_enclosure_cm": 15.0}                            # buttock, layer, armhole and
+    #                                                                              hand-on-coat fixes
     assert job["arm_joints"] == "measured_shoulder"                 # elbow, wrist and shoulder found on the mesh
     assert job["hair_motion"]["enabled"] and job["hair_motion"]["sway_m"] == 0.035
     assert "Eye_Lashes" in job["rigid_head_materials"] and "teeth" in job["rigid_head_materials"]
@@ -111,6 +112,8 @@ def test_material_kinds(tmp_path):
     ({"bind": {"method": "rig", "shoulder_release_cm": 4}}, "use method voxel_heat"),
     ({"bind": {"armhole_hold_cm": 20}}, "bind.armhole_hold_cm"),
     ({"bind": {"method": "rig", "armhole_hold_cm": 4}}, "use method voxel_heat"),
+    ({"bind": {"limb_enclosure_cm": 40}}, "bind.limb_enclosure_cm"),
+    ({"bind": {"method": "rig", "limb_enclosure_cm": 15}}, "use method voxel_heat"),
     ({"arm_joints": "guessed"}, "arm_joints must be one of"),
     ({"unreal": {"glider_grip": "yes"}}, "glider_grip must be true or false"),
     ({"unreal": {"climb_reach": {}}}, "at least one of"),
@@ -221,6 +224,15 @@ def test_armhole_hold_is_a_default_of_voxel_heat_and_can_be_turned_off(tmp_path)
     assert gr.same_rig_inputs(job, before_the_setting) == ["bind"]  # an older job's weights were not held
 
 
+def test_limb_enclosure_is_a_default_of_voxel_heat_and_can_be_turned_off(tmp_path):
+    job = gr.resolve(recipe(tmp_path), tmp_path / "a", ROOT)
+    assert job["bind"]["limb_enclosure_cm"] == 15.0                 # hands resting on a coat do not carry it
+    off = gr.resolve(recipe(tmp_path, bind={"limb_enclosure_cm": 0}), tmp_path / "b", ROOT)
+    assert off["bind"] == {**gr.BIND, "limb_enclosure_cm": 0.0}
+    before_the_setting = dict(job, bind={k: v for k, v in job["bind"].items() if k != "limb_enclosure_cm"})
+    assert gr.same_rig_inputs(job, before_the_setting) == ["bind"]  # an older rig is not reused for it
+    rig = gr.resolve(recipe(tmp_path, bind={"method": "rig"}), tmp_path / "c", ROOT)
+    assert "limb_enclosure_cm" not in rig["bind"]                    # the rig's own weights are left as they are
 def test_teeth_and_closed_lids(tmp_path):
     job = gr.resolve(recipe(tmp_path), tmp_path / "a", ROOT)
     assert job["teeth_look"] == {"albedo": 1.6, "roughness": 0.35, "specular": 0.45}     # the game's own Remora teeth
