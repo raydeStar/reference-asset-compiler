@@ -13,6 +13,7 @@ move together: an outfit cannot swing through the body under it.
 Every other attribute of the mesh (shape keys, UVs, normals, materials) is untouched.
 """
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -703,6 +704,73 @@ if settings.get('armhole_hold_cm', 0) > 0:
     report['armhole_hold'] = armhole_hold(settings['armhole_hold_cm'] / 100)
 
 
+def upperarm_reach(keep_m, fade_m=0.06):
+    """A loose coat stands off the back, and the stand-in's heat gave its back the upper arms: Ennix's coat was 44-62%
+    upper arm and 15-56% collarbone down its centre line at 1.20-1.35 m, where the shirt under it was 85-92% spine. With
+    his arms overhead on a climb the coat's back folded in and the shirt came through it (2026-12-19). Upper-arm weight
+    stays where the upper arm is: a vertex within keep_m of its bone (shoulder to elbow), as a sleeve or the shoulder's
+    cap is, keeps all it has, and beyond, its upper-arm share is capped, the cap falling smoothly to none over the next
+    fade_m. What is over the cap goes to the vertex's other bones in proportion, or, with none, to the collarbone near
+    the shoulder and the nearest spine bone below. A cap, not a factor: run twice it changes nothing more, so it runs
+    again after limb_enclosure, whose refill smooths neighbours' weights back in, as layer_follow copies a cover's.
+    The forearm and hand are limb_enclosure's."""
+    import numpy as np
+    heads = {b.name: np.array(rig.matrix_world @ b.head_local) for b in rig.data.bones}
+    spine = sorted((n for n in heads if re.match(r'^spine_\d+$', n)), key=lambda n: heads[n][2])
+    me = body.data
+    P = np.array([body.matrix_world @ v.co for v in me.vertices])
+    kinds = {}
+    for poly in me.polygons:
+        m = body.data.materials[poly.material_index]
+        kind = 'rigid' if m and (material_kind(m.name, job) == 'rigid' or is_hair(m.name, job)) else 'body'
+        for i in poly.vertices:
+            kinds.setdefault(i, kind)
+    result = {'keep_cm': round(keep_m * 100, 1), 'fade_cm': round(fade_m * 100, 1)}
+    for s in 'lr':
+        if f'upperarm_{s}' not in heads or f'lowerarm_{s}' not in heads:
+            continue
+        S, E = heads[f'upperarm_{s}'], heads[f'lowerarm_{s}']
+        upper = {g.index for g in body.vertex_groups if g.name.startswith(f'upperarm_{s}')}
+        clavicle = body.vertex_groups.get(f'clavicle_{s}')
+        t = np.clip(((P - S) @ (E - S)) / float((E - S) @ (E - S)), 0.0, 1.0)
+        reach = np.linalg.norm(P - (S + t[:, None] * (E - S)), axis=1)      # from the bone, shoulder to elbow
+        cap = 1.0 - np.clip((reach - keep_m) / fade_m, 0.0, 1.0)
+        cap = cap * cap * (3 - 2 * cap)
+        moved, touched = 0.0, 0
+        for i in np.nonzero(cap < 1.0)[0]:
+            if kinds.get(int(i)) == 'rigid':
+                continue
+            ws = {g.group: g.weight for g in me.vertices[i].groups}
+            held = sum(w for gi, w in ws.items() if gi in upper)
+            allowed = cap[i] * sum(ws.values())
+            taken = held - allowed
+            if taken <= 1e-5:
+                continue
+            rest = sum(w for gi, w in ws.items() if gi not in upper)
+            for gi, w in ws.items():
+                if gi in upper:
+                    body.vertex_groups[gi].add([int(i)], w * allowed / held, 'REPLACE')
+                elif rest > 1e-4:
+                    body.vertex_groups[gi].add([int(i)], w + taken * w / rest, 'REPLACE')
+            if rest <= 1e-4:
+                if clavicle is not None and P[i][2] > S[2] - 0.10:
+                    clavicle.add([int(i)], taken, 'ADD')
+                else:
+                    near = min((n for n in spine if n in body.vertex_groups), default=None,
+                               key=lambda n: abs(heads[n][2] - P[i][2]))
+                    if near is not None:
+                        body.vertex_groups[near].add([int(i)], taken, 'ADD')
+            moved += taken
+            touched += 1
+        result[s] = {'vertices': touched, 'weight_moved': round(float(moved), 1)}
+    bpy.ops.object.vertex_group_normalize_all(group_select_mode='ALL', lock_active=False)
+    return result
+
+
+if settings.get('upperarm_reach_cm', 0) > 0:
+    report['upperarm_reach'] = upperarm_reach(settings['upperarm_reach_cm'] / 100)
+
+
 def layer_follow(gap_m, passes=3):
     """Garment layers a few millimetres apart get slightly different weights from the stand-in (each samples its own
     nearest point), and any leg lift pushes the under layer through the upper one (Remora: trouser triangles through
@@ -829,6 +897,8 @@ if settings.get('layer_follow_mm', 0) > 0:
 if settings.get('limb_enclosure_cm', 0) > 0:
     report['limb_enclosure'] = limb_enclosure(settings['limb_enclosure_cm'] / 100,
                                               cap=8 if settings.get('layer_follow_mm', 0) > 0 else 4)
+if settings.get('upperarm_reach_cm', 0) > 0:      # again: what layer_follow copied and limb_enclosure smoothed back
+    report['upperarm_reach']['after_other_passes'] = upperarm_reach(settings['upperarm_reach_cm'] / 100)
 per_bone = {g.name: 0 for g in body.vertex_groups}
 names = {g.index: g.name for g in body.vertex_groups}
 for v in body.data.vertices:

@@ -70,7 +70,7 @@ hand-and-forearm skin, a tube open at the elbow, was lost, and the skin copied t
 to strings, 2026-12-19). Seams are welded, and an open loop is capped when its cap is at most this share of its
 piece's area (a limb's or sleeve's open end, not a patch's or a cape's outline; 0 = off)."""
 _VOXEL_ONLY = ("hole_cap_ratio", "shoulder_release_cm", "hip_release_cm", "hip_release_take", "layer_follow_mm",
-               "armhole_hold_cm", "limb_enclosure_cm")
+               "armhole_hold_cm", "limb_enclosure_cm", "upperarm_reach_cm")
 HAIR_MOTION = {"enabled": True, "sway_m": 0.035, "lift_m": 0.025, "free_from_m": 0.01, "free_at_m": 0.09}
 """Sway shapes on the loose hair in front of the ears (still within 1 cm of skin or scalp, free from 9 cm), which
 the review's play script drives with a spring from the head's acceleration."""
@@ -219,6 +219,8 @@ UNREAL = {
     # where the climbing component holds this character's body on walls and ledges, so her hands meet them (CLIMB_REACH);
     # None keeps the hero's numbers
     "climb_reach": None,
+    # the coat block's physics, passed to the game's Tools/CoatPhysics.py builder (COAT_PHYSICS); None keeps its own
+    "coat_physics": None,
 }
 
 ARM_JOINTS = ("template", "measured", "measured_shoulder")
@@ -240,6 +242,15 @@ the traversal clips: feet below a ledge's lip in a hang (hero 207 cm), capsule c
 on a wall (62). A character with shorter arms and torso plays the same clips with her hands short of the lip, so her
 own numbers go here; the review sets them on the player's component for the session. The capsule is 35 cm wide, so
 the distances stay above 40. Remora (Mark, 2026-11-10): 193.5, 74.5, 57."""
+
+COAT_PHYSICS = {"cone_deg": (3.0, 45.0), "drag": (0.0, 1.0), "inertia": (0.0, 1.0), "spring": (0.0, 1000.0),
+                "damping": (0.0, 1.0), "acc_clamp": (0.0, 5000.0)}
+"""The game's coat physics (Tools/CoatPhysics.py build_anim_dynamics_abp) as a review sets it: each chain segment may
+turn cone_deg from its parent, drag and inertia scale how much the pawn's velocity and acceleration reach the coat
+(acceleration clamped to acc_clamp cm/s^2), and the spring (with damping) pulls each segment back down the chain. The
+game's own values (30, 0.5, 0.6, 40, 0.6, 2500) were tuned in a sprint start and stop; three segments of 30 degrees
+let Ennix's skirt turn flat as a plate at a jump's take-off (2026-12-19). Built into the review's own AnimBP; the
+game's files are not touched."""
 
 PITCH_BONES = ("spine_01", "spine_02", "spine_03", "spine_04", "spine_05", "neck_01", "neck_02", "head")
 GAIT_OPS = {"hip_roll": (0.5, 3.0), "hip_yaw": (0.5, 3.0), "hip_shift": (0.5, 3.0), "narrow_cm": (0.0, 6.0),
@@ -424,6 +435,20 @@ def _gait_style(raw: Any) -> dict[str, dict[str, float]] | None:
     return out
 
 
+def _coat_physics(raw: Any) -> dict[str, float] | None:
+    """The coat physics settings this character changes; any left out keep the game's."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or not raw:
+        raise GameReviewError(f"unreal.coat_physics must set at least one of {', '.join(COAT_PHYSICS)}")
+    out: dict[str, float] = {}
+    for key, value in raw.items():
+        if key not in COAT_PHYSICS:
+            raise GameReviewError(f"unreal.coat_physics has an unknown setting {key!r}")
+        out[key] = _number(value, f"unreal.coat_physics.{key}", *COAT_PHYSICS[key])
+    return out
+
+
 def _climb_reach(raw: Any) -> dict[str, float] | None:
     """The climbing component settings this character changes (centimetres); any left out keep the hero's."""
     if raw is None:
@@ -485,7 +510,7 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
     known = {"schema", "name", "version", "source", "source_sha256", "skin_materials", "hair_materials", "bind",
              "hand_fit", "arm_joints", "hair_motion", "face", "teeth_look", "closed_lids", "mouth",
              "rigid_head_materials", "bake_morphs", "head_weights", "scatter_mask_m", "skin_look", "hair_look",
-             "looks", "height_cm", "manny_refpose", "unreal", "character_tier", "notes"}
+             "looks", "height_cm", "manny_refpose", "unreal", "character_tier", "coat", "notes"}
     unknown = sorted(set(recipe) - known)
     if unknown:
         raise GameReviewError(f"unknown recipe fields: {', '.join(unknown)}")
@@ -563,14 +588,16 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
             bind[key] = _number(value, "bind.armhole_hold_cm", 0, 8)
         elif key == "limb_enclosure_cm":        # forearm and hand weights only where a garment wraps them (0 = off)
             bind[key] = _number(value, "bind.limb_enclosure_cm", 0, 30)
+        elif key == "upperarm_reach_cm":        # upper-arm weight only this near the upper arm's bone (0 = off)
+            bind[key] = _number(value, "bind.upperarm_reach_cm", 0, 30)
         else:
             raise GameReviewError(f"bind has an unknown setting {key!r}")
     if bind["method"] != "voxel_heat":
         asked = [key for key in _VOXEL_ONLY if key != "hip_release_take" and (recipe.get("bind") or {}).get(key)]
         if asked:
             raise GameReviewError("bind.hole_cap_ratio, shoulder_release_cm, hip_release_cm, layer_follow_mm, "
-                                  "armhole_hold_cm and limb_enclosure_cm reshape the voxel_heat weights: use method "
-                                  "voxel_heat")
+                                  "armhole_hold_cm, limb_enclosure_cm and upperarm_reach_cm reshape the voxel_heat "
+                                  "weights: use method voxel_heat")
         for key in _VOXEL_ONLY:      # the defaults are voxel_heat's; the rig's own weights are kept as they are
             bind.pop(key, None)
     motion = dict(HAIR_MOTION)
@@ -585,6 +612,12 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
             raise GameReviewError(f"hair_motion has an unknown setting {key!r}")
     if motion["free_from_m"] >= motion["free_at_m"]:
         raise GameReviewError("hair_motion.free_from_m must be below free_at_m")
+    coat = recipe.get("coat")
+    if coat is not None:
+        try:
+            _coat_profile(repo_root).resolve_coat(coat)
+        except ValueError as problem:
+            raise GameReviewError(f"coat: {problem}") from problem
     face = {"mouth_morph_gain": dict(FACE["mouth_morph_gain"])}
     raw_face = recipe.get("face") or {}
     if not isinstance(raw_face, dict):
@@ -695,6 +728,9 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
     unreal["retarget_pose"] = _retarget_pose(unreal["retarget_pose"])
     unreal["gait_style"] = _gait_style(unreal["gait_style"])
     unreal["climb_reach"] = _climb_reach(unreal["climb_reach"])
+    unreal["coat_physics"] = _coat_physics(unreal["coat_physics"])
+    if unreal["coat_physics"] and recipe.get("coat") is None:
+        raise GameReviewError("unreal.coat_physics tunes the coat block's chains: add a coat block")
     if unreal["animation_source"] == "player" and (unreal["retarget_pose"] or unreal["gait_style"]):
         raise GameReviewError("unreal.retarget_pose and gait_style calibrate the Manny retargeter: "
                               "use animation_source manny")
@@ -758,15 +794,28 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
             "bound": str(out / "02-rig" / f"{name}_bound.blend"),
             "manny": str(out / "03-manny" / f"{name}_manny.blend"),
             "finish": str(out / "04-finish" / f"{name}_game.blend"),
+            "coated": str(out / "04-finish" / f"{name}_coated.blend"),
             "fbx": str(out / "05-export" / f"{name}_{version}.fbx"),
             "textures": str(out / "05-export" / "textures"),
             "unreal": str(out / "06-unreal"),
             "closeups": str(out / "07-closeups"),
         },
         "character_tier": tier,
+        "coat": coat,
         "notes": recipe.get("notes", ""),
     }
     return job
+
+
+def _coat_profile(repo_root: Path) -> Any:
+    """scripts/coat_profile.py, the coat block's one definition (Blender's Python reads it by path too)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("rac_coat_profile", Path(repo_root) / "scripts" / "coat_profile.py")
+    if spec is None or spec.loader is None:
+        raise GameReviewError("scripts/coat_profile.py is missing")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def shape_owner_name(name: str, keys: list[str]) -> str:

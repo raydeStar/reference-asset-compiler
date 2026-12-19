@@ -18,6 +18,8 @@
     03-manny    manny_axes.py                Manny's bone axes on the landmark rig, joints and mesh unmoved
     04-finish   game_review_finish.py        rigid head + chin-measured neck weights, under-hair scatter mask,
                                              neck-turn render
+    04b-coat    add_coat_chains.py           a recipe with a coat block: coat-tail bone chains, the skirt skinned to
+                                             them (the import gives them the game's coat physics)
     05-export   export_game_review.py        centimetre FBX (scale applied into the bones) + textures by slot
     06-unreal   game_review_import.py        headless import, materials and looks, Manny animations retargeted
     07-closeups game_review_play.py          in-game face (per look) and four body views, labelled sheet
@@ -204,7 +206,19 @@ $receipt.finish_sha256 = Hash $paths.finish
 Save-Receipt
 if ($Through -eq 'finish') { Write-Host "GAME_REVIEW_DONE through finish: $out"; return }
 
-Invoke-Logged -Step '05-export' -Exe $blenderPath -Arguments @('--background', '--python-exit-code', '1', $paths.finish,
+$exportFrom = $paths.finish
+if ($null -ne $job.coat) {        # after the finish, so a reused finish still gets its coat; never saved over it
+    $coatReceipt = Join-Path (Split-Path $paths.coated) "$($job.name).coat.json"
+    Invoke-Logged -Step '04b-coat' -Exe $blenderPath -Arguments @('--background', '--python-exit-code', '1', $paths.finish,
+        '--python', (Join-Path $repoRoot 'scripts\blender\add_coat_chains.py'), '--', '--profile', $jobPath,
+        '--receipt', $coatReceipt, '--save-blend', $paths.coated, '--no-export')
+    $receipt.coat = Read-Json $coatReceipt
+    $receipt.coated_blend = $paths.coated
+    $receipt.coated_sha256 = Hash $paths.coated
+    $exportFrom = $paths.coated
+    Save-Receipt
+}
+Invoke-Logged -Step '05-export' -Exe $blenderPath -Arguments @('--background', '--python-exit-code', '1', $exportFrom,
     '--python', (Join-Path $repoRoot 'scripts\blender\export_game_review.py'), '--', $jobPath)
 $receipt.fbx = $paths.fbx
 $receipt.fbx_sha256 = Hash $paths.fbx
