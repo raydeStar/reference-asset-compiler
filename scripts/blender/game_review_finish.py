@@ -8,7 +8,8 @@ blender -b <manny.blend> --python game_review_finish.py -- <job.json> <out.blend
    hung Remora's chin about a quarter on the spine, and it stepped whenever the idle tilted her head.
 2. Colour attribute 'ScatterMask' (R=G=B): 0 on skin within scatter_mask_m[0] of hair, 1 beyond scatter_mask_m[1].
    The skin material multiplies its subsurface opacity by it, so the hair's shadow edge does not glow red.
-3. The head and neck turned and tilted, rendered at the jaw: the chin must turn with the head, with no step.
+3. Ink outline shells take the weights and shape-key deltas of the surface they outline (nearest vertex not ink).
+4. The head and neck turned and tilted, rendered at the jaw: the chin must turn with the head, with no step.
 """
 import json
 import math
@@ -25,6 +26,9 @@ job = json.loads(Path(args[0]).read_text(encoding='utf-8'))
 out, pose_png = Path(args[1]), Path(args[2])
 sys.path.insert(0, str(Path(job['repo_root']) / 'src'))
 from reference_asset_compiler.game_review import blend_weights, head_chain, is_hair, material_kind, smoothstep  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ink_shells import follow_outlined  # noqa: E402
+from single_sided import cull_back_faces, single_sided  # noqa: E402
 
 rig = next(o for o in bpy.data.objects if o.type == 'ARMATURE')
 obj = next(o for o in bpy.data.objects if o.type == 'MESH')
@@ -146,6 +150,11 @@ if motion.get('enabled', True):
     sway_report = {'strand_vertices': int(len(strands)), 'moving_vertices': int(np.sum(weight > 0.05)),
                    'fully_free_vertices': int(np.sum(weight > 0.95)), 'sway_m': sway,
                    'lift_m': motion.get('lift_m', 0.025), 'shapes': list(shapes)}
+
+# ink shells follow what they outline (ink_shells.py): the chin-measured neck weights above moved the skin under the
+# shells and not the shells, which came through under the jaw as black blotches when the head turned.
+ink_ids = {i for i, name in enumerate(mats) if 'ink outline' in name.lower()}
+shell_report = follow_outlined(obj, ink_ids)
 out.parent.mkdir(parents=True, exist_ok=True)
 bpy.ops.wm.save_as_mainfile(filepath=str(out.resolve()))
 
@@ -159,6 +168,7 @@ report = {
     'hair_materials': sorted({m for m in mats if is_hair(m, job)}),
     'rigid_materials': sorted({m for m in mats if material_kind(m, job) == 'rigid'}),
     'hair_motion': sway_report,
+    'ink_shells': shell_report,
 }
 assert report['chin_carried_by'].get('head', 0) > 0.98, report['chin_carried_by']
 
@@ -180,6 +190,9 @@ scene.world = w
 w.color = (0.05, 0.05, 0.055)
 for o in [o for o in scene.objects if o.type in ('LIGHT', 'CAMERA')]:
     bpy.data.objects.remove(o)
+# Cycles draws both sides of a face; the game skips a single-sided back face, which is what makes an inward-wound ink
+# shell an outline. For this render only (the blend is saved above) the ink is clear where Cycles sees its back.
+cull_back_faces([me.materials[i] for i in ink_ids] + single_sided(me.materials))
 t = Vector((float(bones['head'][0]), float(bones['head'][1]) - 0.05, chin_z))
 for name, loc, e, s in (('Key', (-0.6, -1.2, 1.0), 40, 0.8), ('Fill', (0.9, -1.0, 0.1), 12, 1.0)):
     light = bpy.data.lights.new(name, 'AREA')
