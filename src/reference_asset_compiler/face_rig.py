@@ -853,6 +853,9 @@ def run(args: argparse.Namespace) -> dict:
 RELAY_PORT = 54777
 """UDP port on 127.0.0.1 where a game review's play session (-FaceLive) listens for the page's weights."""
 RELAY_MAX_BYTES = 16384
+# A refused request's body is read and dropped before the refusal, up to this much. Closing a socket with
+# unread bytes makes Windows reset the connection, and the browser then loses the refusal itself.
+REFUSED_DRAIN_BYTES = 1 << 20
 TONGUE_CROP = 448
 """Largest face crop side the page sends for tongue tracking: raw RGB, GLR's own input size."""
 TONGUE_OFF = ("Start rac face-live with --python <GNM interpreter> to read the tongue from the camera "
@@ -1015,11 +1018,18 @@ def _handler(glb, model, page, relay=None, tongue=None):
             own = "http://%s" % self.headers.get("Host", "")
             kind = self.headers.get("Content-Type", "").split(";")[0]
 
+            def refuse(code, message):
+                if 0 < length <= REFUSED_DRAIN_BYTES:
+                    self.rfile.read(length)
+                else:
+                    self.close_connection = True
+                self.send_error(code, message)
+
             if urlsplit(self.path).path == "/tongue":
                 header = _crop_header(self.headers.get("X-Face-Crop"))
                 if (not tongue or kind != "application/octet-stream" or header is None
                         or self.headers.get("Origin", own) != own or length != header["size"] ** 2 * 3):
-                    self.send_error(403, "Not a face page tongue crop")
+                    refuse(403, "Not a face page tongue crop")
                     return
                 reply = tongue.ask(header, self.rfile.read(length))
                 if reply is None:
@@ -1029,7 +1039,7 @@ def _handler(glb, model, page, relay=None, tongue=None):
                 return
             if (urlsplit(self.path).path != "/live" or not relay or kind != "application/json"
                     or self.headers.get("Origin", own) != own or not 0 < length <= RELAY_MAX_BYTES):
-                self.send_error(403, "Not a face page relay")
+                refuse(403, "Not a face page relay")
                 return
             body = self.rfile.read(length)
             try:

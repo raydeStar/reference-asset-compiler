@@ -389,6 +389,42 @@ def test_relay_passes_only_this_pages_json_to_the_game(tmp_path):
         game.close()
 
 
+def test_a_refused_post_is_read_to_its_end_before_the_refusal(tmp_path):
+    """Closing a socket with unread bytes resets the connection on Windows, and the browser then loses the refusal.
+    Every refused /live and /tongue post must be read to its end first."""
+    class Kept(BytesIO):
+        def close(self):            # the handler closes its files when it finishes; keep them readable here
+            pass
+
+    class Connection:
+        def __init__(self, raw):
+            self.incoming, self.outgoing = Kept(raw), Kept()
+
+        def makefile(self, mode, *args, **kwargs):
+            return self.incoming if "r" in mode else self.outgoing
+
+        def sendall(self, data):
+            self.outgoing.write(data)
+
+    class Server:
+        server_address = ("127.0.0.1", 5288)
+
+    body = json.dumps({"w": {"jaw_drop": 0.4}}).encode()
+    oversize = b"x" * (face_rig.RELAY_MAX_BYTES + 1)
+    cases = [("/live", "text/plain", "", body, 9),
+             ("/live", "application/json", "Origin: http://evil.example\r\n", body, 9),
+             ("/live", "application/json", "", oversize, 9),
+             ("/live", "application/json", "", body, None),
+             ("/tongue", "application/octet-stream", "", b"\0" * 48, 9)]
+    for path, kind, extra, payload, relay in cases:
+        raw = ("POST %s HTTP/1.1\r\nHost: 127.0.0.1:5288\r\nContent-Type: %s\r\n%sContent-Length: %d\r\n\r\n"
+               % (path, kind, extra, len(payload))).encode() + payload
+        connection = Connection(raw)
+        face_rig._handler(tmp_path / "rig.glb", tmp_path / "m.task", tmp_path, relay)(connection, ("127.0.0.1", 1), Server())
+        assert connection.outgoing.getvalue().startswith(b"HTTP/1.0 403"), (path, kind, extra)
+        assert connection.incoming.tell() == len(raw), (path, kind, extra, "left %d bytes unread" % (len(raw) - connection.incoming.tell()))
+
+
 FAKE_TONGUE_WORKER = """
 import json, sys
 mode = sys.argv[1]
