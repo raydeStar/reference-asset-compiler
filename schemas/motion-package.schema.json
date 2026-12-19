@@ -1,0 +1,656 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://reference-asset-compiler.dev/schemas/motion-package.schema.json",
+  "title": "Motion package manifest, framewright.motion-package/1",
+  "description": "The shape of motion-package.json. The consumer (src/reference_asset_compiler/motion_package.py) checks more than a schema can: no string may look like a local path, clip ids and names are unique, duration_s is (frames - 1) / fps, every event's frame and time_s agree with its exact rational time and lie inside the clip, contacts open on a contact_open event before they close on a contact_close event, name a three-bone limb of the rig and one of the clip's curves as their weight, an in_place clip's root travels at most 0.1 cm, every file exists inside the package with the stated size and sha256, and the skeleton, rest pose and curve files agree with the rig identity.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "package_id",
+    "created",
+    "producer",
+    "formats",
+    "rig",
+    "clips",
+    "receipts",
+    "license"
+  ],
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256",
+        "bytes"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "maxLength": 240,
+          "pattern": "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9_.-]{1,96}(/[A-Za-z0-9_.-]{1,96})*$"
+        },
+        "sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "fps": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "numerator",
+        "denominator"
+      ],
+      "properties": {
+        "numerator": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "denominator": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "time": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "numerator",
+        "denominator"
+      ],
+      "properties": {
+        "numerator": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "denominator": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "kind",
+        "time",
+        "frame",
+        "time_s"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$"
+        },
+        "kind": {
+          "enum": [
+            "gameplay",
+            "audio",
+            "fx",
+            "contact_open",
+            "contact_close"
+          ]
+        },
+        "time": {
+          "$ref": "#/$defs/time"
+        },
+        "frame": {
+          "type": "number",
+          "minimum": 0
+        },
+        "time_s": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "contact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "effector",
+        "anchor_id",
+        "opens_event",
+        "closes_event",
+        "opens_frame",
+        "closes_frame",
+        "chain",
+        "effector_offset_cm",
+        "anchor_cm",
+        "weight_curve"
+      ],
+      "properties": {
+        "effector": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$"
+        },
+        "anchor_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$"
+        },
+        "opens_event": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$"
+        },
+        "closes_event": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$"
+        },
+        "opens_frame": {
+          "type": "number",
+          "minimum": 0
+        },
+        "closes_frame": {
+          "type": "number",
+          "minimum": 0
+        },
+        "chain": {
+          "description": "Upper, lower and end bone of the effector limb, in skeleton names; each is the parent of the next.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.\\- ]{1,64}$"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "uniqueItems": true
+        },
+        "effector_offset_cm": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The contact point in the end bone, in centimetres, as the compiler's contact solve used it."
+        },
+        "anchor_cm": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Where the clip was authored to meet the anchor: actor (component) space at the first frame, UE-local centimetres, Z up."
+        },
+        "weight_curve": {
+          "description": "The clip curve weighting the contact solve: 0 free, 1 held.",
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+        }
+      }
+    },
+    "curve": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "path",
+        "sha256",
+        "bytes"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+        },
+        "path": {
+          "allOf": [
+            {
+              "type": "string",
+              "maxLength": 240,
+              "pattern": "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9_.-]{1,96}(/[A-Za-z0-9_.-]{1,96})*$"
+            },
+            {
+              "type": "string",
+              "pattern": "^curves/.*$"
+            }
+          ]
+        },
+        "sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "clip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "revision",
+        "frames",
+        "fps",
+        "duration_s",
+        "root_motion",
+        "root_travel_cm",
+        "files",
+        "events",
+        "contacts",
+        "curves"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "frames": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "fps": {
+          "$ref": "#/$defs/fps"
+        },
+        "duration_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "root_motion": {
+          "enum": [
+            "in_place",
+            "root_driven"
+          ]
+        },
+        "root_travel_cm": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "files": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "fbx",
+            "glb"
+          ],
+          "properties": {
+            "fbx": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "sha256",
+                "bytes"
+              ],
+              "properties": {
+                "path": {
+                  "allOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 240,
+                      "pattern": "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9_.-]{1,96}(/[A-Za-z0-9_.-]{1,96})*$"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^clips/.*\\.[Ff][Bb][Xx]$"
+                    }
+                  ]
+                },
+                "sha256": {
+                  "$ref": "#/$defs/digest"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "glb": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "sha256",
+                "bytes"
+              ],
+              "properties": {
+                "path": {
+                  "allOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 240,
+                      "pattern": "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9_.-]{1,96}(/[A-Za-z0-9_.-]{1,96})*$"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^clips/.*\\.[Gg][Ll][Bb]$"
+                    }
+                  ]
+                },
+                "sha256": {
+                  "$ref": "#/$defs/digest"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/event"
+          }
+        },
+        "contacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/contact"
+          }
+        },
+        "curves": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/curve"
+          }
+        }
+      }
+    }
+  },
+  "properties": {
+    "schema": {
+      "const": "framewright.motion-package/1"
+    },
+    "package_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+    },
+    "created": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+    },
+    "producer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "\\S"
+        }
+      }
+    },
+    "formats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fbx",
+        "glb"
+      ],
+      "properties": {
+        "fbx": {
+          "const": {
+            "length_unit": "cm",
+            "up_axis": "Z",
+            "space": "unreal"
+          }
+        },
+        "glb": {
+          "const": {
+            "length_unit": "m",
+            "up_axis": "Y",
+            "space": "gltf"
+          }
+        }
+      }
+    },
+    "rig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "skeleton_profile",
+        "bone_count",
+        "hierarchy_sha256",
+        "rest_pose_sha256",
+        "files"
+      ],
+      "properties": {
+        "skeleton_profile": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+        },
+        "bone_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "hierarchy_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "rest_pose_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "files": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "skeleton",
+            "rest_pose",
+            "fbx"
+          ],
+          "properties": {
+            "skeleton": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "sha256",
+                "bytes"
+              ],
+              "properties": {
+                "path": {
+                  "allOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 240,
+                      "pattern": "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9_.-]{1,96}(/[A-Za-z0-9_.-]{1,96})*$"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^rig/.*$"
+                    }
+                  ]
+                },
+                "sha256": {
+                  "$ref": "#/$defs/digest"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "rest_pose": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "sha256",
+                "bytes"
+              ],
+              "properties": {
+                "path": {
+                  "allOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 240,
+                      "pattern": "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9_.-]{1,96}(/[A-Za-z0-9_.-]{1,96})*$"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^rig/.*$"
+                    }
+                  ]
+                },
+                "sha256": {
+                  "$ref": "#/$defs/digest"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "fbx": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "sha256",
+                "bytes"
+              ],
+              "properties": {
+                "path": {
+                  "allOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 240,
+                      "pattern": "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9_.-]{1,96}(/[A-Za-z0-9_.-]{1,96})*$"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^rig/.*\\.[Ff][Bb][Xx]$"
+                    }
+                  ]
+                },
+                "sha256": {
+                  "$ref": "#/$defs/digest"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "clips": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/clip"
+      }
+    },
+    "receipts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "sha256",
+          "bytes"
+        ],
+        "properties": {
+          "path": {
+            "allOf": [
+              {
+                "type": "string",
+                "maxLength": 240,
+                "pattern": "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9_.-]{1,96}(/[A-Za-z0-9_.-]{1,96})*$"
+              },
+              {
+                "type": "string",
+                "pattern": "^receipts/.*$"
+              }
+            ]
+          },
+          "sha256": {
+            "$ref": "#/$defs/digest"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "license": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "evidence"
+      ],
+      "properties": {
+        "id": {
+          "enum": [
+            "CC0-1.0",
+            "CC-BY-4.0",
+            "CC-BY-SA-4.0"
+          ]
+        },
+        "evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "sha256",
+            "bytes"
+          ],
+          "properties": {
+            "path": {
+              "allOf": [
+                {
+                  "type": "string",
+                  "maxLength": 240,
+                  "pattern": "^(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9_.-]{1,96}(/[A-Za-z0-9_.-]{1,96})*$"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^license/.*$"
+                }
+              ]
+            },
+            "sha256": {
+              "$ref": "#/$defs/digest"
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -41,6 +41,28 @@ def bound_path(record, base):
     return path
 
 
+NATIVE_PRODUCER = 'scripts/blender/library_motion_trace.py native'
+
+
+def skeleton_source(recipe, packet, base):
+    """The GLB a native-route packet's skeleton was imported from, as the recipe binds it, or None.
+
+    The native route imports one licensed library GLB into Blender and keeps its rig
+    as the authority. That GLB, not Blender's re-derivation of it, is the skeleton a
+    consumer identifies, so an export of this packet restores its rest pose from it.
+    """
+    provenance = packet.get('provenance') or {}
+    library = provenance.get('library')
+    if provenance.get('producer') != NATIVE_PRODUCER or not isinstance(library, dict):
+        return None
+    for component in (recipe.get('provider') or {}).get('components') or []:
+        artifact = component.get('artifact') or {}
+        if component.get('role') == 'motion' and artifact.get('sha256') == library.get('sha256'):
+            path = bound_path(artifact, base)
+            return path if path.suffix.lower() == '.glb' else None
+    return None
+
+
 def load_recipe(path):
     path = Path(path).resolve()
     recipe = read_json(path)
@@ -296,6 +318,12 @@ def add_cli(subcommands):
     p.add_argument("--output", type=Path, required=True)
     p = commands.add_parser("summary")
     p.add_argument("reviews", nargs="+", type=Path)
+    p = commands.add_parser('trace-compare', help='Compare consumer motion traces with a reference trace')
+    p.add_argument('reference', type=Path)
+    p.add_argument('candidates', nargs='+', type=Path)
+    p.add_argument('--output', type=Path, required=True)
+    p.add_argument('--threshold-mm', type=float, default=1.0)
+    p.add_argument('--packet', type=Path, help='The UE-local packet whose bones the consumers should carry')
     p = commands.add_parser("skin-sweep", help="Measure splits and exposed back faces in render_skin_sweep.py output")
     p.add_argument("renders", type=Path)
     p.add_argument("--output", type=Path, required=True)
@@ -331,4 +359,15 @@ def dispatch(args):
                        args.tolerance_px, args.tolerance_ratio)
     if name == "package":
         return package(args.recipe, args.file, args.output)
+    if name == 'trace-compare':
+        from .motion_trace import compare_traces
+        bones = read_json(args.packet)['bones'] if args.packet else None
+        report = compare_traces(read_json(args.reference), [read_json(c) for c in args.candidates],
+                                args.threshold_mm, bones)
+        report['inputs'] = [binding(p) for p in (args.reference, *args.candidates)]
+        write_retained_json(Path(args.output), report)
+        return {'output': str(Path(args.output).resolve()),
+                'consumers': {k: {'within_threshold': v['within_threshold'],
+                                  'findings': [f['kind'] for f in v['findings']]}
+                              for k, v in report['consumers'].items()}}
     raise ValueError(f"unknown animation command: {name}")

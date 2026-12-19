@@ -144,6 +144,27 @@ one-shot action does not certify its end-to-start seam. Video files come from th
 reimported GLB, not an unexported control rig. The native `.blend` keeps editable
 actions. Synthetic packet roots become armature-object animation without changing
 the native bone hierarchy; verify destination root extraction before installation.
+A native `root` bone stays the FBX top bone: the armature object above it is
+exported as `Armature`, which Unreal drops instead of adding a motionless root
+bone. In Unreal 5.8.4 (Interchange, headless) this extracts all of the CC0 UAL1
+`Roll_RM` clip's 499.14 cm of travel, where none was extracted before. Unreal's
+reference pose is still not the authored rest when the clip FBX itself carries the
+mesh: Interchange reports the FBX bind poses invalid and rebinds the skin to the
+first take's time-zero pose. A motion package avoids this by shipping the rig as a
+rest-pose FBX with no animation and each clip as animation only onto it; Unreal's
+reference pose then matches the authored rest within 0.02 mm at every bone
+([MOTION_PACKAGE.md](MOTION_PACKAGE.md)).
+The armature object is keyed only when it stands in for a missing root bone; a
+skeleton with its own root bone never has its armature node animated, so a GLB
+consumer that binds clips to bones meets no channel on a non-bone. When the
+packet came from the native route (`library_motion_trace.py native`) and the
+recipe binds that library GLB, `export` passes it as `--rest-source`: the
+exported GLB gets the library's joint rest values and inverse bind matrices back
+exactly (`src/reference_asset_compiler/glb_rest_pose.py`), after a check that the
+two skins name the same joints with the same parents and differ only by float
+drift (at most 1e-5, or 1e-4 for an inverse bind matrix). A real skeleton change
+is refused and the file left alone. The receipt records `glb_rest_pose`,
+`armature_object_keyed` and `glb_animated_non_joints`.
 
 An independent fresh-source bake can be invoked with `bake-library`, the inspected
 recipe, `--blender`, `--output`, and optional `--clips`. This replays the current
@@ -165,6 +186,34 @@ not merely the requested cap. The existing probe covers input-driven idle,
 walk, jog, sprint-speed and stops; its sprint phase is not a Shift-key test.
 This is editor game mode, not cooked runtime. Neither command saves game assets.
 Keep output paths space-free for Unreal's `ExecCmds` launcher.
+
+## Consumer traces after reload
+
+`scripts/anim/consumer_baseline.py` follows one cleared library clip set through
+every consumer and compares what each one shows after reopening it. It binds the
+library GLB as the native authority (`scripts/blender/library_motion_trace.py
+native`), exports through the existing `inspect` and `export` route, traces the
+reopened GLB and FBX in Blender, imports the FBX into an isolated Unreal sandbox
+and traces it again from a fresh, headless Unreal process
+(`scripts/ue5/trace_reloaded_clips.py`, `-nullrhi`: no rendering and no cook).
+`sandbox --output <dir>` makes the content-only project; the Unreal steps refuse
+any project without its `rac-sandbox.json` marker.
+
+A trace (`reference-asset-compiler.motion-trace.v1`) holds the root and six
+landmark joints in UE-local centimetres at every source frame and at 30, 60 and
+120 Hz, the root's heading change, the rest landmarks and the events the file
+actually carries. Reopened GLB and FBX files carry no events; a trace says so
+instead of borrowing the declared ones. `rac animation trace-compare REF CANDIDATE...
+--output comparison.json [--packet clips.json]` reports, per consumer, clip and
+rate, the first sample beyond 1 mm with its landmark and time, plus what a pose
+trace cannot show: renamed or extra bones, a rest pose that is not the bind pose,
+moved, missing or requantized events and root travel the engine left in the pose.
+
+The driver also replays the traced events and root travel through a labelled
+fixed-tick simulation: event ticks at 30/60/120 Hz with cancellations before,
+during and after a contact (released exactly once), and an actor turn during a
+root-motion clip. These are simulations, not engine notify dispatch or a playable
+build; they say where a gameplay test should look, not that one passed.
 
 ## Acceptance and known gaps
 

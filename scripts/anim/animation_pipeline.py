@@ -18,7 +18,8 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'src'))
-from reference_asset_compiler.animation_workflow import SCHEMA, binding, bound_path, load_recipe  # noqa: E402
+from reference_asset_compiler.animation_workflow import (  # noqa: E402
+    SCHEMA, binding, bound_path, load_recipe, skeleton_source)
 from reference_asset_compiler.io import read_json, write_retained_json  # noqa: E402
 from reference_asset_compiler.animation_motion import world_matrices, transforms  # noqa: E402
 
@@ -109,6 +110,9 @@ def run_adapter(args):
                    '--source', str(source), '--packet', str(packet_path), '--out', str(out), '--mode', mode]
         if args.clips:
             command += ['--clips', args.clips]
+        rest_source = skeleton_source(recipe, read_json(packet_path), base)
+        if mode == 'export' and rest_source is not None:
+            command += ['--rest-source', str(rest_source)]
         if args.render_views:
             command += ['--render-views']
         if args.motion_fps:
