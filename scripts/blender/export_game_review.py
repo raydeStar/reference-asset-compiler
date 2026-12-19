@@ -21,6 +21,9 @@ import bpy
 import numpy as np
 
 job = json.loads(Path(sys.argv[sys.argv.index('--') + 1]).read_text(encoding='utf-8'))
+sys.path.insert(0, str(Path(job['repo_root']) / 'src'))
+from reference_asset_compiler.game_review import shape_owner_name  # noqa: E402
+
 fbx, tex = Path(job['paths']['fbx']), Path(job['paths']['textures'])
 fbx.parent.mkdir(parents=True, exist_ok=True)
 tex.mkdir(parents=True, exist_ok=True)
@@ -80,6 +83,16 @@ if job.get('face_rig'):      # a rac face-rig head: the game's names, and the mo
                    'mouth_colour': carry_mouth_colour(
                        head, job['face_rig']['teeth_materials'] + job['face_rig'].get('tongue_materials', []))}
     Path(str(fbx) + '.face.json').write_text(json.dumps(face_report, indent=1), encoding='utf-8')
+# Unreal strips the blend shape's name (the mesh data's) from the front of every morph that starts with it
+shape_owners = {}
+for o in bpy.data.objects:
+    if o.type == 'MESH' and o.data.shape_keys:
+        owner = shape_owner_name(o.data.name, [k.name for k in o.data.shape_keys.key_blocks[1:]])
+        if owner != o.data.name:
+            shape_owners[o.data.name] = owner
+            o.data.name = owner
+Path(str(fbx) + '.shapes.json').write_text(json.dumps({'renamed_shape_owners': shape_owners}, indent=1),
+                                           encoding='utf-8')
 bpy.ops.object.select_all(action='DESELECT')
 for o in bpy.data.objects:
     if o.type in ('ARMATURE', 'MESH'):

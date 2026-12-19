@@ -762,6 +762,20 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
     return job
 
 
+def shape_owner_name(name: str, keys: list[str]) -> str:
+    """A name for a mesh's shape keys (Blender's FBX export names the blend shape after the mesh data) that no key's
+    name starts with. Unreal's FBX import strips the blend shape's name from the front of any channel that starts with
+    it, ignoring case (a Maya convention): Ennix's mesh was named "Ennix", so "Ennix signature smirk" arrived as
+    "signature smirk" and the game's face component never found its smirk (attempts 04-11, 2026-12-18/19)."""
+    def clashes(candidate: str) -> bool:
+        return any(key.lower().startswith(candidate.lower()) for key in keys)
+    candidate, n = name, 0
+    while clashes(candidate):
+        n += 1
+        candidate = f"{name}_shapes" + (str(n) if n > 1 else "")
+    return candidate
+
+
 def same_rig_inputs(job: dict[str, Any], earlier: dict[str, Any]) -> list[str]:
     """What differs between two jobs in anything steps 01-04 read (empty: the earlier game blend can be reused)."""
     keys = ("source_sha256", "skin_materials", "hair_materials", "rigid_head_materials", "bake_morphs", "bind", "hand_fit",

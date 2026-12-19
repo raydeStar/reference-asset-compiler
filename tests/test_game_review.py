@@ -233,6 +233,20 @@ def test_limb_enclosure_is_a_default_of_voxel_heat_and_can_be_turned_off(tmp_pat
     assert gr.same_rig_inputs(job, before_the_setting) == ["bind"]  # an older rig is not reused for it
     rig = gr.resolve(recipe(tmp_path, bind={"method": "rig"}), tmp_path / "c", ROOT)
     assert "limb_enclosure_cm" not in rig["bind"]                    # the rig's own weights are left as they are
+
+
+def test_no_morph_starts_with_the_name_unreal_strips():
+    """Unreal's FBX import strips the blend shape's (the mesh data's) name from the front of a morph that starts with
+    it, ignoring case: Ennix's mesh "Ennix" turned "Ennix signature smirk" into "signature smirk"."""
+    keys = ["Blink", "Speak", "Ennix signature smirk", "jaw_drop"]
+    owner = gr.shape_owner_name("Ennix", keys)
+    assert owner != "Ennix" and not any(k.lower().startswith(owner.lower()) for k in keys)
+    assert gr.shape_owner_name("ennix", keys) != "ennix"                       # Unreal ignores case
+    assert gr.shape_owner_name("Ennix", ["Ennix_shapes smile", "Ennix x"]) == "Ennix_shapes2"
+    assert gr.shape_owner_name("Remora", ["Blink", "Speak"]) == "Remora"       # nothing to change
+    assert gr.shape_owner_name("Ennix", []) == "Ennix"
+
+
 def test_teeth_and_closed_lids(tmp_path):
     job = gr.resolve(recipe(tmp_path), tmp_path / "a", ROOT)
     assert job["teeth_look"] == {"albedo": 1.6, "roughness": 0.35, "specular": 0.45}     # the game's own Remora teeth
