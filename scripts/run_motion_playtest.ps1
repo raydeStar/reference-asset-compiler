@@ -7,8 +7,12 @@
   time, windowed with rendering on. Each run plays every scenario once at
   -RACPlaytestHz and quits; the playtest holds the engine's fixed frame rate
   (UEngine::bUseFixedFrameRate) so every frame is exactly one tick of 1/Hz.
-  Each run records an Unreal Insights trace (-trace=cpu,gpu,frame,bookmark,log),
-  a CSV profile, the game log, one JSON trace per scenario and run.json; this
+  Each run records a CSV profile, the game log, one JSON trace per scenario and
+  run.json, and with -Insights an Unreal Insights trace
+  (-trace=cpu,gpu,frame,bookmark,log -tracefile=). Insights is off by default:
+  with it, the 5.8.4 cooked game ends its otherwise clean shutdown with exit
+  code 777003 (the crash-reporting thread terminating the process), so a run
+  that records it cannot also prove a clean exit. This script adds
   script adds runner.json with the exit code, wall time, nvidia-smi snapshots
   and a crash check (boot time and BlueScreen reports, workstation_guard.ps1)
   before and after the launch. A run that outlives -TimeoutSeconds is stopped
@@ -44,6 +48,8 @@ param(
     [ValidateRange(0, 600)][int] $GpuWaitMinutes = 45,
     # Process names this never launches beside, as well as the game's own.
     [string[]] $UnrealProcesses = @('UnrealEditor*', 'UnrealGame*', 'UnrealBuildTool', 'ShaderCompileWorker'),
+    # Also record an Unreal Insights trace (see the description for what it costs).
+    [switch] $Insights,
     [int] $ResX = 1280,
     [int] $ResY = 720,
     [string] $CompilerPython
@@ -134,8 +140,8 @@ foreach ($hz in $Rates) {
     $trace = Join-Path $folder "insights-${hz}hz.utrace"
     $log = Join-Path $folder 'game.log'
     $arguments = @('-windowed', "-ResX=$ResX", "-ResY=$ResY", '-nosplash', '-nosound', '-unattended',
-        "-RACPlaytestHz=$hz", "`"-RACPlaytestOut=$folder`"", '-RACPlaytestQuit',
-        '-trace=cpu,gpu,frame,bookmark,log', "`"-tracefile=$trace`"", "`"-abslog=$log`"")
+        "-RACPlaytestHz=$hz", "`"-RACPlaytestOut=$folder`"", '-RACPlaytestQuit', "`"-abslog=$log`"")
+    if ($Insights) { $arguments += @('-trace=cpu,gpu,frame,bookmark,log', "`"-tracefile=$trace`"") }
     if ($Clip) { $arguments += "-RACPlaytestClip=$Clip" }
     if ($Revision -gt 0) { $arguments += "-RACPlaytestRevision=$Revision" }
     Write-Host "MOTION_PLAYTEST_LAUNCH ${hz}Hz gpu=$($before.gpu.utilization_percent)% $($before.gpu.memory_used_mib) MiB"
@@ -164,7 +170,8 @@ foreach ($hz in $Rates) {
         exit_code = $exitCode
         timed_out = $timedOut
         wall_seconds = [math]::Round($wall, 3)
-        insights_trace = (Split-Path -Leaf $trace)
+        insights_requested = [bool]$Insights
+        insights_trace = $(if ($Insights) { Split-Path -Leaf $trace } else { $null })
         insights_trace_bytes = $traceBytes
         log = (Split-Path -Leaf $log)
         crash_check = $check

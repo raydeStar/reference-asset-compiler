@@ -318,12 +318,13 @@ def check_rate(folder: Path, hz: int, packages: list[Path], identities: list[dic
     report = trace_check.check(traces_dir, packages) if traces else {'playbacks': 0, 'mismatches': 0, 'results': []}
     by_trace = {r['trace']: r for r in report['results']}
     if runner:
-        summary['runner'] = {k: runner.get(k) for k in ('exit_code', 'timed_out', 'wall_seconds', 'pid', 'insights_trace',
-                                                         'insights_trace_bytes', 'log', 'crash_check', 'nvidia_smi_before',
-                                                         'nvidia_smi_after')}
+        summary['runner'] = {k: runner.get(k) for k in ('exit_code', 'timed_out', 'wall_seconds', 'pid', 'insights_requested',
+                                                         'insights_trace', 'insights_trace_bytes', 'log', 'crash_check',
+                                                         'nvidia_smi_before', 'nvidia_smi_after')}
         if runner.get('exit_code') != 0 or runner.get('timed_out'):
             problems.append(f'the game exited {runner.get("exit_code")} (timed out: {runner.get("timed_out")})')
-        if not runner.get('insights_trace_bytes'):
+        # Runs before -Insights was optional always asked for one.
+        if runner.get('insights_requested', True) and not runner.get('insights_trace_bytes'):
             problems.append('no Unreal Insights trace was written')
         if (runner.get('crash_check') or {}).get('clean') is not True:
             problems.append('the crash check around the launch was not clean')

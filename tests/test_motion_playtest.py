@@ -414,16 +414,19 @@ STAND_IN_GAME = r'''import shutil, sys
 from pathlib import Path
 args = dict(a.lstrip('-').split('=', 1) for a in sys.argv[1:] if '=' in a)
 flags = {a.lstrip('-') for a in sys.argv[1:] if '=' not in a}
-assert 'RACPlaytestQuit' in flags and 'windowed' in flags and args['trace'] == 'cpu,gpu,frame,bookmark,log', sys.argv
+assert 'RACPlaytestQuit' in flags and 'windowed' in flags, sys.argv
+assert ('trace' in args) == ('tracefile' in args) and args.get('trace', 'cpu,gpu,frame,bookmark,log') == 'cpu,gpu,frame,bookmark,log'
 source = Path(__file__).parent / 'recorded' / (args['RACPlaytestHz'] + 'hz')
 shutil.copytree(source, args['RACPlaytestOut'], dirs_exist_ok=True)
-Path(args['tracefile']).write_bytes(b'utrace stand-in')
+if 'tracefile' in args:
+    Path(args['tracefile']).write_bytes(b'utrace stand-in')
 Path(args['abslog']).write_text('stand-in log', encoding='utf-8')
 '''
 
 
 @pytest.mark.skipif(not (shutil.which('powershell') and Path('C:/Windows').exists()), reason='Windows PowerShell')
-def test_the_runner_launches_once_per_rate_with_a_crash_check_and_writes_the_receipt(tmp_path):
+@pytest.mark.parametrize('insights', [False, True])
+def test_the_runner_launches_once_per_rate_with_a_crash_check_and_writes_the_receipt(tmp_path, insights):
     import subprocess
     import sys
     package_root = tmp_path / 'package'
@@ -447,7 +450,8 @@ def test_the_runner_launches_once_per_rate_with_a_crash_check_and_writes_the_rec
             ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'scripts/run_motion_playtest.ps1'),
              '-Archive', str(archive), '-Output', str(output), '-Package', str(package_root), '-PauseSeconds', '0',
              '-TimeoutSeconds', '30', '-GpuBusyPercent', '100', '-GpuSamples', '1', '-GpuSampleSeconds', '0',
-             '-UnrealProcesses', 'rac-test-no-such-process', '-CompilerPython', sys.executable],
+             '-UnrealProcesses', 'rac-test-no-such-process', '-CompilerPython', sys.executable]
+            + (['-Insights'] if insights else []),
             capture_output=True, text=True, timeout=240)
     result = run()
     assert result.returncode == 0, result.stdout + result.stderr
@@ -456,7 +460,9 @@ def test_the_runner_launches_once_per_rate_with_a_crash_check_and_writes_the_rec
     for rate in receipt['rates']:
         runner = json.loads((output / f'{rate["tick_hz"]}hz' / 'runner.json').read_text(encoding='utf-8-sig'))
         assert runner['exit_code'] == 0 and runner['timed_out'] is False and runner['crash_check']['clean'] is True
-        assert runner['insights_trace_bytes'] == len(b'utrace stand-in')
+        assert runner['insights_requested'] is insights
+        assert runner['insights_trace_bytes'] == (len(b'utrace stand-in') if insights else 0)
+        assert any(a.startswith('-trace=') for a in runner['arguments']) is insights
         assert f'-RACPlaytestHz={rate["tick_hz"]}' in runner['arguments']
         assert runner['gpu_gate']['clear'] is True and len(runner['gpu_gate']['rounds']) == 1
         assert runner['gpu_gate']['rounds'][0]['other_unreal'] == []

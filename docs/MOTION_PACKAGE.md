@@ -305,8 +305,12 @@ the newest revision with a contact), `-RACPlaytestScenarios=<a,b>`,
    built from stale code. It does not launch the game.
 5. `scripts/run_motion_playtest.ps1 -Archive <archive> -Output <fresh folder> -Package
    <zip>, <zip>` launches the game once per rate (30, 60, 120 Hz), one at a time,
-   windowed, with an Unreal Insights trace (`-trace=cpu,gpu,frame,bookmark,log
-   -tracefile=`), the CSV profile and the game log. Before each launch it samples
+   windowed, with the CSV profile and the game log, and with `-Insights` an Unreal
+   Insights trace (`-trace=cpu,gpu,frame,bookmark,log -tracefile=`). Insights is off by
+   default because with it the 5.8.4 cooked game ends an otherwise clean shutdown with
+   exit code 777003 (Unreal's crash-reporting thread terminating the process, after the
+   log has closed); without it the same game exits 0, so a run with the trace cannot
+   also show a clean exit. Before each launch it samples
    `nvidia-smi` (`-GpuSamples`, default 3 over 30 s) and does not launch while other
    work keeps the GPU above `-GpuBusyPercent` (default 30) on average: it waits and
    samples again, and after `-GpuWaitMinutes` (default 45) stops with the remaining
