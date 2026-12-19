@@ -49,6 +49,15 @@ with their blend-out, montage crossover, and events firing once.
 See [MOTION_PACKAGE.md](MOTION_PACKAGE.md). These prove numbers, not how the
 motion looks.
 
+The cooked playtest (`RACMotionPlaytest`) is the runtime check: a Development Win64
+cook with rendering on, run unattended at a fixed 30, 60 and 120 Hz
+(`scripts/run_motion_playtest.ps1`) with an Unreal Insights trace, a CSV profile and
+a crash check around each launch. Its receipt (`scripts/ue5/motion_playtest.py`)
+requires every frame to advance exactly one tick, the rate to be held in real time,
+every event, release and exit on the firing rule's tick, and the clip played to be
+the package's. It reports frame and GPU time. The look is judged by a person
+(`scripts/play_motion_playtest.ps1`); the receipt leaves that verdict empty.
+
 ## Playable gallery and retargeted idles
 
 `work/ue5-validate` is a disposable UE 5.8 project. To make the gallery

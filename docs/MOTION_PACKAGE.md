@@ -188,7 +188,7 @@ repeats the rig and clip checks against the staged package.
 
 ## The RACMotion plugin
 
-`integrations/unreal/RACMotion` has two modules.
+`integrations/unreal/RACMotion` has three modules.
 
 **RACMotionRuntime** is what a game would use:
 
@@ -225,6 +225,92 @@ the same release and the same exit. It also reports the ticks the engine's own
 float-time notifies fired on, without requiring them, since they are what the rule
 replaces.
 
+**RACMotionPlaytest** (runtime) is the cooked playtest: a game mode that spawns no
+pawn and `ARACMotionPlaytestDirector`, which plays one imported clip on
+`ARACMotionCharacter` through the performer, with a knob on the anchor (the prop the
+contact holds), a stand-in door on the anchor's surface from the package's interaction
+receipt, two cameras and an on-screen account of each scenario. It holds the clip's
+first frame as the stance between scenarios, since a package carries no idle.
+
+## Cooked playtest
+
+The headless tests prove the rule with no renderer. The playtest plays the same clip
+in a cooked Development Win64 game with rendering on, at a fixed tick, so the timing
+can be measured where a game runs and a person can watch it.
+
+**Scenarios.** Each one is one playback, chosen from the clip's own events:
+
+| Scenario | What it does |
+| --- | --- |
+| `performance` | The clip as authored, start to end. |
+| `move` | The controller pushes the capsule back at 40 cm/s while the clip plays. |
+| `warp` | A warp target 50 cm away is requested (an in-place clip refuses it and plays where it stands). |
+| `cancel-before-grip`, `cancel-during-contact`, `cancel-on-<event>-tick`, `cancel-after-release` | A cancellation before the contact opens, while it is held, on the very tick an event inside the contact is due, and after it closes. |
+| `interrupt-during-contact` | Another montage takes the slot while the contact is held. |
+
+A clip without a contact gets an early and a midway cancellation and a midway
+interruption instead.
+
+**Fixed rate.** The director sets `UEngine::bUseFixedFrameRate` with
+`FixedFrameRate` = `-RACPlaytestHz` (and `r.VSync 0`). Unreal then advances game time
+by exactly 1/Hz every frame and waits so frames come at that rate in real time
+(`UEngine::UpdateTimeAndHandleMaxTickRate`); a slow frame lets game time fall behind
+the clock rather than stretching the tick. `-UseFixedTimeStep -FPS=` was not used
+because it runs unpaced, as fast as it can; `t.MaxFPS` alone paces frames but keeps a
+variable step. The director ticks after the performer and issues each command (start,
+cancel, interruption, movement) for the performer's next tick, as the headless tests
+do between world ticks.
+
+**What it writes**, to `-RACPlaytestOut=<dir>` with `-RACPlaytestQuit` (one pass, then
+exit): one trace per scenario in `traces/` (`reference-asset-compiler.ue-motion-trace.v1`,
+test `RAC.Playtest.*`, the shape `motion_trace_check.py` replays, plus every frame's
+game time, step, real frame time, game/render/RHI thread and GPU time, capsule, root
+bone, hand, knob, contact, prop and IK state); `run.json` (engine, build, RHI, GPU,
+timing settings, the clip's id, revision, package id and content hash); and a CSV
+profile. Other switches: `-RACPlaytestClip=<id>`, `-RACPlaytestRevision=<n>` (default:
+the newest revision with a contact), `-RACPlaytestScenarios=<a,b>`,
+`-RACPlaytestCamera=<0|1>`.
+
+**Steps**, in a fresh marked sandbox:
+
+1. `py -3.12 scripts/ue5/motion_sandbox.py <sandbox> --playtest`, then `Build.bat
+   <Project>Editor Win64 Development -Project=<uproject> -WaitMutex`. `--playtest` makes
+   the game start on `/Game/RACMotionPlaytest/Playtest` with the playtest game mode,
+   cooks that map, and leaves the mouse free.
+2. Import the package as above (`import` per package, then `verify` in a fresh process).
+3. `UnrealEditor-Cmd.exe <uproject> -ExecutePythonScript=scripts/ue5/motion_playtest_map.py
+   -nullrhi -unattended -nosplash` with `RAC_MOTION_OUTPUT=<map receipt>` builds the map
+   once: floor, movable light, and the director naming the registry's rig, every imported
+   clip revision and the anchor surface normal. It needs the editor's world, so not
+   `-run=pythonscript` (a commandlet places nothing). A failed run removes the map it made.
+4. `scripts/cook_motion_playtest.ps1 -Project <uproject> -MapReceipt <map receipt>
+   -Archive <fresh folder>` runs BuildCookRun (Development, Win64, staged, pak) and
+   writes `<archive>.cook.json` naming the game executable. It does not launch it.
+5. `scripts/run_motion_playtest.ps1 -Archive <archive> -Output <fresh folder> -Package
+   <zip>, <zip>` launches the game once per rate (30, 60, 120 Hz), one at a time,
+   windowed, with an Unreal Insights trace (`-trace=cpu,gpu,frame,bookmark,log
+   -tracefile=`), the CSV profile and the game log. Before each launch it samples
+   `nvidia-smi` (`-GpuSamples`, default 3 over 30 s) and does not launch while other
+   work keeps the GPU above `-GpuBusyPercent` (default 30) on average: it waits and
+   samples again, and after `-GpuWaitMinutes` (default 45) stops with the remaining
+   rates unrun. Around each launch it records an `nvidia-smi` snapshot and a crash
+   check (`scripts/workstation_guard.ps1`: boot time and Windows Error Reporting
+   BlueScreen reports); a changed boot or a new report stops it, and nothing is
+   launched again. A run past its timeout is stopped by its
+   own process id. Then `scripts/ue5/motion_playtest.py receipt` replays every trace
+   with the rule and writes `receipt.json`: per rate, whether every frame advanced
+   exactly 1/Hz, the achieved rate, frame-time, GPU and thread p50/p95/max, whether
+   the events fired on the rule's ticks, every exit with its cause and tick against the
+   rule's, the prop and IK let go on the exit, in-place drift, the controller's travel,
+   the warp refusal, and the package id, archive and manifest hashes and clip content
+   hash played.
+6. `scripts/play_motion_playtest.ps1 -Archive <archive> -Receipt <receipt>` opens the
+   game for a person at 60 Hz (`-Rate` to change), scenarios looping, and says what to
+   look at. `C` changes camera, `Space` pauses, `Esc` quits.
+
+The receipt's `human_verdict` is always null. Whether the motion looks right is the
+artist's verdict, given after watching; no tool records it.
+
 ## Limits
 
 - One engine (Unreal 5.8) and one rig profile have been exercised.
@@ -235,5 +321,15 @@ replaces.
   moves by up to the contact displacement on that tick while the body blends out.
   The IK is two-bone with no stretch: a contact the arm cannot reach is held at
   the reach limit.
-- The cooked game is never launched by these tools. A cook is checked by its log
-  and by `Metadata/ReferencedSet.txt`.
+- The cooked game is launched only by the playtest tools:
+  `run_motion_playtest.ps1` for the measured runs and `play_motion_playtest.ps1` for a
+  person. The playtest measures timing and mechanics with rendering on; it does not
+  judge how the motion looks. Other cooks are still checked by their log and by
+  `Metadata/ReferencedSet.txt`.
+- The playtest's anchor sits where the clip was authored to meet it, so it plays the
+  contact as solved and does not displace the anchor; the hand IK under a displaced
+  anchor is covered by `RAC.Motion.Contact` only. Its door is a stand-in slab on the
+  anchor's surface, without collision.
+- A rate is held only if the machine keeps up: other GPU work on the workstation shows
+  up as frame time, and a run that falls behind is reported as not held, never
+  stretched.
