@@ -9,6 +9,11 @@ same tick by the same cause, and ended or stopped on the same tick. The ticks on
 the engine's own float-time notifies fired are compared too, and reported, never
 required: they are the behaviour the rule replaces.
 
+The cooked playtest (RACMotionPlaytest, scripts/ue5/motion_playtest.py) writes traces of
+the same shape whose test is RAC.Playtest.*; they name their clip, and a stopped one gives
+its stop time as an exact fraction (``at``) beside ``at_s``. Files of another schema are
+skipped.
+
   py -3.12 scripts/ue5/motion_trace_check.py <traces folder> <package> [<package> ...] --output <json>
 """
 from __future__ import annotations
@@ -22,8 +27,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'src'))
 from reference_asset_compiler import motion_package as mp  # noqa: E402
 
+TRACE_SCHEMA = 'reference-asset-compiler.ue-motion-trace.v1'
 CLIP_OF_TEST = {'RAC.Motion.RootDriven': 'roll-rm', 'RAC.Motion.Warp': 'roll-rm', 'RAC.Motion.Contact': 'interact',
                 'RAC.Motion.Exit': 'interact'}
+PLAYTEST = 'RAC.Playtest.'
 
 
 def clips_by_revision(packages: list[Path]) -> dict[tuple[str, int], dict]:
@@ -71,7 +78,19 @@ def check_playback(clip: dict, hz: int, playback: dict, cancel_at: Fraction | No
                        'rule_tick': rule - start, 'engine_ticks': [t - start for t in ticks],
                        'engine_late_by': [t - rule for t in ticks]})
     return {'start_tick': start, 'matches_rule': not problems, 'problems': problems, 'fired': fired,
-            'released': released, 'exits': exits, 'engine_notifies': engine}
+            'released': released, 'exits': exits, 'engine_notifies': engine, 'rule_fired': expected['fired'],
+            'rule_exit': want_exit}
+
+
+def stop_of(trace: dict) -> tuple[Fraction | None, str | None]:
+    """The time and cause a trace's playback was stopped by, if it was: the exact ``at`` fraction
+    when the trace gives one, else ``at_s``."""
+    if 'by' not in trace:
+        return None, None
+    at = trace.get('at')
+    if isinstance(at, dict):
+        return Fraction(int(at['numerator']), int(at['denominator'])), trace['by']
+    return Fraction(str(trace['at_s'])), trace['by']
 
 
 def check(traces: Path, packages: list[Path]) -> dict:
@@ -79,14 +98,19 @@ def check(traces: Path, packages: list[Path]) -> dict:
     results, failures = [], 0
     for path in sorted(traces.glob('*.json')):
         trace = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(trace, dict) or trace.get('schema') != TRACE_SCHEMA:
+            continue
         hz = int(trace['tick_hz'])
         test = trace['test']
         if test == 'RAC.Motion.Repeat':
             plays = [(p, p['clip'], None, None) for p in trace['playbacks']]
+        elif test.startswith(PLAYTEST):
+            cancel, stop = stop_of(trace)
+            plays = [(trace['playback'], trace['clip'], cancel, stop)]
         elif test in CLIP_OF_TEST:
             cancel = stop = None
             if test == 'RAC.Motion.Exit':
-                cancel, stop = Fraction(str(trace['at_s'])), trace['by']
+                cancel, stop = stop_of(trace)
             plays = [(trace['playback'], CLIP_OF_TEST[test], cancel, stop)]
             if 'base_playback' in trace:
                 plays.append((trace['base_playback'], CLIP_OF_TEST[test], None, None))
