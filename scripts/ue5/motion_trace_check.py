@@ -45,19 +45,44 @@ def revision_of(trace: dict, clip_id: str) -> int:
     return int(trace['clips'][clip_id].split()[0].lstrip('r'))
 
 
-def check_playback(clip: dict, hz: int, playback: dict, cancel_at: Fraction | None, stop_cause: str | None) -> dict:
+def event_names(clip: dict, fold_case: bool):
+    """How an engine's event names map to the package's, and the declared names it cannot tell apart.
+
+    A cooked Unreal build does not keep an FName's case (WITH_CASE_PRESERVING_NAME is editor-only):
+    'release' reads back as whatever case the name table met first, 'Release' for one. With
+    ``fold_case`` a name is matched to the one package event it equals ignoring case; a package that
+    declares two events equal ignoring case cannot be matched that way and is reported.
+    """
+    if not fold_case:
+        return (lambda name: name), []
+    folded = {}
+    for event in clip['events']:
+        folded.setdefault(event['name'].casefold(), set()).add(event['name'])
+    ambiguous = sorted(name for names in folded.values() if len(names) > 1 for name in names)
+
+    def canon(name):
+        names = folded.get(name.casefold(), ())
+        return next(iter(names)) if len(names) == 1 else name
+    return canon, ambiguous
+
+
+def check_playback(clip: dict, hz: int, playback: dict, cancel_at: Fraction | None, stop_cause: str | None,
+                   fold_case: bool = False) -> dict:
     duration = Fraction(clip['frames'] - 1) / Fraction(clip['fps']['numerator'], clip['fps']['denominator'])
     contact = (clip['contacts'][0]['opens_event'], clip['contacts'][0]['closes_event']) if clip['contacts'] else None
     start = int(playback['start_tick'])
     expected = mp.dispatch(clip['events'], hz, duration, start, cancel_at, contact)
-    fired = [{'name': e['name'], 'tick': int(e['tick'])} for e in playback['fired']]
-    released = [{'by': r['by'].removeprefix('event:'), 'tick': int(r['tick'])} for r in playback['contact_released']]
+    canon, ambiguous = event_names(clip, fold_case)
+    fired = [{'name': canon(e['name']), 'tick': int(e['tick'])} for e in playback['fired']]
+    released = [{'by': canon(r['by'].removeprefix('event:')), 'tick': int(r['tick'])} for r in playback['contact_released']]
     want_released = [dict(r, by=stop_cause if r['by'] == 'cancel' and stop_cause else r['by'])
                      for r in expected['contact_released']]
     exits = [{'by': e['by'], 'tick': int(e['tick'])} for e in playback['exits']]
     want_exit = ({'by': stop_cause, 'tick': expected['cancel_tick']} if expected['cancel_tick'] is not None
                  else {'by': 'end', 'tick': expected['end_tick']})
     problems = []
+    if ambiguous:
+        problems.append(f'the package declares events a cooked build cannot tell apart: {ambiguous}')
     if fired != expected['fired']:
         problems.append(f'fired {fired} where the rule fires {expected["fired"]}')
     if released != want_released:
@@ -69,7 +94,7 @@ def check_playback(clip: dict, hz: int, playback: dict, cancel_at: Fraction | No
     times = {e['name']: mp.event_time(e) for e in clip['events']}
     native = {}
     for item in playback.get('engine_notifies', []):
-        native.setdefault(item['name'], []).append(int(item['tick']))
+        native.setdefault(canon(item['name']), []).append(int(item['tick']))
     engine = []
     for event in clip['events']:
         rule = mp.fire_tick(times[event['name']], hz, start)
@@ -79,7 +104,7 @@ def check_playback(clip: dict, hz: int, playback: dict, cancel_at: Fraction | No
                        'engine_late_by': [t - rule for t in ticks]})
     return {'start_tick': start, 'matches_rule': not problems, 'problems': problems, 'fired': fired,
             'released': released, 'exits': exits, 'engine_notifies': engine, 'rule_fired': expected['fired'],
-            'rule_exit': want_exit}
+            'rule_exit': want_exit, 'names': 'case-insensitive (cooked build)' if fold_case else 'exact'}
 
 
 def stop_of(trace: dict) -> tuple[Fraction | None, str | None]:
@@ -102,9 +127,11 @@ def check(traces: Path, packages: list[Path]) -> dict:
             continue
         hz = int(trace['tick_hz'])
         test = trace['test']
+        fold_case = False
         if test == 'RAC.Motion.Repeat':
             plays = [(p, p['clip'], None, None) for p in trace['playbacks']]
         elif test.startswith(PLAYTEST):
+            fold_case = bool(trace.get('cooked', True))
             cancel, stop = stop_of(trace)
             plays = [(trace['playback'], trace['clip'], cancel, stop)]
         elif test in CLIP_OF_TEST:
@@ -118,7 +145,7 @@ def check(traces: Path, packages: list[Path]) -> dict:
             continue
         for playback, clip_id, cancel, stop in plays:
             clip = clips[(clip_id, revision_of(trace, clip_id))]
-            outcome = check_playback(clip, hz, playback, cancel, stop)
+            outcome = check_playback(clip, hz, playback, cancel, stop, fold_case)
             outcome.update(trace=path.name, clip=f'{clip_id}@r{clip["revision"]}', tick_hz=hz,
                            case=trace.get('case'))
             failures += not outcome['matches_rule']

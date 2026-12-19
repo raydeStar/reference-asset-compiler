@@ -257,9 +257,22 @@ by exactly 1/Hz every frame and waits so frames come at that rate in real time
 (`UEngine::UpdateTimeAndHandleMaxTickRate`); a slow frame lets game time fall behind
 the clock rather than stretching the tick. `-UseFixedTimeStep -FPS=` was not used
 because it runs unpaced, as fast as it can; `t.MaxFPS` alone paces frames but keeps a
-variable step. The director ticks after the performer and issues each command (start,
-cancel, interruption, movement) for the performer's next tick, as the headless tests
-do between world ticks.
+variable step. The engine waits by sleeping, and Windows 11 ignores a process's 1 ms
+timer request while its window is covered or minimised, so the sleep wakes on the
+coarse system tick (about 15.6 ms) and frames come late. The playtest window often sits
+behind other work, so the director opts its own process out of that throttling
+(`SetProcessInformation(ProcessPowerThrottling)`, timer resolution and execution
+speed) and records the outcome in `run.json` as `timing.windows_power_throttling`.
+The director ticks after the performer and issues each command (start, cancel,
+interruption, movement) for the performer's next tick, as the headless tests do
+between world ticks.
+
+**Event names.** A cooked build does not keep an `FName`'s case (case-preserving names
+are an editor feature): an event named `release` can read back as `Release` if the name
+table met that spelling first. Playtest traces are therefore matched to the package's
+events ignoring case, and the receipt shows both spellings; a package that declares two
+events equal ignoring case cannot be matched from a cooked build and is reported. The
+headless editor traces are still matched exactly.
 
 **What it writes**, to `-RACPlaytestOut=<dir>` with `-RACPlaytestQuit` (one pass, then
 exit): one trace per scenario in `traces/` (`reference-asset-compiler.ue-motion-trace.v1`,
@@ -267,7 +280,8 @@ test `RAC.Playtest.*`, the shape `motion_trace_check.py` replays, plus every fra
 game time, step, real frame time, game/render/RHI thread and GPU time, capsule, root
 bone, hand, knob, contact, prop and IK state); `run.json` (engine, build, RHI, GPU,
 timing settings, the clip's id, revision, package id and content hash); and a CSV
-profile. Other switches: `-RACPlaytestClip=<id>`, `-RACPlaytestRevision=<n>` (default:
+profile (Unreal's layout: the `EVENTS` column first, the full header again at the end,
+then a metadata row; it covers every frame, between scenarios too). Other switches: `-RACPlaytestClip=<id>`, `-RACPlaytestRevision=<n>` (default:
 the newest revision with a contact), `-RACPlaytestScenarios=<a,b>`,
 `-RACPlaytestCamera=<0|1>`.
 

@@ -73,3 +73,38 @@ def test_the_engine_notify_ticks_are_reported_not_required():
     assert outcome['matches_rule']
     assert [e['engine_late_by'] for e in outcome['engine_notifies']] == [[1], [1], [1]]
     assert [e['rule_tick'] for e in outcome['engine_notifies']] == [75, 105, 165]
+
+
+def cooked_spelling(playback):
+    """A cooked build reads 'release' back as the case its name table met first."""
+    playback = copy.deepcopy(playback)
+    for item in playback['fired'] + playback['engine_notifies']:
+        if item['name'] == 'release':
+            item['name'] = 'Release'
+    for item in playback['contact_released']:
+        item['by'] = item['by'].replace('event:release', 'event:Release')
+    return playback
+
+
+def test_a_cooked_build_is_matched_ignoring_name_case_and_only_then():
+    playback = cooked_spelling(engine_playback(60, 15))
+    exact = check.check_playback(CLIP, 60, playback, None, None)
+    assert not exact['matches_rule'] and exact['names'] == 'exact'
+    folded = check.check_playback(CLIP, 60, playback, None, None, fold_case=True)
+    assert folded['matches_rule'], folded['problems']
+    assert folded['names'] == 'case-insensitive (cooked build)'
+    assert [f['name'] for f in folded['fired']] == ['grip', 'knock', 'release']
+    assert [e['engine_ticks'] for e in folded['engine_notifies']][2] == [folded['rule_fired'][2]['tick'] - 15]
+    # Case is all that is forgiven: a different name is still a different event.
+    renamed = copy.deepcopy(playback)
+    renamed['fired'][2]['name'] = 'released'
+    assert not check.check_playback(CLIP, 60, renamed, None, None, fold_case=True)['matches_rule']
+
+
+def test_a_package_whose_events_differ_only_in_case_cannot_be_matched_from_a_cooked_build():
+    clip = copy.deepcopy(CLIP)
+    clip['events'].append({'name': 'Knock', 'kind': 'gameplay', 'time': {'numerator': 9, 'denominator': 8}})
+    playback = engine_playback(60, 15)
+    outcome = check.check_playback(clip, 60, playback, None, None, fold_case=True)
+    assert not outcome['matches_rule']
+    assert any("cannot tell apart: ['Knock', 'knock']" in p for p in outcome['problems'])

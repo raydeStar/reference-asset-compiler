@@ -209,6 +209,8 @@ private:
 	int32 Hz = 60;
 	FString OutDir;
 	bool bQuitAfterPass = false;
+	/** What became of the request that Windows not throttle this process's timers while its window is covered. */
+	FString PowerThrottling;
 	bool bInteractive = true;
 	int32 CameraIndex = 0;
 	FString ClipId;

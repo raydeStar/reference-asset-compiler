@@ -157,21 +157,25 @@ def spread(values) -> dict | None:
 
 
 def read_csv_profile(path: Path) -> dict:
-    """FrameTime, thread and GPU times from an Unreal CSV profile, as p50/p95/max."""
+    """FrameTime, thread and GPU times from an Unreal CSV profile, as p50/p95/max.
+
+    Unreal writes the EVENTS column first, a header naming the stats known when the capture
+    began, then one row per frame (rows grow as stats appear), and at the end the full header
+    again followed by a metadata row ('[HasHeaderRowAtEnd],1,...'). Stats are only appended, so a
+    column keeps its index; the full header at the end names them all.
+    """
     with path.open(newline='', encoding='utf-8', errors='replace') as stream:
-        rows = list(csv.reader(stream))
+        rows = [row for row in csv.reader(stream) if row]
     if not rows:
         return {'path': path.name, 'frames': 0, 'columns': {}}
-    header = [h.strip() for h in rows[0]]
-    data = []
-    for row in rows[1:]:
-        if not row or row[0].startswith('[') or len(row) < len(header):
-            break
-        try:
-            float(row[0])
-        except ValueError:
-            break
-        data.append(row)
+    header, end = [h.strip() for h in rows[0]], len(rows)
+    if rows[-1][0].startswith('['):
+        meta = [cell.strip() for cell in rows[-1]]
+        end -= 1
+        if '[HasHeaderRowAtEnd]' in meta and meta[meta.index('[HasHeaderRowAtEnd]') + 1:][:1] == ['1'] and end > 1:
+            header = [h.strip() for h in rows[end - 1]]
+            end -= 1
+    data = rows[1:end]
     columns = {}
     for name in CSV_COLUMNS:
         if name in header:
@@ -180,7 +184,7 @@ def read_csv_profile(path: Path) -> dict:
             for row in data:
                 try:
                     values.append(float(row[index]))
-                except ValueError:
+                except (IndexError, ValueError):
                     continue
             columns[name] = spread(values)
     return {'path': path.name, 'frames': len(data), 'columns': columns}
@@ -347,6 +351,8 @@ def check_rate(folder: Path, hz: int, packages: list[Path], identities: list[dic
     summary['csv_profile'] = read_csv_profile(csv_path) if csv_path.is_file() else None
     if summary['csv_profile'] is None:
         problems.append('no CSV profile')
+    elif not summary['csv_profile']['frames'] or not (summary['csv_profile']['columns'].get('FrameTime') or {}).get('samples'):
+        problems.append('the CSV profile holds no frame times')
     scenarios = []
     for path, trace in traces:
         outcome = by_trace.get(path.name)
@@ -354,9 +360,13 @@ def check_rate(folder: Path, hz: int, packages: list[Path], identities: list[dic
         result['trace'] = path.name
         start = int(trace['playback']['start_tick'])
         rule = {f['name']: int(f['tick']) - start for f in (outcome or {}).get('rule_fired', [])}
-        result['fired'] = [{'name': f['name'], 'tick': int(f['tick']) - start, 'rule_tick': rule.get(f['name']),
+        # The engine's spelling, and the package event it was matched to (cooked builds lose FName case).
+        matched = [f['name'] for f in (outcome or {}).get('fired', [])]
+        result['fired'] = [{'name': f['name'], 'event': matched[i] if i < len(matched) else f['name'],
+                            'tick': int(f['tick']) - start,
+                            'rule_tick': rule.get(matched[i] if i < len(matched) else f['name']),
                             'game_time_s': f.get('game_time_s'), 'clip_time_s': f.get('clip_time_s')}
-                           for f in trace['playback']['fired']]
+                           for i, f in enumerate(trace['playback']['fired'])]
         result['rule_fired'] = rule
         result['contiguous'] = contiguous(trace, hz)
         if result['contiguous']:

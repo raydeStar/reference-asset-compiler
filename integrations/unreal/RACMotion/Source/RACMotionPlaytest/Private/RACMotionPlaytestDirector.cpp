@@ -55,10 +55,40 @@
 #include "Serialization/JsonWriter.h"
 #include "UnrealClient.h"
 
+#if PLATFORM_WINDOWS
+#include "Windows/WindowsHWrapper.h"
+#endif
+
 using namespace RACMotionPlaytest;
 
 namespace
 {
+	/**
+	 * Windows 11 ignores a process's timer-resolution request while its window is covered or
+	 * minimised, so the engine's sleep before each fixed-rate frame wakes on the coarse system tick
+	 * (about 15.6 ms) and frames come late. The playtest window is often behind other work, so this
+	 * process asks to keep its timer resolution and execution speed. Only this process is affected.
+	 */
+	FString KeepTimersPrecise()
+	{
+#if PLATFORM_WINDOWS
+#ifndef PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION
+#define PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION 0x4
+#endif
+		PROCESS_POWER_THROTTLING_STATE State = {};
+		State.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+		State.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+		State.StateMask = 0;
+		if (::SetProcessInformation(::GetCurrentProcess(), ProcessPowerThrottling, &State, sizeof(State)))
+		{
+			return TEXT("opted out: timer resolution and execution speed are kept while the window is covered");
+		}
+		return FString::Printf(TEXT("not opted out: SetProcessInformation failed with %u"), uint32(::GetLastError()));
+#else
+		return TEXT("not applicable: not Windows");
+#endif
+	}
+
 	const TCHAR* TraceSchema = TEXT("reference-asset-compiler.ue-motion-trace.v1");
 	const TCHAR* RunSchema = TEXT("reference-asset-compiler.ue-motion-playtest-run.v1");
 	/** The capsule's half height plus the half centimetre the engine tests spawn above the floor. */
@@ -200,6 +230,7 @@ bool ARACMotionPlaytestDirector::Setup()
 		GEngine->bUseFixedFrameRate = true;
 		GEngine->FixedFrameRate = float(Hz);
 	}
+	PowerThrottling = KeepTimersPrecise();
 	for (const TCHAR* Name : {TEXT("r.VSync"), TEXT("t.MaxFPS")})
 	{
 		if (IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(Name))
@@ -262,8 +293,8 @@ bool ARACMotionPlaytestDirector::Setup()
 	Phase = EPhase::Warmup;
 	// Let the first frames' loading and pipeline creation pass before anything is measured.
 	Countdown = TicksFor(1.5, Hz);
-	UE_LOG(LogTemp, Display, TEXT("RAC_PLAYTEST_READY hz=%d clip=%s r%d package=%s scenarios=%d"), Hz, *ClipId, ClipRevision,
-		*PackageId, Scenarios.Num());
+	UE_LOG(LogTemp, Display, TEXT("RAC_PLAYTEST_READY hz=%d clip=%s r%d package=%s scenarios=%d power_throttling=%s"), Hz, *ClipId,
+		ClipRevision, *PackageId, Scenarios.Num(), *PowerThrottling);
 	return true;
 }
 
@@ -1036,6 +1067,7 @@ TSharedRef<FJsonObject> ARACMotionPlaytestDirector::RunSummary() const
 	Timing->SetStringField(TEXT("t.MaxFPS"), CVarText(TEXT("t.MaxFPS")));
 	Timing->SetStringField(TEXT("a.ParallelAnimUpdate"), CVarText(TEXT("a.ParallelAnimUpdate")));
 	Timing->SetStringField(TEXT("a.ParallelAnimEvaluation"), CVarText(TEXT("a.ParallelAnimEvaluation")));
+	Timing->SetStringField(TEXT("windows_power_throttling"), PowerThrottling);
 	Run->SetObjectField(TEXT("timing"), Timing);
 
 	TSharedRef<FJsonObject> ClipField = MakeShared<FJsonObject>();

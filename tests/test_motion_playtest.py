@@ -117,9 +117,13 @@ def write_rate(runs, clip, hz, csv_rows=20):
               'wall_seconds': 20.0, 'pid': 4242, 'insights_trace': f'insights-{hz}hz.utrace', 'insights_trace_bytes': 1000,
               'log': 'game.log', 'crash_check': {'clean': True}}
     (folder / 'runner.json').write_text(json.dumps(runner), encoding='utf-8')
-    lines = ['FrameTime,GameThreadTime,RenderThreadTime,GPUTime,EVENTS']
-    lines += [f'{1000 / hz:.3f},1.5,2.0,{2.0 + i % 3},' for i in range(csv_rows)]
-    lines += ['[HasHeaderRowAtEnd],1,[platform],Windows', 'FrameTime,GameThreadTime,RenderThreadTime,GPUTime,EVENTS']
+    # The layout Unreal writes: EVENTS first, rows that grow as stats appear, the full header
+    # again at the end and a metadata row last.
+    lines = ['EVENTS,FrameTime,GameThreadTime,RenderThreadTime']
+    lines += [f',{1000 / hz:.3f},1.5,2.0' if i < 2 else f'{"RAC start##0.1" if i == 2 else ""},{1000 / hz:.3f},1.5,2.0,'
+              f'{2.0 + i % 3}' for i in range(csv_rows)]
+    lines += ['EVENTS,FrameTime,GameThreadTime,RenderThreadTime,GPUTime',
+              '[HasHeaderRowAtEnd],1,[platform],Windows,[commandline],"x -y"']
     (folder / f'frames-{hz}hz.csv').write_text('\n'.join(lines) + '\n', encoding='utf-8')
     return folder
 
@@ -163,6 +167,26 @@ def test_a_playtest_that_follows_the_rule_at_every_rate_passes_and_leaves_the_ve
         assert knock['checks']['exit']['tick'] == hz // 2
         assert reports[hz]['mismatches'] == 0
     assert receipt['played'] == [receipt['rates'][0]['package']]
+
+
+def cook_spelling(trace):
+    """A cooked build reads 'release' back in the case its name table met first."""
+    playback = trace['playback']
+    for item in playback['fired'] + playback['engine_notifies']:
+        item['name'] = item['name'].capitalize()
+    for item in playback['contact_released']:
+        item['by'] = item['by'].replace('event:release', 'event:Release')
+
+
+def test_a_cooked_build_that_spells_an_event_in_another_case_is_matched_to_it(played):
+    package_root, runs, _ = played
+    for case, _options in CASES:
+        rewrite_trace(runs, 60, case, cook_spelling)
+    receipt, _ = playtest.build_receipt(runs, [package_root])
+    assert receipt['passed'], [r['problems'] for r in receipt['rates']]
+    performance = next(s for s in receipt['rates'][1]['scenarios'] if s['case'] == 'performance')
+    assert [(f['name'], f['event']) for f in performance['fired']][-1] == ('Release', 'release')
+    assert all(f['tick'] == f['rule_tick'] for f in performance['fired'])
 
 
 def test_a_frame_that_did_not_advance_exactly_one_tick_breaks_the_fixed_tick(played):
@@ -300,10 +324,13 @@ def test_percentiles_are_nearest_rank_and_the_csv_stops_at_its_footer(tmp_path):
     assert playtest.percentile([3.0], 0.5) == 3.0 and playtest.percentile([], 0.5) is None
     assert playtest.spread([4, 1, 2, 3]) == {'p50': 2.0, 'p95': 4.0, 'max': 4.0, 'mean': 2.5, 'samples': 4}
     path = tmp_path / 'p.csv'
-    path.write_text('FrameTime,GPUTime\n16.6,3\n17.0,4\n[HasHeaderRowAtEnd],1\nFrameTime,GPUTime\n', encoding='utf-8')
+    path.write_text('EVENTS,FrameTime\n,16.6\nPSO##0.1,17.0,4\nEVENTS,FrameTime,GPUTime\n[HasHeaderRowAtEnd],1,[x],y\n',
+                    encoding='utf-8')
     profile = playtest.read_csv_profile(path)
     assert profile['frames'] == 2 and profile['columns']['FrameTime']['max'] == 17.0
-    assert set(profile['columns']) == {'FrameTime', 'GPUTime'}
+    assert profile['columns']['GPUTime']['samples'] == 1 and set(profile['columns']) == {'FrameTime', 'GPUTime'}
+    path.write_text('EVENTS,FrameTime\n,16.6\n,17.0\n', encoding='utf-8')
+    assert playtest.read_csv_profile(path)['frames'] == 2
 
 
 def test_the_trace_check_replays_playtest_traces_with_their_exact_stop_time(tmp_path):
@@ -524,3 +551,12 @@ def test_the_cook_wrapper_stages_the_game_offline_and_logs_utf8(tmp_path):
     assert receipt['configuration'] == 'Development' and receipt['executable'].endswith('Sandbox.exe')
     again = cook()
     assert again.returncode != 0 and 'Archive exists' in again.stdout + again.stderr
+
+
+def test_a_csv_profile_without_frame_times_is_a_problem_not_a_pass(played):
+    package_root, runs, _ = played
+    (runs / '30hz' / 'frames-30hz.csv').write_text('EVENTS,GPUTime\n,3\nEVENTS,GPUTime\n[HasHeaderRowAtEnd],1\n',
+                                                   encoding='utf-8')
+    receipt, _ = playtest.build_receipt(runs, [package_root])
+    rate = receipt['rates'][0]
+    assert not rate['passed'] and 'the CSV profile holds no frame times' in rate['problems']
