@@ -2,7 +2,7 @@
 
 *Type: reference*
 
-Last updated: 2026-12-18. This file holds the current state only and is
+Last updated: 2026-12-19. This file holds the current state only and is
 rewritten in place. History is in [HANDOFF.md](HANDOFF.md) (append-only,
 dated); failures and retained lessons are in [DECISIONS.md](DECISIONS.md);
 scoped open work is in [AGENT_TASKS.md](AGENT_TASKS.md). The stage names below
@@ -15,6 +15,19 @@ truthfully reports 0 of 7 assets ready.
 
 Workstation cleanup receipts are in `work/space-review-20261216/Cleanup.md` and `work/space-review-20261216/phase2/Cleanup.md`.
 Both Ennix models and the lighting study passed hash checks.
+
+### Motion from a library to a cooked game
+
+Framewright's Directed Performance goal (its `docs/goals/directed-performance.md`, section 7) has its RAC half on
+`main` since 2026-12-19. Four stages carry a performance from a licensed clip library to a game:
+[`interaction-candidate`](ANIMATION_INTERACTION.md) holds one hand contact (HALL-010's palm on a door handle: 311.5 mm
+of drift in the library clip, 0.039 mm in the candidate); [`animation-recipe`](ANIMATION_RECIPE.md) makes an inspected
+recipe from the library; [`animation-sequence`](ANIMATION_SEQUENCE.md) assembles one to four spans into one clip and
+measures every hand-over; and [`motion-package`](MOTION_PACKAGE.md) exports a versioned package that Unreal imports
+with an exact skeleton, root motion extracted and events on their frames. A cooked Development build plays the
+assembled package at a fixed 30, 60 and 120 Hz with 0 late frames. Engineering only: nobody has watched an assembled
+clip or the cooked playtest, and the artist's verdict on the motion is open (the launcher is outside the repository,
+on the workstation). Not yet applied to a game character's own clips.
 
 ### Portrait tools and local review
 
