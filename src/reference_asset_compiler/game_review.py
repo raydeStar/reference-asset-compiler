@@ -99,8 +99,10 @@ _LEFT_ALIASES = {
 }
 _MOUTH_ALIASES = {
     "mouth-open": {"jaw_drop": 1.0},                                              # the game keeps it under 0.55
-    "mouth-compression": {"lip_pressor_l": 1.0, "lip_pressor_r": 1.0, "chin_raiser_t": 1.0,
-                          "lip_tightener_l": 0.4, "lip_tightener_r": 0.4},                 # M B P (9.2 mm)
+    # M B P and combat's pressed lips. No chin raiser: it pouts the lower lip forward, which from the front parts the
+    # lips (Ennix K, 2026-12-19: teeth showed at 0.3 and bared at the game's 0.75); a little lip suck presses instead.
+    "mouth-compression": {"lip_pressor_l": 1.0, "lip_pressor_r": 1.0, "lip_tightener_l": 0.4,
+                          "lip_tightener_r": 0.4, "lip_suck_lb": 0.35, "lip_suck_rb": 0.35},
     "mouth-pursing": {"lip_pucker_l": 1.0, "lip_pucker_r": 1.0},                  # OO W O (17.1 mm)
     "mouth-protusion": {"lip_funneler_lb": 1.0, "lip_funneler_lt": 1.0, "lip_funneler_rb": 1.0,
                         "lip_funneler_rt": 1.0, "lip_pucker_l": 0.3, "lip_pucker_r": 0.3},   # SH CH (17.6 mm)
@@ -124,12 +126,18 @@ _INSTALLED_HEAD_ALIASES = {
     "Blink": {"eyes_closed_l": 1.0, "eyes_closed_r": 1.0},
     "Speak": {"jaw_drop": 1.0},
 }
+FACE_RIG_REST_ALIASES = {"Ennix signature smirk": {"rest_neutral": -1.0}}
+"""A face rig whose rest is an expression (Ennix's smirk) carries `rest_neutral`, the way back to the neutral face.
+The game drives the smirk itself (idle 0.2, zeroed in the tomb scene), so the export makes the smirk as minus that
+control and then bakes the neutral rest into the basis (`face_rig.export_rest`): in Unreal the head rests neutral at
+0 and the game's own control brings the smirk. A recipe that bakes rest_neutral in bake_morphs fixes the smirk at
+step 01 instead, and the game's control is then left unmade."""
 FACE_RIG_NO_EQUIVALENT = {
     "nose-left-dilatation": "OpenXR face tracking has no nostril flare (1.4 mm on Remora)",
     "nose-right-dilatation": "OpenXR face tracking has no nostril flare (1.4 mm on Remora)",
-    "Ennix signature smirk": "the face rig's smirk is its rest, baked into the basis by bake_morphs "
-                             "(rest_neutral 0.75 = smirk 0.25; the game idles at 0.2)",
 }
+FACE_RIG_REST_BAKED = ("the face rig's smirk is its rest, baked into the basis by bake_morphs "
+                       "(rest_neutral 0.75 = smirk 0.25); leave rest_neutral out of bake_morphs for the game's control")
 
 
 def _mirror(name: str) -> str:
@@ -574,10 +582,14 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
         if not isinstance(value, dict) or not all(isinstance(k, str) and k for k in value):
             raise GameReviewError("face.mouth_morph_gain must map morph names to gains")
         face["mouth_morph_gain"] = {k: _number(v, f"face.mouth_morph_gain.{k}", 0.0, 4.0) for k, v in value.items()}
+    rest_controls = sorted({c for combo in FACE_RIG_REST_ALIASES.values() for c in combo})
+    rest_alias = bool(rig) and all(c in rig["controls"] and c not in bake for c in rest_controls)
     if aliases_setting is False:
         aliases: dict[str, dict[str, float]] = {}
     elif aliases_setting == "auto" or isinstance(aliases_setting, dict):
         aliases = {k: dict(v) for k, v in FACE_RIG_ALIASES.items()} if rig else {}
+        if rest_alias:
+            aliases.update({k: dict(v) for k, v in FACE_RIG_REST_ALIASES.items()})
         for alias, combo in (aliases_setting if isinstance(aliases_setting, dict) else {}).items():
             if not isinstance(combo, dict) or not combo or not all(isinstance(c, str) and c for c in combo):
                 raise GameReviewError(f"face.aliases.{alias} must map OpenXR controls to weights")
@@ -691,7 +703,12 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
         "arm_joints": arm_joints,
         "hair_motion": motion,
         "face": face,
-        "face_rig": ({**rig, "aliases_missing": FACE_RIG_NO_EQUIVALENT if aliases else {},
+        "face_rig": ({**rig, "aliases_missing": (
+                          {**FACE_RIG_NO_EQUIVALENT,
+                           **({} if any(a in aliases for a in FACE_RIG_REST_ALIASES)
+                              else {a: FACE_RIG_REST_BAKED for a in FACE_RIG_REST_ALIASES})} if aliases else {}),
+                      "export_rest": ({c: 1.0 for c in rest_controls}
+                                      if any(a in aliases for a in FACE_RIG_REST_ALIASES) else {}),
                       "depth_offset_cm": depth} if rig else None),
         "face_aliases": aliases,
         "face_states": list(FACE_STATES),

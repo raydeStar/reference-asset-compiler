@@ -54,6 +54,37 @@ def add_aliases(obj, aliases, source_controls):
     return out
 
 
+def bake_rest(obj, rest):
+    """Bake rest controls into the basis and remove them: each named key at its weight is added to the basis, and
+    the same offset to every other key, so every remaining morph keeps its delta exactly. Run after add_aliases, so
+    an alias made from a rest control (the smirk as minus rest_neutral) is made before the control goes."""
+    out = {'baked': {}, 'missing': []}
+    keys = obj.data.shape_keys
+    if not rest:
+        return out
+    blocks = keys.key_blocks if keys else {}
+    n = len(obj.data.vertices)
+    basis = _coords(blocks[0], n) if keys else None
+    offset = None
+    for name, weight in rest.items():
+        if name not in blocks:
+            out['missing'].append(name)
+            continue
+        delta = weight * (_coords(blocks[name], n) - basis)
+        offset = delta if offset is None else offset + delta
+        out['baked'][name] = {'weight': weight,
+                              'peak_mm': round(float(np.linalg.norm(delta.reshape(-1, 3), axis=1).max()) * 1000, 2)}
+    if offset is None:
+        return out
+    for block in blocks:
+        block.data.foreach_set('co', _coords(block, n) + offset)
+    obj.data.vertices.foreach_set('co', basis + offset)
+    for name in out['baked']:
+        obj.shape_key_remove(keys.key_blocks[name])
+    obj.data.update()
+    return out
+
+
 def carry_mouth_colour(obj, mouth_materials, mask_name='ScatterMask'):
     me = obj.data
     attrs = me.color_attributes

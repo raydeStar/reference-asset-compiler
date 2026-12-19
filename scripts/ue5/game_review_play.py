@@ -133,6 +133,20 @@ def configure_face(pawn, quiet):
     face.set_editor_property('mouth_morph_gain', _name_map(JOB['face']['mouth_morph_gain']))
     morphs = {str(m.get_name()) for m in unreal.load_asset(MESH).get_editor_property('morph_targets')}
     tables = {state: _weights(face.get_editor_property(prop)) for state, prop in EXPRESSIONS.items()}
+    from_defaults = {}
+    if JOB.get('face_rig'):
+        # A face-rig head carries the MakeHuman names the component's own defaults drive (FACE_RIG_ALIASES). A player
+        # Blueprint tuned for an older head can leave a state's table empty, and then that state looks like idle in
+        # the game. The review plays the component's default for an empty table, keeping only names the mesh has,
+        # and says so: installing the head must put the same table on the Blueprint.
+        defaults = unreal.get_default_object(unreal.AetherFaceComponent)
+        for state, prop in EXPRESSIONS.items():
+            table = _weights(defaults.get_editor_property(prop)) if not tables[state] else {}
+            kept = {m: w for m, w in table.items() if m in morphs}
+            if kept:
+                face.set_editor_property(prop, _name_map(kept))
+                tables[state] = kept
+                from_defaults[state] = {'weights': kept, 'dropped': sorted(set(table) - set(kept))}
     visemes = {_letter(shape): _weights(mouth.get_editor_property('morphs'))
                for shape, mouth in face.get_editor_property('viseme_morphs').items()}
     blink = [str(face.get_editor_property('blink_left_morph')), str(face.get_editor_property('blink_right_morph'))]
@@ -150,7 +164,8 @@ def configure_face(pawn, quiet):
             face.set_editor_property(prop, value)
         face.blink()      # a blink now, so the next is scheduled 1000 s out
     return {'face_component': True, 'mouth_morph_gain': STATE['face']['gain'],
-            'unknown_morphs': sorted(n for n in named if n not in morphs), 'morphs_on_mesh': len(morphs)}
+            'unknown_morphs': sorted(n for n in named if n not in morphs), 'morphs_on_mesh': len(morphs),
+            'expressions_from_defaults': from_defaults}
 
 
 def face_targets(part, state):

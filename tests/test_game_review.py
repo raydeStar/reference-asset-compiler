@@ -282,7 +282,13 @@ def test_a_face_rig_gets_the_game_names_and_keeps_its_own_fits(tmp_path):
     assert job["face_aliases"]["eye-right-closure"] == {"eyes_closed_r": 1.0}
     assert job["face_aliases"]["eyebrows-right-down"] == {"brow_lowerer_r": 0.9}
     assert {"mouth-open", "mouth-pursing", "mouth-parling"} <= set(job["face_aliases"])
-    assert set(rig["aliases_missing"]) == {"nose-left-dilatation", "nose-right-dilatation", "Ennix signature smirk"}
+    assert set(rig["aliases_missing"]) == {"nose-left-dilatation", "nose-right-dilatation"}
+    # the smirk is the rig's rest: the game's control is made as minus rest_neutral, then the neutral rest is baked
+    assert job["face_aliases"]["Ennix signature smirk"] == {"rest_neutral": -1.0}
+    assert rig["export_rest"] == {"rest_neutral": 1.0}
+    fixed = gr.resolve(rig_recipe(tmp_path, bake_morphs={"rest_neutral": 0.75}), tmp_path / "s", ROOT)
+    assert "Ennix signature smirk" not in fixed["face_aliases"] and fixed["face_rig"]["export_rest"] == {}
+    assert "bake_morphs" in fixed["face_rig"]["aliases_missing"]["Ennix signature smirk"]
     # the installed hero head's names, which the player's face component drives now
     assert job["face_aliases"]["Blink"] == {"eyes_closed_l": 1.0, "eyes_closed_r": 1.0}
     assert job["face_aliases"]["Speak"] == {"jaw_drop": 1.0}
@@ -312,3 +318,13 @@ def test_every_alias_side_is_mirrored_by_suffix():
     for alias, combo in gr.FACE_RIG_ALIASES.items():
         if "right" in alias:
             assert all(not c.endswith(("_l", "_lb", "_lt")) for c in combo), alias
+
+
+def test_pressed_lips_press_rather_than_pout():
+    # The game closes the lips for M B P (Rhubarb A: mouth-compression 0.75) and presses them in combat. A chin raiser
+    # pouts the lower lip forward, which from the front parts the lips: Ennix K bared his teeth on every M B P.
+    pressed = gr.FACE_RIG_ALIASES["mouth-compression"]
+    assert not {"chin_raiser_t", "chin_raiser_b"} & set(pressed)
+    assert pressed["lip_pressor_l"] == pressed["lip_pressor_r"] == 1.0
+    # The F V shape is the one that tucks the lower lip up under the teeth, and keeps the chin raiser for it.
+    assert "chin_raiser_t" in gr.FACE_RIG_ALIASES["mouth-elevation"]

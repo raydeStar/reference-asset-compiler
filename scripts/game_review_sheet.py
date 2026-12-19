@@ -158,6 +158,17 @@ def face_problems(done):
     if face.get('unknown_morphs'):
         problems.append('the face drives morphs this mesh does not have (the game skips them silently): '
                         + ', '.join(face['unknown_morphs']))
+    if face.get('expressions_from_defaults'):
+        problems.append("the player's Blueprint leaves these expressions empty, so in the game they look like idle; "
+                        "shown here with the face component's defaults, which installing this head must set: "
+                        + ', '.join(face['expressions_from_defaults']))
+    targets = face.get('targets') or {}
+    idle = targets.get('idle')
+    alike = [s for s in face.get('states', []) if s not in ('rest', 'idle', 'blink') and s in targets
+             and targets[s] in ({}, idle)]
+    if alike:
+        problems.append('these expressions drive nothing of their own (empty, or the same as idle): '
+                        + ', '.join(alike))
     return problems
 
 

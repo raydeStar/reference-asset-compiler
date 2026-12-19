@@ -71,10 +71,11 @@ paint_overrides, paint_report = bake_vertex_paint(
 Path(str(fbx) + '.paint.json').write_text(json.dumps(paint_report, indent=1), encoding='utf-8')
 face_report = None
 if job.get('face_rig'):      # a rac face-rig head: the game's names, and the mouth's colour in the one colour layer
-    from face_rig_export import add_aliases, carry_mouth_colour  # noqa: E402
+    from face_rig_export import add_aliases, bake_rest, carry_mouth_colour  # noqa: E402
     head = max((o for o in bpy.data.objects if o.type == 'MESH' and o.data.shape_keys),
                key=lambda o: len(o.data.shape_keys.key_blocks))
     face_report = {'aliases': add_aliases(head, job.get('face_aliases') or {}, set(job['face_rig']['controls'])),
+                   'rest': bake_rest(head, job['face_rig'].get('export_rest') or {}),
                    'no_equivalent': job['face_rig'].get('aliases_missing', {}),
                    'mouth_colour': carry_mouth_colour(
                        head, job['face_rig']['teeth_materials'] + job['face_rig'].get('tongue_materials', []))}
