@@ -4473,3 +4473,15 @@ and RAC builds the AnimBP from the game's own pieces when it does, rather than a
 To find what lifted the panels, each diagnostic variant switched one force off for one group (the leg spheres, the
 pelvis plane, the pawn's motion) and kept everything else. Chains simulate independently, so the untouched groups'
 numbers double as a check that the change reached only the group named.
+
+### 2026-12-19 - Fix a splayed foot in the clip that causes it, and turn the knee with it
+
+Ennix's walk had the right foot 35 degrees out, but no walk clip does: the splay comes from Manny's idle, which the
+game blends into a slow walk. The fix turns the idle's foot (`toe_in_r` on `MM_Idle`), not the walk clips, which
+would have overcorrected the clips that were straight and left the standing pose splayed.
+
+The foot turns about the vertical so the sole stays level, and the thigh turns with it about the hip-ankle line, as a
+real leg turns from the hip: hip and ankle stay where they were, so nothing slides, and the knee keeps pointing over
+the toes instead of twisting against them. Because RAC cannot run Unreal in its tests, the import checks its own
+result: it measures the planted foot and the knee in the clip it just wrote and stops when they did not turn by what
+was asked.
