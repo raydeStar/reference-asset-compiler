@@ -132,6 +132,8 @@ def test_material_kinds(tmp_path):
     ({"unreal": {"retarget_pose": {"twist": 1}}}, "unknown setting"),
     ({"unreal": {"gait_style": {"MM_Idle": {"hip_roll": 9}}}}, "MM_Idle.hip_roll"),
     ({"unreal": {"gait_style": {"MM_Idle": {"strut": 1}}}}, "unknown setting"),
+    ({"unreal": {"gait_style": {"MM_Idle": {"toe_in_r": 50}}}}, "MM_Idle.toe_in_r"),
+    ({"unreal": {"gait_style": {"MM_Idle": {"toe_in_l": -40}}}}, "MM_Idle.toe_in_l"),
     ({"unreal": {"gait_style": {}}}, "clip name patterns"),
     ({"unreal": {"animation_source": "player", "gait_style": {"MM_Idle": {"arm_in": 4}}}}, "use animation_source manny"),
     ({"face": {"mouth_morph_gain": {"mouth-open": 9}}}, "mouth_morph_gain.mouth-open"),
@@ -151,6 +153,9 @@ def test_retarget_pose_and_gait_style(tmp_path):
     assert job["unreal"]["retarget_pose"] == {"clavicles": "own_rest", "clavicle_drop": 0.0,
                                               "pitch": {"spine_01": -3.0, "neck_01": -2.0}}
     assert list(job["unreal"]["gait_style"]) == ["MF_Unarmed_Walk_Left", "MF_Unarmed_Walk_*"]    # order kept
+    turned = gr.resolve(recipe(tmp_path, unreal={"gait_style": {"MM_Idle": {"toe_in_r": 35, "toe_in_l": -5}}}),
+                        tmp_path / "turned", ROOT)
+    assert turned["unreal"]["gait_style"] == {"MM_Idle": {"toe_in_r": 35.0, "toe_in_l": -5.0}}   # in, and out
     assert gr.same_rig_inputs(job, gr.resolve(recipe(tmp_path), tmp_path / "again", ROOT)) == []  # Blender reuse
 
 
