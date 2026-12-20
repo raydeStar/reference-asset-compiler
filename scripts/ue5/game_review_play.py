@@ -33,11 +33,15 @@ import datetime
 import json
 import os
 import socket
+import sys
 import time
 import traceback
 from pathlib import Path
 
 import unreal
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from closeup_schedule import MOTION_STEP_FRAMES, STEP_FRAMES, shot_step  # noqa: E402
 
 JOB = json.loads(Path(os.environ['RAC_GAME_REVIEW_JOB']).read_text(encoding='utf-8'))
 MODE = os.environ.get('RAC_GAME_REVIEW_MODE', 'play')
@@ -50,12 +54,13 @@ MESH = UE['mesh']
 ABP = IMPORT['anim_blueprints'][0]
 ABP_CLASS = f"{ABP}.{ABP.rsplit('/', 1)[-1]}_C"
 IDLE = IMPORT['idle_clip']
+# the walk key's speed: the recipe's, else where the retargeted blend space plays the forward walk (import.json)
+WALK_SPEED = UE.get('walk_speed') or (IMPORT.get('walk_speed') or {}).get('cm_s')
 PAWN_CLASS = getattr(unreal, UE['pawn_class'])
 LOOKS = ['default'] + list(JOB['looks'])
 STATE = {'started': time.monotonic(), 'pawn': None, 'ready': False, 'walking': None}
 WALK_KEY = unreal.Key()
 assert WALK_KEY.import_text(UE['walk_key'])
-STEP_S = 2.0
 # -Poses: frozen Manny clips for judging the body rig, (label, clip or None for the bind pose, seconds)
 POSES = [('bind', None, 0), ('idle', 'MM_Idle', 1.0), ('walk', 'MF_Unarmed_Walk_Fwd', 0.3),
          ('jog', 'MF_Unarmed_Jog_Fwd', 0.25), ('attack', 'MM_Attack_01', 0.35), ('jump', 'MM_Jump', 0.3)] \
@@ -64,7 +69,6 @@ POSES = [('bind', None, 0), ('idle', 'MM_Idle', 1.0), ('walk', 'MF_Unarmed_Walk_
 MOTION = os.environ.get('RAC_GAME_REVIEW_MOTION') == '1' or BASELINE
 MOTION_FRACTIONS = (0.15, 0.4, 0.65, 0.9)
 MOTION_VIEWS = (('three_quarter', 45), ('side', 90))
-MOTION_STEP_S = 1.2
 # -Face: the game's face component held in each expression, then in each mouth shape, from the front and three-quarter
 FACE_PASS = os.environ.get('RAC_GAME_REVIEW_FACE') == '1'
 FACE_PASS_VIEWS = [v for v in JOB['face_views'] if v[0] in ('front', 'three_quarter')]
@@ -343,17 +347,6 @@ def closeup_steps():
     return steps
 
 
-def step_at(steps, t):
-    """The step index at time t (motion shots are shorter than the rest), and the time into that step."""
-    start = 0.0
-    for i, step in enumerate(steps):
-        length = MOTION_STEP_S if step[0] == 'motion' else STEP_S
-        if t < start + length:
-            return i, t - start, length
-        start += length
-    return len(steps), 0.0, STEP_S
-
-
 def hold_pose(body, pose):
     """A Manny clip frozen at a time, or the bind pose (no animation)."""
     label, clip, when = pose
@@ -417,9 +410,8 @@ def closeups(pawn, t):
         if not warm_up(body):
             return
         STATE['warm_until'] = t
-    t -= STATE['warm_until']
     steps = closeup_steps()
-    i, into, length = step_at(steps, t)
+    i = STATE.setdefault('step', 0)
     if i >= len(steps):
         if 'done' not in STATE:
             STATE['done'] = True
@@ -496,9 +488,13 @@ def closeups(pawn, t):
     boom.set_editor_property('target_offset', aim - boom.get_world_location())
     # the boom looks along the control rotation from behind: to see the front, look back at the character
     pawn.get_controller().set_control_rotation(unreal.Rotator(0, pitch, STATE['yaw'] + orbit + 180))
-    if into > length - 0.5 and STATE.get('shot') != i:
-        STATE['shot'] = i
-        console(pawn, f"HighResShot 1 filename={(SHOTS / f'{label}.png').as_posix()}")
+    shot = SHOTS / f'{label}.png'
+    action = shot_step(STATE, MOTION_STEP_FRAMES if part == 'motion' else STEP_FRAMES,
+                       shot.exists() and shot.stat().st_size > 0)
+    if action == 'shoot':
+        console(pawn, f"HighResShot 1 filename={shot.as_posix()}")
+    elif action == 'next':
+        STATE['step'] = i + 1
 
 
 HAIR_SHAPES = {'left': 'rac_hair_sway_left', 'right': 'rac_hair_sway_right', 'forward': 'rac_hair_sway_forward',
@@ -651,8 +647,11 @@ def face_live(pawn):
 
 def play(pawn, age):
     walking = pawn.get_controller().is_input_key_down(WALK_KEY)
+    if walking and not WALK_SPEED:
+        raise RuntimeError('no walk speed: the import found no forward walk on a blend space speed axis and the '
+                           'recipe sets no unreal.walk_speed')
     if walking != STATE['walking']:
-        pawn.set_editor_property('walk_speed', UE['walk_speed'] if walking else STATE['normal_speed'])
+        pawn.set_editor_property('walk_speed', WALK_SPEED if walking else STATE['normal_speed'])
         STATE['walking'] = walking
     for when in (4, 9):        # a standing shot, then the face close, from the front
         if age >= when and when not in STATE.setdefault('shots', set()):
@@ -700,6 +699,8 @@ def tick(delta):
             result = {'ready': True, 'mode': MODE, 'time_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
                       'pawn': pawn.get_path_name(), 'mesh': MESH, 'anim_class': ABP_CLASS, **STATE['swap'],
                       'controls': 'WASD move; hold Left Alt to walk; Shift sprint; mouse camera; L says a line',
+                      'walk_speed': {'cm_s': WALK_SPEED, 'from': 'recipe' if UE.get('walk_speed') else 'blend space',
+                                     'normal_cm_s': STATE['normal_speed']},
                       'saved_assets_modified': False,
                       'bones': {b: str(body.get_socket_location(b)) for b in ('root', 'pelvis', 'head', 'foot_l')}}
             (OUT / 'ready.json').write_text(json.dumps(result, indent=2))

@@ -203,7 +203,9 @@ UNREAL = {
     "pawn_class": "TheAetherWarsCharacter",
     "resolution": [1440, 900],
     "walk_key": "LeftAlt",
-    "walk_speed": 89.180502,
+    # the walk key's speed (cm/s); None: the speed the locomotion blend space plays the forward walk at, read at import
+    # (Manny's walk: 300). Character02's 89.18 from before the game's Manny-first reset left Ennix 70% idle, a shuffle.
+    "walk_speed": None,
     # the owner of the player's animations that have no Manny source (Aether push, left push, recall)
     "secondary_source_mesh": "/Game/Character02/Hero/SK_Character02_Hero",
     # "manny": Epic's Manny clips; "player": what the player plays now (the game hero's polished set), retargeted
@@ -506,6 +508,12 @@ def _look(raw: Any, label: str) -> dict[str, Any]:
                 if value not in ("default", "hair"):      # cloth: its Cloth amount pin is not exposed to Python
                     raise GameReviewError(f"look {label}.{target}.shading must be default or hair")
                 clean[key] = value
+            elif key == "base_color":      # one linear colour in place of the slot's own (its texture's alpha still cuts)
+                if (not isinstance(value, list) or len(value) != 3
+                        or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1
+                                   for v in value)):
+                    raise GameReviewError(f"look {label}.{target}.base_color must be three numbers in [0, 1]")
+                clean[key] = [float(v) for v in value]
             elif key == "base_tint":
                 if (not isinstance(value, list) or len(value) != 3
                         or not all(isinstance(v, (int, float)) and 0 <= v <= 2 for v in value)):
@@ -529,7 +537,7 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
     known = {"schema", "name", "version", "source", "source_sha256", "skin_materials", "hair_materials", "bind",
              "hand_fit", "arm_joints", "hair_motion", "face", "teeth_look", "closed_lids", "mouth",
              "rigid_head_materials", "bake_morphs", "head_weights", "scatter_mask_m", "skin_look", "hair_look",
-             "looks", "height_cm", "manny_refpose", "unreal", "character_tier", "coat", "notes"}
+             "looks", "height_cm", "manny_refpose", "unreal", "character_tier", "coat", "reshape", "notes"}
     unknown = sorted(set(recipe) - known)
     if unknown:
         raise GameReviewError(f"unknown recipe fields: {', '.join(unknown)}")
@@ -619,6 +627,13 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
                                   "weights: use method voxel_heat")
         for key in _VOXEL_ONLY:      # the defaults are voxel_heat's; the rig's own weights are kept as they are
             bind.pop(key, None)
+    from reference_asset_compiler import body_reshape      # numpy, only when resolving
+    try:
+        reshape = body_reshape.validate(recipe.get("reshape"))
+    except body_reshape.ReshapeError as problem:
+        raise GameReviewError(str(problem)) from problem
+    if reshape and bind["method"] != "voxel_heat":
+        raise GameReviewError("reshape runs in the voxel_heat bind, before its weights: use bind.method voxel_heat")
     motion = dict(HAIR_MOTION)
     for key, value in (recipe.get("hair_motion") or {}).items():
         if key == "enabled":
@@ -747,6 +762,8 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
     unreal["retarget_pose"] = _retarget_pose(unreal["retarget_pose"])
     unreal["gait_style"] = _gait_style(unreal["gait_style"])
     unreal["climb_reach"] = _climb_reach(unreal["climb_reach"])
+    if unreal["walk_speed"] is not None:
+        unreal["walk_speed"] = _number(unreal["walk_speed"], "unreal.walk_speed", 30.0, 600.0)
     if unreal["coat_physics"] is not None and recipe.get("coat") is None:
         raise GameReviewError("unreal.coat_physics tunes the coat block's chains: add a coat block")
     chain_groups = ({name.rsplit("_", 1)[0] for name in _coat_profile(repo_root).resolve_coat(recipe["coat"])["chains"]}
@@ -779,6 +796,7 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
         "rigid_head_materials": rigid,
         "bake_morphs": bake,
         "bind": bind,
+        "reshape": reshape,
         "hand_fit": hand_fit,
         "arm_joints": arm_joints,
         "hair_motion": motion,
@@ -857,7 +875,7 @@ def same_rig_inputs(job: dict[str, Any], earlier: dict[str, Any]) -> list[str]:
     """What differs between two jobs in anything steps 01-04 read (empty: the earlier game blend can be reused)."""
     keys = ("source_sha256", "skin_materials", "hair_materials", "rigid_head_materials", "bake_morphs", "bind", "hand_fit",
             "hair_motion", "closed_lids", "mouth",
-            "head_weights", "scatter_mask_m", "manny_refpose")
+            "head_weights", "scatter_mask_m", "manny_refpose", "reshape")
     differs = [key for key in keys if job.get(key) != earlier.get(key)]
     # a job from before the setting existed was rigged with the template elbow and wrist
     if job.get("arm_joints", ARM_JOINTS[0]) != earlier.get("arm_joints", ARM_JOINTS[0]):

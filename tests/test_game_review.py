@@ -138,6 +138,15 @@ def test_material_kinds(tmp_path):
     ({"unreal": {"animation_source": "player", "gait_style": {"MM_Idle": {"arm_in": 4}}}}, "use animation_source manny"),
     ({"face": {"mouth_morph_gain": {"mouth-open": 9}}}, "mouth_morph_gain.mouth-open"),
     ({"face": {"mouth_morph_gain": ["mouth-open"]}}, "map morph names"),
+    ({"unreal": {"walk_speed": 10}}, "unreal.walk_speed"),
+    ({"unreal": {"walk_speed": "fast"}}, "unreal.walk_speed"),
+    ({"looks": {"dark": {"hair": {"base_color": [0.02, 0.02]}}}}, "base_color must be three numbers"),
+    ({"looks": {"dark": {"hair": {"base_color": [1.5, 0.0, 0.0]}}}}, "base_color must be three numbers"),
+    ({"hair_look": {"base_color": [True, 0.0, 0.0]}}, "base_color must be three numbers"),
+    ({"reshape": {"hips": {}}}, "unknown part 'hips'"),
+    ({"reshape": {"shoulders": {"drop_m": 0.05}}}, "reshape.shoulders needs"),
+    ({"reshape": {"shoulders": {"drop_m": 0.05, "narrow_m": 0, "slope_x_m": [0.05, 0.24], "narrow_x_m": [0.17, 0.28],
+                                "z_m": [1.2, 1.4], "top_z_m": 1.53}}, "bind": {"method": "rig"}}, "voxel_heat bind"),
 ])
 def test_refusals(tmp_path, fields, message):
     with pytest.raises(gr.GameReviewError, match=message):
@@ -157,6 +166,34 @@ def test_retarget_pose_and_gait_style(tmp_path):
                         tmp_path / "turned", ROOT)
     assert turned["unreal"]["gait_style"] == {"MM_Idle": {"toe_in_r": 35.0, "toe_in_l": -5.0}}   # in, and out
     assert gr.same_rig_inputs(job, gr.resolve(recipe(tmp_path), tmp_path / "again", ROOT)) == []  # Blender reuse
+
+
+def test_walk_speed_comes_from_the_walk_clip_unless_the_recipe_sets_one(tmp_path):
+    job = gr.resolve(recipe(tmp_path), tmp_path / "plain", ROOT)
+    assert job["unreal"]["walk_speed"] is None      # the import reads the blend space's forward walk sample
+    set_ = gr.resolve(recipe(tmp_path, unreal={"walk_speed": 150}), tmp_path / "set", ROOT)
+    assert set_["unreal"]["walk_speed"] == 150.0
+
+
+def test_hair_can_be_one_colour(tmp_path):
+    job = gr.resolve(recipe(tmp_path, hair_look={"base_color": [0.012, 0.011, 0.011], "scatter": 0.2}),
+                     tmp_path / "black", ROOT)
+    assert job["hair_look"] == {**gr.HAIR_LOOK, "base_color": [0.012, 0.011, 0.011], "scatter": 0.2}
+    looked = gr.resolve(recipe(tmp_path, looks={"black": {"hair": {"base_color": [0, 0, 0]}}}), tmp_path / "l", ROOT)
+    assert looked["looks"]["black"]["hair"]["base_color"] == [0.0, 0.0, 0.0]
+    assert gr.same_rig_inputs(job, gr.resolve(recipe(tmp_path), tmp_path / "plain", ROOT)) == []   # a look change
+
+
+def test_a_reshape_rebuilds_the_rig_half(tmp_path):
+    shoulders = {"drop_m": 0.05, "narrow_m": 0.025, "slope_x_m": [0.05, 0.24], "narrow_x_m": [0.17, 0.28],
+                 "z_m": [1.2, 1.4], "top_z_m": 1.53}
+    job = gr.resolve(recipe(tmp_path), tmp_path / "plain", ROOT)
+    assert job["reshape"] is None
+    reshaped = gr.resolve(recipe(tmp_path, reshape={"shoulders": shoulders}), tmp_path / "r", ROOT)
+    assert reshaped["reshape"] == {"shoulders": shoulders}
+    assert gr.same_rig_inputs(reshaped, job) == ["reshape"]         # the mesh moves before its weights: 01-04 rerun
+    before_the_setting = {k: v for k, v in job.items() if k != "reshape"}
+    assert gr.same_rig_inputs(job, before_the_setting) == []        # an older job had no reshape
 
 
 def test_looks_and_reuse(tmp_path):

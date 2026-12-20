@@ -10,7 +10,8 @@ one closed surface, heat-weighted, and each vertex of the real mesh takes the we
 surface. Layers that lie together therefore
 move together: an outfit cannot swing through the body under it.
 
-Every other attribute of the mesh (shape keys, UVs, normals, materials) is untouched.
+Every other attribute of the mesh (shape keys, UVs, normals, materials) is untouched, but for the job's reshape, which
+first moves the head, neck and shoulders (and the shape keys with them) on the fitted rig: body_reshape.py.
 """
 import json
 import re
@@ -20,6 +21,7 @@ from pathlib import Path
 
 import bmesh
 import bpy
+import numpy as np
 from mathutils.bvhtree import BVHTree
 
 args = sys.argv[sys.argv.index('--') + 1:]
@@ -28,12 +30,53 @@ out = Path(args[1])
 sys.path.insert(0, str(Path(job['repo_root']) / 'src'))
 from reference_asset_compiler.game_review import is_hair, material_kind  # noqa: E402
 from reference_asset_compiler.weight_fill import refill  # noqa: E402
+from reference_asset_compiler import body_reshape  # noqa: E402
 
 settings = {'voxel_m': 0.006, **job.get('bind', {})}
 rig = next(o for o in bpy.data.objects if o.type == 'ARMATURE')
 body = next(o for o in bpy.data.objects if o.type == 'MESH')
 deform = {b.name for b in rig.data.bones if b.use_deform}
 started = time.monotonic()
+
+
+def reshape(spec):
+    """The job's head, neck and shoulder reshape (body_reshape.py), on the basis and every shape key alike, in world
+    space; the anchors come from the fitted rig, whose joints stay put."""
+    def at(bone):
+        return rig.matrix_world @ rig.data.bones[bone].head_local
+    neck = 'neck_01' if 'neck_01' in rig.data.bones else 'head'       # Manny's skeleton has neck_01
+    anchors = {'midline_x': at('head').x, 'neck_y': at(neck).y, 'head_y': at('head').y}
+    volume = body_reshape.check(spec, anchors)         # refuses a warp that would fold a layer through another
+    me = body.data
+    n = len(me.vertices)
+    mw = np.array(body.matrix_world)
+    inv = np.linalg.inv(mw)
+
+    def moved(local):
+        world = np.c_[local, np.ones(n)] @ mw.T
+        return (np.c_[body_reshape.warp(world[:, :3], spec, anchors), np.ones(n)] @ inv.T)[:, :3]
+    basis = np.empty(n * 3)
+    me.vertices.foreach_get('co', basis)
+    basis = basis.reshape(-1, 3)
+    after = moved(basis)
+    for kb in (me.shape_keys.key_blocks if me.shape_keys else []):
+        co = np.empty(n * 3)
+        kb.data.foreach_get('co', co)
+        kb.data.foreach_set('co', moved(co.reshape(-1, 3)).ravel())
+    me.vertices.foreach_set('co', after.ravel())
+    me.update()
+    shift = np.linalg.norm((after - basis) * np.array([np.linalg.norm(mw[:3, i]) for i in range(3)]), axis=1)
+    by_material = {}
+    for f in me.polygons:
+        name = body.material_slots[f.material_index].material.name if body.material_slots else '?'
+        by_material[name] = max(by_material.get(name, 0.0), float(shift[list(f.vertices)].max()))
+    return {'anchors_m': {k: round(float(v), 4) for k, v in anchors.items()}, 'least_volume': round(volume, 3),
+            'moved_vertices': int((shift > 5e-4).sum()), 'max_move_cm': round(float(shift.max()) * 100, 2),
+            'max_move_cm_by_material': {k: round(v * 100, 2) for k, v in sorted(by_material.items()) if v > 5e-4},
+            'shape_keys': len(me.shape_keys.key_blocks) if me.shape_keys else 0}
+
+
+reshaped = reshape(job['reshape']) if job.get('reshape') else None
 
 # the stand-in: body and outfit only, welded into one closed surface
 proxy = body.copy()
@@ -730,7 +773,10 @@ def upperarm_reach(keep_m, fade_m=0.06):
         if f'upperarm_{s}' not in heads or f'lowerarm_{s}' not in heads:
             continue
         S, E = heads[f'upperarm_{s}'], heads[f'lowerarm_{s}']
-        upper = {g.index for g in body.vertex_groups if g.name.startswith(f'upperarm_{s}')}
+        # the upper arm and its twist bones (upperarm_twist_01_l): matching only names that start upperarm_l left
+        # Ennix's coat 50% upperarm_twist_01 down its centre line, 24-30 cm from the arm, and his back ballooned
+        # when he swung his arms to jump (2026-12-19)
+        upper = {g.index for g in body.vertex_groups if re.fullmatch(rf'upperarm(_twist_\d+)?_{s}', g.name)}
         clavicle = body.vertex_groups.get(f'clavicle_{s}')
         t = np.clip(((P - S) @ (E - S)) / float((E - S) @ (E - S)), 0.0, 1.0)
         reach = np.linalg.norm(P - (S + t[:, None] * (E - S)), axis=1)      # from the bone, shoulder to elbow
@@ -905,6 +951,8 @@ for v in body.data.vertices:
     for g in v.groups:
         if g.weight > 0.05:
             per_bone[names[g.group]] += 1
+if reshaped:
+    report['reshape'] = reshaped
 report.update({'method': 'heat on voxel stand-in, nearest-surface transfer', 'influence_cap': 4,
                'deform_bones_without_vertices': sorted(b for b in deform if per_bone.get(b, 0) == 0),
                'seconds': round(time.monotonic() - started, 1)})

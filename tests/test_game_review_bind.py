@@ -34,6 +34,8 @@ import numpy as np
 from mathutils import Vector
 out = sys.argv[sys.argv.index('--') + 1]
 variant = sys.argv[sys.argv.index('--') + 2]
+twist = variant.endswith('+twist')              # upper-arm twist bones, as Manny's skeleton has (upperarm_twist_01_l)
+variant = variant.split('+')[0]
 bpy.ops.wm.read_factory_settings(use_empty=True)
 verts, faces, mats = [], [], []
 MATERIALS = ['Body skin', 'Hand skin', 'Coat', 'Cape', 'Shirt', 'Vest', 'Comic ink outline']
@@ -167,6 +169,10 @@ for s, side in ((1, 'l'), (-1, 'r')):
     bone('clavicle_' + side, (s * 0.03, 0, 1.42), (s * 0.15, 0, 1.42), 'spine_02')
     bone('upperarm_' + side, (s * 0.15, 0, 1.42), (s * 0.25, 0, 1.13), 'clavicle_' + side)
     bone('lowerarm_' + side, (s * 0.25, 0, 1.13), (s * 0.28, 0, 0.91), 'upperarm_' + side)
+    if twist:      # a third and two thirds down the upper arm, pointing along it
+        for k, f in ((1, 1 / 3), (2, 2 / 3)):
+            head = (s * (0.15 + 0.10 * f), 0, 1.42 - 0.29 * f)
+            bone(f'upperarm_twist_0{k}_{side}', head, (head[0] + s * 0.03, 0, head[2] - 0.087), 'upperarm_' + side)
     bone('hand_' + side, (s * 0.28, 0, 0.91), (s * 0.28, 0, 0.79), 'lowerarm_' + side)
 for k in range(3):
     bone(f'thumb_0{k + 1}_l', THUMB[k], THUMB[k + 1], 'hand_l' if k == 0 else f'thumb_0{k}_l')
@@ -332,7 +338,7 @@ def test_layers_follow_their_cover_through_an_ink_outline(open_capped):
 
 
 REACH = r'''
-import bpy, json
+import bpy, json, re
 import numpy as np
 body = next(o for o in bpy.data.objects if o.type == 'MESH')
 rig = next(o for o in bpy.data.objects if o.type == 'ARMATURE')
@@ -347,7 +353,8 @@ for v in body.data.vertices:
         a, b = heads[f'upperarm_{s}'], heads[f'lowerarm_{s}']
         t = min(1.0, max(0.0, float((p - a) @ (b - a) / ((b - a) @ (b - a)))))
         row['reach_' + s] = float(np.linalg.norm(p - (a + t * (b - a))))
-        row['upper_' + s] = w.get(f'upperarm_{s}', 0.0)
+        row['upper_' + s] = sum(x for k, x in w.items() if re.fullmatch(rf'upperarm(_twist_\d+)?_{s}', k))
+        row['twist_' + s] = sum(x for k, x in w.items() if re.fullmatch(rf'upperarm_twist_\d+_{s}', k))
     rows.append(row)
 print('REACH ' + json.dumps(rows))
 '''
@@ -363,13 +370,18 @@ def reach(folder, name, **settings):
 
 
 @pytest.fixture(scope='module')
-def reach_off(rigged_open):
-    return reach(rigged_open, 'reach-off')
+def rigged_twist(tmp_path_factory):
+    return make(tmp_path_factory.mktemp('bind-twist'), 'open+twist')
 
 
 @pytest.fixture(scope='module')
-def reach_on(rigged_open):
-    return reach(rigged_open, 'reach-on', upperarm_reach_cm=2.0)
+def reach_off(rigged_twist):
+    return reach(rigged_twist, 'reach-off')
+
+
+@pytest.fixture(scope='module')
+def reach_on(rigged_twist):
+    return reach(rigged_twist, 'reach-on', upperarm_reach_cm=2.0)
 
 
 def test_upper_arm_weight_stays_near_the_upper_arm(reach_on, reach_off):
@@ -381,6 +393,9 @@ def test_upper_arm_weight_stays_near_the_upper_arm(reach_on, reach_off):
     keep, beyond = 0.02, 0.08
     far_before = [r for r in off for s in 'lr' if r['reach_' + s] > beyond and r['upper_' + s] > 0.05]
     assert len(far_before) > 100                          # the fixture's heat puts upper arm well off the bone
+    # and on its twist bones too: Ennix's coat kept 50% upperarm_twist_01 down its centre line, 24-30 cm from the arm,
+    # because the cap took only the groups named upperarm_l and upperarm_r (2026-12-19; he jumped, his back ballooned)
+    assert len([r for r in off for s in 'lr' if r['reach_' + s] > beyond and r['twist_' + s] > 0.05]) > 50
     assert report['upperarm_reach']['l']['vertices'] > 0 and report['upperarm_reach']['r']['vertices'] > 0
     for s in 'lr':
         assert max(r['upper_' + s] for r in on if r['reach_' + s] > beyond) < 1e-4
@@ -389,3 +404,64 @@ def test_upper_arm_weight_stays_near_the_upper_arm(reach_on, reach_off):
     weighted = [r['total'] for r in on if r['total'] > 0]
     assert len(weighted) == len([r for r in off if r['total'] > 0])      # nothing was left without a bone
     assert min(weighted) > 0.999 and max(weighted) < 1.001
+
+
+KEYED = r'''
+import bpy, sys, json
+import numpy as np
+body = next(o for o in bpy.data.objects if o.type == 'MESH')
+n = len(body.data.vertices)
+if not body.data.shape_keys:
+    body.shape_key_add(name='Basis')
+    smile = body.shape_key_add(name='smile')
+    co = np.empty(n * 3)
+    smile.data.foreach_get('co', co)
+    co = co.reshape(-1, 3)
+    co[co[:, 2] > 1.5] += [0.004, -0.002, 0.003]          # a face morph on the head
+    smile.data.foreach_set('co', co.ravel())
+    bpy.ops.wm.save_as_mainfile(filepath=sys.argv[sys.argv.index('--') + 1])
+keys = body.data.shape_keys.key_blocks
+out = {}
+for kb in keys:
+    co = np.empty(n * 3)
+    kb.data.foreach_get('co', co)
+    out[kb.name] = co.tolist()
+co = np.empty(n * 3)
+body.data.vertices.foreach_get('co', co)
+out['mesh'] = co.tolist()
+print('KEYED ' + json.dumps(out))
+'''
+
+RESHAPE = {"head": {"scale": 1.1, "centre_z_m": 1.6, "lower_m": 0.005, "chin_z_m": 1.45, "from_z_m": 1.32},
+           "neck": {"scale": 1.1, "from_z_m": 1.36, "to_z_m": 1.42, "radius_m": 0.05, "half_width_m": [0.1, 0.18],
+                    "half_depth_m": [0.14, 0.24]},
+           "shoulders": {"drop_m": 0.02, "narrow_m": 0.01, "slope_x_m": [0.05, 0.2], "narrow_x_m": [0.15, 0.25],
+                         "z_m": [1.15, 1.35], "top_z_m": 1.45}}
+
+
+def test_a_reshape_moves_the_mesh_and_its_face_morphs_before_the_weights(rigged, tmp_path):
+    """The bind's reshape (body_reshape.py) moves the basis and every shape key by the same warp, so a morph grows
+    with the head, and reports what it moved. The fixture's world matrix is the identity, so local is world."""
+    import numpy as np
+    from reference_asset_compiler import body_reshape
+    (tmp_path / 'keyed.py').write_text(KEYED, encoding='utf-8')
+    before = json.loads(next(line for line in blender(rigged / 'rigged.blend', '--python', tmp_path / 'keyed.py', '--',
+                                                       tmp_path / 'rigged.blend').splitlines()
+                             if line.startswith('KEYED '))[6:])
+    job = {'repo_root': str(ROOT), 'skin_materials': ['Body skin', 'Hand skin'], 'rigid_head_materials': ['eyes'],
+           'bind': {'method': 'voxel_heat', 'voxel_m': 0.01, 'hip_release_cm': 20.0, 'hip_release_take': 0.75,
+                    'layer_follow_mm': 20.0, 'armhole_hold_cm': 0.0}, 'reshape': body_reshape.validate(RESHAPE)}
+    (tmp_path / 'job.json').write_text(json.dumps(job), encoding='utf-8')
+    blender(tmp_path / 'rigged.blend', '--python', ROOT / 'scripts/blender/game_review_bind.py', '--',
+            tmp_path / 'job.json', tmp_path / 'reshaped.blend')
+    after = json.loads(next(line for line in blender(tmp_path / 'reshaped.blend', '--python', tmp_path / 'keyed.py', '--',
+                                                      tmp_path / 'unused.blend').splitlines()
+                            if line.startswith('KEYED '))[6:])
+    report = json.loads((tmp_path / 'reshaped.blend.json').read_text(encoding='utf-8'))['reshape']
+    anchors = {'midline_x': 0.0, 'neck_y': 0.0, 'head_y': 0.0}           # the fixture's head bone: no neck_01
+    assert report['anchors_m'] == anchors
+    for name in ('Basis', 'smile', 'mesh'):
+        expected = body_reshape.warp(np.array(before[name]).reshape(-1, 3), job['reshape'], anchors)
+        assert np.array(after[name]).reshape(-1, 3) == pytest.approx(expected, abs=1e-5), name
+    moved = np.linalg.norm(np.array(after['mesh']) - np.array(before['mesh']))
+    assert moved > 0.05 and report['moved_vertices'] > 0 and report['shape_keys'] == 2

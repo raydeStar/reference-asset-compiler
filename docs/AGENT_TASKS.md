@@ -38,6 +38,14 @@ his hands kept off the coat, his forearms kept in the stand-in and his shirt und
   `work/ennix-motion-20261219/ennix-walk-toe-in-v4.mp4`). Left: the artist judges the walk in play; the game's own
   hero has the same splay (32 degrees on the walk), from the same idle, and the game's installer does not take a
   gait style. Accept: the artist's word.
+- **Coat back, walk speed, hair and proportions.** Built (2026-12-19, attempt25): the upper-arm cap takes the twist
+  bones, so the coat's back holds no upper-arm weight within 8 cm of the centre line and no longer balloons in a jump;
+  the walk key plays the blend space's walk (3 m/s, was 0.9); the hair is one black; and `reshape` gives him a 14%
+  larger head, a thicker neck and shoulders that slope from the neck. Left: the artist judges all four in play; the
+  game's installer does not take a reshape or a walk speed. Accept: the artist's word.
+- **`shoulder_release` and twist bones.** `bind.shoulder_release_cm` (Remora's) finds the arm by names that start
+  `upperarm_l` and `lowerarm_l`, so it misses the twist bones as the upper-arm cap did. Left alone, as fixing it moves
+  Remora's weights unreviewed. Accept: matched as `upperarm_reach` now is, with Remora rebuilt and compared.
 
 ### Face rig follow-ups (2026-12-18)
 

@@ -265,6 +265,11 @@ def make_material(slot, e, look, suffix=''):
         colour = lib.create_material_expression(m, unreal.MaterialExpressionConstant3Vector, -900, 0)
         colour.constant = unreal.LinearColor(*e['base_factor'][:3], 1)
         pin = ''
+    if look.get('base_color'):      # one colour in place of the painted one (Ennix's hair: a mosaic of grey patches
+        # and copper chips, all black on request); the texture's alpha still cuts a translucent slot out
+        k = lib.create_material_expression(m, unreal.MaterialExpressionConstant3Vector, -900, -200)
+        k.constant = unreal.LinearColor(*look['base_color'], 1)
+        colour, pin = k, ''
     saturation, albedo, tint = look.get('saturation', 1.0), look.get('albedo', 1.0), look.get('base_tint')
     if saturation != 1.0:
         des = lib.create_material_expression(m, unreal.MaterialExpressionDesaturation, -650, 0)
@@ -488,9 +493,35 @@ def retarget(target):
     REPORT['player_anim_slots'] = slots
     REPORT['cut_no_manny_source'] = cut
     REPORT['idle_clip'] = f'{ANIM_DIR}/{PREFIX}MM_Idle'
+    REPORT['walk_speed'] = walk_speed()
     secondary = UE.get('secondary_source_mesh')
     if secondary and cut:
         retarget_secondary(target, secondary)
+
+
+def walk_speed():
+    """Where the retargeted locomotion blend space plays the forward walk on its speed axis (cm/s): the speed at which
+    the walk's own stride meets the ground. Below it the blend space mixes in the idle (Ennix at the old 89 cm/s was
+    70% idle, a shuffle). The play script's walk key uses it unless the recipe sets unreal.walk_speed."""
+    registry = unreal.AssetRegistryHelpers.get_asset_registry()
+    found = []
+    for data in sorted(registry.get_assets_by_path(ANIM_DIR), key=lambda d: str(d.asset_name)):
+        if str(data.asset_class_path.asset_name) not in ('BlendSpace', 'BlendSpace1D'):
+            continue
+        bs = data.get_asset()
+        names = [str(p.get_editor_property('display_name')).lower() for p in bs.get_editor_property('blend_parameters')]
+        axis = next((i for i, n in enumerate(names[:2]) if 'speed' in n), None)
+        if axis is None:
+            continue
+        for sample in bs.get_editor_property('sample_data'):
+            anim = sample.get_editor_property('animation')
+            if anim and anim.get_name().endswith('Walk_Fwd'):
+                v = sample.get_editor_property('sample_value')
+                found.append({'cm_s': round(float(v.x if axis == 0 else v.y), 2),
+                              'blend_space': str(data.package_name), 'clip': anim.get_name()})
+    if not found:
+        return None
+    return {**found[0], 'others': found[1:]}
 
 
 def glider_grip(target):
@@ -628,6 +659,7 @@ def retarget_player(target):
                    if str(d.asset_class_path.asset_name) == 'AnimSequence' and str(d.asset_name).endswith('MM_Idle'))
     assert idles, 'no idle among the retargeted clips'
     REPORT['idle_clip'] = idles[0]
+    REPORT['walk_speed'] = walk_speed()
     REPORT['retargeted'] = len(created)
     REPORT['animation_source'] = {'mode': 'player', 'source_mesh': source.get_path_name().split('.')[0],
                                   'anim_blueprint': abp, 'pose_offsets': offsets, 'repaired': repaired}
