@@ -10794,3 +10794,74 @@ Tests: `tests/test_gait_toe_in.py` (with a stand-in for Unreal's vector and rota
 the midline on either hand of skeleton, by the angle asked, and the knee with it; a knee turned against the toes is
 told apart; with the turn's sign flipped or the knee's turn unsigned the tests fail), `tests/test_game_review.py`
 (the new settings' ranges). Full suite: all 2,075 pass or skip (the Blender ones skip without `RAC_BLENDER`).
+
+### 2026-12-19 - Ennix's coat back, black hair, walk speed and proportions (v5)
+
+The artist played attempt22 and sent three notes: the back of his coat creased and poofed out when he jumped; fix his
+hair and make it all black; and why does he walk so slowly. Playing attempt24 they added: his neck is really long, his
+shoulders are hunched up, and his head seems small for his body.
+
+- **The back.** Filmed from behind (`work/ennix-motion-20261219/film10`, new `back_jump` scenario in the film
+  tool): in the air his coat's middle back swelled into a hump with a dark fold and, at times, a hole the shirt showed
+  through. The coat-tail chains start under the pelvis and were not it. Read in Blender, the coat down his centre line
+  at 1.15-1.40 m was still up to 53% upper arm (17% on average within 4 cm of it), 24-30 cm from the arm: all of it on
+  `upperarm_twist_01_l`/`_r`. `bind.upperarm_reach_cm` capped only the groups whose names start `upperarm_l` and
+  `upperarm_r`, so the twist bones kept what the stand-in's heat gave them. The cap now takes the upper arm and its
+  twist bones (`upperarm(_twist_NN)?_l`). Attempt23 (a full build): none within 8 cm of the centre line, 2.8% at
+  8-12 cm (was 17-28%); the cap moved 3,478 vertices' worth of weight (was 2,232). `film11` (same moves): the fold
+  and the hole are gone and the back drapes over his curved spine; a shallow line stays down the middle where the
+  left and right collarbone weights meet. The coat-tail chains' swing is unchanged (the tuning was not touched).
+- **The hair.** One of its three textures is a mosaic of grey patches and copper chips, which read as matted, streaked
+  hair in the game. Looks take `base_color`: one linear colour in place of the painted one (a translucent texture's
+  alpha still cuts it). Ennix's `hair_look`: `base_color` [0.010, 0.009, 0.009], roughness 0.45, specular 0.4,
+  scatter 0.2; hair shading along the baked flow keeps the strands' highlights. Attempt24 shoots it beside
+  `hair_soft` (0.6 / 0.25) and `hair_matte` (0.75 / 0.12 / scatter 0.1): the rougher two spread the sheen into broad
+  brownish patches and read less black, so the default stays. The thin wisps at the hair's edge still catch the
+  light like small spikes; that is their shape.
+- **The walk.** The walk key's 89.18 cm/s was Character02's calibrated walk from before the game's Manny-first reset.
+  The game's locomotion blend space plays Manny's forward walk at 300 on its speed axis (the clip's own ground speed:
+  294), so at 89 he was 70% idle, a slow shuffle. `unreal.walk_speed` now defaults to where the retargeted blend
+  space plays the forward walk, read at import (`import.json` `walk_speed`, Ennix 300); a recipe may still set a
+  number (30-600). The play script and the motion film use it. `film11`: full strides, feet 5 (right) and 2 (left)
+  degrees out.
+- **Close-ups.** Attempt23's sheet caught the new hair material grey in its first shot and lost the default look's
+  three-quarter shot: the close-up schedule ran on the wall clock and shot in each 2 s step's last half second, so a
+  stall (another game was rendering on the GPU) skipped a step. It now counts rendered frames (90 per view, 42 per
+  motion pose) and starts the next step once the shot is on disk; a shot not written within 600 frames stops the run
+  (`scripts/ue5/closeup_schedule.py`). Attempt24: all 16 shots.
+- **Proportions.** The shoulders were the same in attempt14 as in attempt24, so the coat-back change did not cause
+  them. His skeleton is Manny's at 98% (every spine, neck and shoulder joint where Manny's is); the mesh made the
+  look. Measured on attempt24's export: 8.2 heads tall (skull crown 1.742 m, chin 1.53 m, 21 cm), an 11.5 cm neck
+  under shoulders 62 cm across the sleeves, and the coat's shoulder line level at 1.47-1.48 m from the neck out to
+  26 cm, 6.8 cm above the shoulder joint, then dropping at a corner: shoulders slope down from the neck. The new
+  `reshape` recipe block (`src/reference_asset_compiler/body_reshape.py`) moves the head, neck and shoulders after the
+  rig is fitted and before the voxel_heat bind's weights, by a smooth warp of space applied alike to every layer and
+  every shape key; the joints stay put (the rig places the spine, neck and head at Manny's fractions of the mesh's
+  height, so a bigger head before the fit would have lifted the whole skeleton). Ennix: head 1.14 about 1.62 m and
+  1.2 cm lower, neck 1.14 (capped at its own 6.5 cm radius, so the collar makes room and the lapels stay), shoulders
+  5 cm lower at the tips and 2.5 cm in. The first version measured "near the neck" as distance from the neck's
+  axis, which left the face (11-13 cm in front of it) half scaled; the fold check (no bit of space squeezed below 0.3
+  of its volume) caught that and a 3 cm ramp beside the neck that folded space; it now uses a box round the neck.
+  Attempt25 (a full build): 116,515 vertices and all 70 shape keys moved, at most 5.6 cm (the coat's shoulder tips),
+  least volume 0.33; hands, trousers and boots unmoved. Clay before and after: `work/ennix-game-20261219/
+  ennix-reshape-clay.jpg`; in the game: `ennix-proportions-in-game.jpg`. `film12` (walk, run, jump, jump from behind):
+  no tear or fold at the neck or shoulders, and the coat swings as in `film11`.
+
+Builds: attempt23 (full road, the bind fix, black hair, walk speed), attempt24 (`-ReuseFrom attempt23`, the hair
+looks and the frame-counted close-ups), attempt25 (full road with the reshape; the game opens on it). Video: `work/ennix-motion-20261219/ennix-back-walk-hair-v5.mp4` (the back
+in a jump, attempt22 then attempt23; the walk key, attempt20 at 89 cm/s then attempt23 at 300).
+
+Tests: `tests/test_game_review_bind.py` (the reach test's figure now has upper-arm twist bones; with the old name
+match it fails, 0.54 of a vertex well past the reach left on a twist bone), `tests/test_closeup_schedule.py` (every
+step shot once and in order however slowly its shot lands; a shot that never lands is an error; it fails when a step
+advances without its shot on disk), `tests/test_game_review.py` (`walk_speed` and `base_color`; widening either
+range fails them; a reshape needs the voxel_heat bind and rebuilds steps 01-04), `tests/test_body_reshape.py` (Ennix's
+reshape never folds space; legs, hips, hands and lower coat stay; the head grows about its centre and a face morph
+with it; the head and neck leave the shoulders alone; the neck thickens and its collar moves no further than its
+surface; the shoulders slope from the neck and the head keeps its shape; refusals. With the box round the neck, the
+drop's fade above the shoulders, the 8 cm ramp above the chin or the neck's cap taken out, or a round region put back,
+a test fails), and in Blender `test_a_reshape_moves_the_mesh_and_its_face_morphs_before_the_weights` (fails with the
+shape keys left unwarped). Full suite: all 2,116 pass or skip; the seven bind tests pass in Blender 5.3.
+
+Left: the artist judges the coat, hair, walk and proportions in play. `shoulder_release` (Remora's) matches arm bones by the same
+name prefix and misses twist bones too; it was left alone, as changing it would change her weights unreviewed.

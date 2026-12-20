@@ -4485,3 +4485,31 @@ real leg turns from the hip: hip and ankle stay where they were, so nothing slid
 the toes instead of twisting against them. Because RAC cannot run Unreal in its tests, the import checks its own
 result: it measures the planted foot and the knee in the clip it just wrote and stops when they did not turn by what
 was asked.
+
+### 2026-12-19 - Read the walk speed from the blend space, and count frames for close-ups
+
+The review's walk key held a fixed speed (89.18 cm/s) calibrated on a hero and clip set the game no longer uses, and
+it went stale without anyone noticing: below the speed where the blend space places the walk, the idle mixes in and
+the character shuffles. The speed now comes from the retargeted blend space itself, so it follows whatever clips the
+game plays; a recipe can still name a number.
+
+Close-up shots are evidence, so a stall must not change what they show. A schedule on the wall clock skipped a step
+and shot a material before it had compiled when the machine was busy. Counting rendered frames, and waiting for each
+shot to land on disk before moving on, makes the sheet the same however slowly the game runs; a shot that never lands
+stops the run instead of leaving a gap.
+
+Bones are matched by their full names with an optional twist part (`upperarm(_twist_NN)?_l`), not by a name prefix:
+`upperarm_twist_01_l` does not start with `upperarm_l`, and the prefix match left Ennix's coat back on the twist bones.
+
+### 2026-12-19 - Reshape a character after its rig is fitted, by one smooth warp for every layer
+
+Ennix's head was small and his neck long and his coat's shoulders square, by measure, with a Manny skeleton under
+him. Proportions are the asset's, so the fix is RAC's and lives in the game review's recipe, but it runs after the rig
+fit: the landmark rig places the spine, neck and head at fractions of the mesh's height, and a larger head would have
+moved every joint. The mesh moves; the bones do not.
+
+The change is a warp of space, not an edit of each part: every vertex of every layer, and every shape key, moves by the
+same smooth function of where it is, so a coat stays over a shirt and a face morph grows with the face. Its regions are
+boxes and bands set in the recipe from the character's own measurements, and a warp that squeezes any bit of space
+below 0.3 of its volume is refused before it runs, since there a layer could pass through the one beneath it.
+

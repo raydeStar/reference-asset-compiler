@@ -78,15 +78,19 @@ every morph the game drives, the smirk included. attempt07 (rac4, live face and 
 `work/ennix-game-20261218`) is the last build the artist drove from the webcam. Not yet passed by
 the artist in the game.
 
-**Moving in the game** (2026-12-19). The newest build is `work/ennix-game-20261219/game/attempt22` (recipe
+**Moving in the game** (2026-12-19). The newest build is `work/ennix-game-20261219/game/attempt25` (recipe
 `game-review-v4-coat.json`). Its coat skirt has six bone chains moved by the game's own coat physics, with gentler
 tuning and calmer front panels (`unreal.coat_physics` and its `groups`). His right foot no longer splays: standing
 and walking it turned out 47 and 35 degrees, from Manny's idle, and now 12 and 10, like his run
 (`unreal.gait_style` `toe_in_r` 35 on `MM_Idle`; `work/ennix-motion-20261219/ennix-walk-toe-in-v4.mp4`). The bind keeps upper-arm
-weight near the upper arm (`bind.upperarm_reach_cm` 9), so his coat stays over the shirt with his arms overhead.
-His climb reach is fitted (214, 80.5, 63.5). Filmed in play walking, running, jumping, climbing a 7 m wall and
-pulling up, and jumping to a ledge and pulling up: `work/ennix-motion-20261219/ennix-walk-jump-climb-v3.mp4`
-([GAME_REVIEW.md](GAME_REVIEW.md#coat-motion)). Not yet passed by the artist in play.
+weight near the upper arm, twist bones included (`bind.upperarm_reach_cm` 9), so his coat stays over the shirt with
+his arms overhead and its back no longer balloons when he swings his arms to jump. Holding Left Alt walks him at
+3 m/s, where the game's blend space plays the walk (it was 0.9 m/s, a shuffle). His hair is one black
+(`hair_look.base_color`). His head is 14% larger and a little lower, his neck thicker, and his coat's shoulders slope
+from the neck (`reshape`; `work/ennix-game-20261219/ennix-proportions-in-game.jpg`). His climb reach is fitted
+(214, 80.5, 63.5). Filmed in play walking, running, jumping, climbing a 7 m wall and pulling up, and jumping to a
+ledge and pulling up: `work/ennix-motion-20261219/ennix-walk-jump-climb-v3.mp4`; the back, walk and hair fixes:
+`ennix-back-walk-hair-v5.mp4` ([GAME_REVIEW.md](GAME_REVIEW.md#coat-motion)). Not yet passed by the artist in play.
 
 Known gaps:
 - The coat has no wall collision: through a mantle the front panels go into the block below the lip, and as he
