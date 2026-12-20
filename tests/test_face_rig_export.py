@@ -62,3 +62,25 @@ def test_the_smirk_becomes_the_games_control_over_a_neutral_rest(tmp_path):
     assert np.allclose(out["smirk_at_one"], [[0, 0, 0], [1, 0, 0], [0, 1, 0]])     # the authored smirk, exactly
     assert np.allclose(out["jaw_delta"], [[0, 0, 0], [0, 0, 0], [0, 0, -0.3]])     # other morphs untouched
     assert out["rest"]["baked"]["rest_neutral"]["peak_mm"] == pytest.approx(200.0)
+
+
+@pytest.mark.skipif(not BLENDER, reason="Set RAC_BLENDER to test skin paint packing")
+def test_vertex_skin_keeps_paint_and_scatter_separate(tmp_path):
+    script = tmp_path / "skin.py"
+    script.write_text(SCRIPT.split("obj.shape_key_add")[0] + """
+from face_rig_export import carry_mouth_colour
+me.materials.append(bpy.data.materials.new("skin"))
+me.color_attributes.new(name="Color", type="FLOAT_COLOR", domain="POINT")
+me.color_attributes.new(name="ScatterMask", type="BYTE_COLOR", domain="POINT")
+for i in range(3):
+    me.color_attributes["Color"].data[i].color = (.25, .5, .75, 1)
+    me.color_attributes["ScatterMask"].data[i].color = (i/2, i/2, i/2, 1)
+report = carry_mouth_colour(obj, [], skin_materials=["skin"])
+assert report["skin_rgb_scatter_alpha_vertices"] == 3
+colours = np.array([tuple(x.color) for x in me.color_attributes["ScatterMask"].data])
+assert np.allclose(colours[:, :3], [.25, .5, .75], atol=.01), colours
+assert np.allclose(colours[:, 3], [0, .5, 1], atol=.01), colours
+""", encoding="utf-8")
+    run = subprocess.run([BLENDER, "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(script),
+                          "--", str(ROOT / "scripts" / "blender")], capture_output=True, text=True, timeout=120)
+    assert run.returncode == 0, run.stdout[-2000:] + run.stderr[-2000:]

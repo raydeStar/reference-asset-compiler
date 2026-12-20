@@ -13,13 +13,13 @@ import numpy as np
 from mathutils.kdtree import KDTree
 
 
-def follow_outlined(obj, ink_ids):
+def follow_outlined(obj, ink_ids, offsets=None):
     """Copy each ink vertex's weights and shape-key deltas from the nearest non-ink vertex; returns a report or None.
 
     ink_ids: material indices of the ink. A vertex is ink when any face using it is; the rest are the surface.
     """
     me = obj.data
-    if not ink_ids or not me.vertices:
+    if (not ink_ids and offsets is None) or not me.vertices:
         return None
     n = len(me.vertices)
     co = np.empty(n * 3)
@@ -30,7 +30,7 @@ def follow_outlined(obj, ink_ids):
         if poly.material_index in ink_ids:
             ink[list(poly.vertices)] = True
     shells, solid = np.flatnonzero(ink), np.flatnonzero(~ink)
-    if not len(shells) or not len(solid):
+    if (not len(shells) and offsets is None) or not len(solid):
         return None
     tree = KDTree(len(solid))
     for i in solid:
@@ -39,6 +39,18 @@ def follow_outlined(obj, ink_ids):
     source, gap = np.empty(len(shells), int), np.empty(len(shells))
     for k, i in enumerate(shells):
         _, source[k], gap[k] = tree.find(co[i])
+    if offsets is not None:
+        # Pair the ink before moving the head. Afterwards the nearest thing might be the collar.
+        offsets[shells] = offsets[source]
+        me.vertices.foreach_set("co", (co + offsets).ravel())
+        if me.shape_keys:
+            for block in me.shape_keys.key_blocks:
+                points = np.empty(n * 3)
+                block.data.foreach_get("co", points)
+                block.data.foreach_set("co", (points.reshape(-1, 3) + offsets).ravel())
+        me.update()
+        if not len(shells):
+            return None
     group_of = {g.index: g for g in obj.vertex_groups}
     weights_of = [[(g.group, g.weight) for g in v.groups] for v in me.vertices]
     for i in shells:

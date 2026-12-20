@@ -270,6 +270,12 @@ def make_material(slot, e, look, suffix=''):
         k = lib.create_material_expression(m, unreal.MaterialExpressionConstant3Vector, -900, -200)
         k.constant = unreal.LinearColor(*look['base_color'], 1)
         colour, pin = k, ''
+    if e.get('vertex_skin'):
+        paint = lib.create_material_expression(m, unreal.MaterialExpressionVertexColor, -900, -150)
+        product = lib.create_material_expression(m, unreal.MaterialExpressionMultiply, -750, -50)
+        link(colour, pin, product, 'A')
+        link(paint, '', product, 'B')
+        colour, pin = product, ''
     saturation, albedo, tint = look.get('saturation', 1.0), look.get('albedo', 1.0), look.get('base_tint')
     if saturation != 1.0:
         des = lib.create_material_expression(m, unreal.MaterialExpressionDesaturation, -650, 0)
@@ -385,7 +391,7 @@ def make_material(slot, e, look, suffix=''):
             vc = lib.create_material_expression(m, unreal.MaterialExpressionVertexColor, -650, 800)
             mm = lib.create_material_expression(m, unreal.MaterialExpressionMultiply, -300, 750)
             link(op, '', mm, 'A')
-            link(vc, 'G', mm, 'B')
+            link(vc, 'A' if e.get('vertex_skin') else 'G', mm, 'B')
             op = mm
         link_property(op, '', P.MP_OPACITY)
     lib.recompile_material(m)

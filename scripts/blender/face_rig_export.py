@@ -85,7 +85,7 @@ def bake_rest(obj, rest):
     return out
 
 
-def carry_mouth_colour(obj, mouth_materials, mask_name='ScatterMask'):
+def carry_mouth_colour(obj, mouth_materials, mask_name='ScatterMask', skin_materials=()):
     me = obj.data
     attrs = me.color_attributes
     mask = attrs.get(mask_name)
@@ -93,7 +93,9 @@ def carry_mouth_colour(obj, mouth_materials, mask_name='ScatterMask'):
     if not others:
         return {'carried': False, 'reason': 'no glTF vertex colour on the mesh'}
     assert mask is not None and mask.domain == 'POINT', 'the scatter mask (step 04) must exist first'
-    source = others[0]
+    source = attrs.get('Color') if skin_materials else others[0]
+    if source is None:
+        raise ValueError('Missing Color attribute for vertex skin paint')
     n = len(me.vertices)
     values = np.empty(len(source.data) * 4, np.float32)
     source.data.foreach_get('color', values)
@@ -106,21 +108,30 @@ def carry_mouth_colour(obj, mouth_materials, mask_name='ScatterMask'):
     else:
         colour = values
     names = [m.name if m else '' for m in me.materials]
+    if set(skin_materials) - set(names):
+        raise ValueError('Missing skin material on the joined mesh')
     wanted = [i for i, name in enumerate(names) if any(name.split('.')[0] == m for m in mouth_materials)]
     index = np.empty(len(me.polygons), int)
     me.polygons.foreach_get('material_index', index)
     on = np.zeros(n, bool)
+    skin = np.zeros(n, bool)
     for p in me.polygons:
         if index[p.index] in wanted:
             on[list(p.vertices)] = True
+        if names[index[p.index]] in skin_materials:
+            skin[list(p.vertices)] = True
     current = np.empty(n * 4, np.float32)
     mask.data.foreach_get('color', current)
     current = current.reshape(-1, 4)
     current[on, :3] = colour[on, :3]
+    if skin_materials:
+        # The chest can share a single texel. Give the paint RGB and move its scatter mask to A.
+        current[skin, 3] = current[skin, 1]
+        current[skin, :3] = colour[skin, :3]
     mask.data.foreach_set('color', current.ravel())
     removed = [a.name for a in others]
     for name in removed:
         attrs.remove(attrs[name])
     attrs.active_color = attrs.get(mask_name)
     return {'carried': True, 'vertices': int(on.sum()), 'materials': [names[i] for i in wanted],
-            'removed_layers': removed}
+            'removed_layers': removed, 'skin_rgb_scatter_alpha_vertices': int(skin.sum())}

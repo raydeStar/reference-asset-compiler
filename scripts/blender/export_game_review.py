@@ -68,9 +68,10 @@ from vertex_paint_export import bake_vertex_paint  # noqa: E402
 # glTF vertex colour that paints a material goes into its texture or base factor first: the FBX's one colour layer
 # is the scatter mask (vertex_paint_export.py; report <fbx>.paint.json).
 rig = job.get('face_rig') or {}
+vertex_skin = set(job.get('vertex_skin_materials', []))
 paint_overrides, paint_report = bake_vertex_paint(
     [o for o in bpy.data.objects if o.type == 'MESH'],
-    set(rig.get('teeth_materials', [])) | set(rig.get('tongue_materials', [])), linked_image, save)
+    set(rig.get('teeth_materials', [])) | set(rig.get('tongue_materials', [])) | vertex_skin, linked_image, save)
 Path(str(fbx) + '.paint.json').write_text(json.dumps(paint_report, indent=1), encoding='utf-8')
 face_report = None
 if job.get('face_rig'):      # a rac face-rig head: the game's names, and the mouth's colour in the one colour layer
@@ -81,7 +82,10 @@ if job.get('face_rig'):      # a rac face-rig head: the game's names, and the mo
                    'rest': bake_rest(head, job['face_rig'].get('export_rest') or {}),
                    'no_equivalent': job['face_rig'].get('aliases_missing', {}),
                    'mouth_colour': carry_mouth_colour(
-                       head, job['face_rig']['teeth_materials'] + job['face_rig'].get('tongue_materials', []))}
+                       head, job['face_rig']['teeth_materials'] + job['face_rig'].get('tongue_materials', []),
+                       skin_materials=vertex_skin)}
+    if vertex_skin and not face_report['mouth_colour']['carried']:
+        raise ValueError('Missing vertex colour for vertex_skin_materials')
     Path(str(fbx) + '.face.json').write_text(json.dumps(face_report, indent=1), encoding='utf-8')
 # Unreal strips the blend shape's name (the mesh data's) from the front of every morph that starts with it
 shape_owners = {}
@@ -164,6 +168,8 @@ for m in bpy.data.materials:
     key = m.name.replace('.', '_')
     entry = {'roughness': bsdf.inputs['Roughness'].default_value, 'metallic': bsdf.inputs['Metallic'].default_value,
              'base_factor': colour_factor(bsdf.inputs['Base Color'])}
+    if m.name in vertex_skin:
+        entry['vertex_skin'] = True
     for role, socket in (('base', 'Base Color'), ('rough', 'Roughness'), ('metal', 'Metallic'),
                          ('normal', 'Normal'), ('alpha', 'Alpha')):
         image = linked_image(bsdf.inputs[socket])

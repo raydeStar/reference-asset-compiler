@@ -10865,3 +10865,176 @@ shape keys left unwarped). Full suite: all 2,116 pass or skip; the seven bind te
 
 Left: the artist judges the coat, hair, walk and proportions in play. `shoulder_release` (Remora's) matches arm bones by the same
 name prefix and misses twist bones too; it was left alone, as changing it would change her weights unreviewed.
+
+### 2026-12-19 - Ennix V6 deformation review
+
+Artist rejected the neck and coat motion in the attempt25 comparison. Preserved the painted K
+source, larger head and black hair. Review folder is work/ennix-neck-20261219. V5 changed the
+neck warp and pitch, added three weighted facial controls to the morph rig, fitted all six coat
+ends and tested two tunings. V6 kept the exact rigged blend and carried skin RGB and scatter A
+through the FBX. The horizontal seam cleared in matched Unreal views. See REVIEW.md, review.json,
+Ennix-neck.png, Ennix-seam.png, Ennix-bones.png, Ennix-V6-coat-comparison.mp4 and Play-Ennix.ps1.
+
+Build used scripts/run_game_review.ps1 with base.json through finish, then game-review-v6.json
+with -ReuseFrom fit through unreal into v6. The initial V4 synchronous offscreen shader launch
+asserted in ShaderCompiler.cpp. Logged and switched to normal shader compilation for comparison
+captures via async.ps1. FBX probes and game joint checks passed, 99 morphs and 47 clips imported.
+The first probe counted a deliberately baked rest control as missing. Corrected against the bake
+receipt, retaining the failed check. Baseline scripts/verify.ps1 passed. Focused tests with
+Blender passed (154 plus 2 face export tests), lint and diff checks passed.
+
+V6 is review only. No human sign-off, cook, budget waiver or production replacement. Check the
+gaze edges, lip corners and jaw, then landing and mantle. Final fixed-step rear double jump had
+15/301 frames above 60 degrees versus 19 on the first V5 tuning. The side and back peak angles
+still exceed the earlier film12 capture. The front panel still enters the wall on mantle. V5
+is rollback, fit is shared and the V4 comparison and motion evidence remain pinned.
+
+## 2026-12-19 · Ennix V7 deformation review
+
+The artist found the V6 neck long. Kept the painted source, adjusted the neck, eye edges, blink,
+teeth and internal ink after the reusable finish. See work/ennix-refine-20261219/REVIEW.md,
+V7.json, review.json, Play-Ennix.ps1 and the matched Unreal stills and motion. The V7 FBX
+reimport confirmed a 22 mm drop, isolated jaw and eye motion, 115 bones and 99 morphs. The
+Unreal review retargeted 47 clips. The 135,424 triangle export still exceeds 80,000.
+The first V7 facial sidecar mislabeled eye fit as portrait settings. The recipe, job and actual
+FBX measurements establish the adjustment. Fixed the reporting variable for future runs.
+
+The review launcher selects Reach03, a separate mantle clip under the V7 review folder.
+-StockClimb uses the unmodified mapping. The measured wall peak fell from 66.8 to 57.3 cm
+and high swing frames fell from 10 to 8. Landing swing persists, side and rear climb peaks
+rose and contact remains open. Reach01 and Reach02 were rejected for motion. Keep V6 as
+rollback and the shared fit and motion tools pinned. No production change, waiver or approval.
+The full verification run passed during development. The subsequent focused suite including
+Blender passed 165 tests. Check the lid slit, smile, neck and coat with the artist in play.
+
+## 2026-12-20 | Ennix V10 rig and forward motion review
+
+Kept the V7 paint, shorter neck, facial setup and coat. Refit 30 finger joints and their weights,
+then fitted stance, idle, forward walk and jog in /Game/RAC/GameReview/Ennix/V10. Rollback is V7.
+See work/ennix-rig-20261220/REVIEW.md, review.json, Play-Ennix.ps1 and Ennix-motion.mp4.
+The fitter is in scripts/ue5/fit_review_locomotion.py with profiles/animation/locomotion/ennix-v10.json.
+The character-specific rebind and receipts stay with the pinned local review. Retained the failed
+walk, frozen source and contact trials. All ten final nail probes and 228 idle samples passed.
+A fresh headless pawn run confirmed moving wrists and head with stationary idle feet.
+Another Unreal job held the GPU, so the motion comparison replays the captured poses in CPU Blender.
+115 focused tests passed. Artist playback, combat grips, side steps, coat collision at mantle and
+landing, expression quality and the triangle overage remain open. No production replacement.
+
+## 2026-12-20 | V11 coat, ledge, sprint and shared animation checks
+
+The local Unreal project has the Aether Coat post-process, its graph node, a climb surface
+accessor and standalone speed helper. The review is work/ennix-coat-20261220/Reach13/job.json.
+Use Play-Ennix.ps1 from its parent, or -Previous for V10. Preserve V10, the source blend and
+the fitted Unreal assets. The parent also holds REVIEW.md, review.json, ANIMATION-REVIEW.md,
+the side-by-side movies and rejection evidence. The actor keeps its normal movement speeds.
+
+The original coat tip went 57.2 cm into the climbing wall. The replacement cleared both
+test walls at the sampled chains. At 120 Hz one sleeve sample grazed the tall wall by
+3.3 mm on surface replay. Some cloth still intersects the trousers. Full-speed median
+near-ground toe speed fell from 342/342 to 18/12 cm/s. This is a retimed jog. Inspect
+the arm cadence, climb contact, stops and uneven ground in play. No cooked or human verdict.
+
+The shared animation-sequence stage now checks each joint and shorter stationary intervals.
+The Framewright Directed Performance review used the local origin/main snapshot a08807a.
+No Framewright installation or game default changed. The earlier verification passed 2,062
+tests with 77 skips. The focused follow-up passed 518 with 18 skips.
+
+## 2026-12-20 | Ennix dedicated forward sprint and local model replay
+
+Start at work/animation-pilot-20261220/Review.html and docs/SPRINT_TAKES.md.
+The selected directory is take-1e0ibmzc. V15 is a review-only animation blueprint and
+blend space on the V11 character. Play-Ennix.ps1 opens it. Add -Previous for V11.
+V12 and V13 are rejected. V14 supplied the matching review footage. Keep the V10
+native asset, V11 job, local UAL1 license and FBX, captured rig and all game references.
+
+Replay-Ennix.ps1 ran Liquid LFM2.5 1.2B locally on CPU, re-exported to a fresh take
+and verified the existing matching game preview. full.json records the complete replay.
+model.json records the earlier rejected 30-frame take and successful 32-frame retry.
+Both and the direct request produced packet 73b50389acc0a341cf0a8d14a7e91544388f154875600ebff9e00719b703f4b5.
+Blender reopened GLB and FBX. Chromium exercised the GLB with Framewright's installed
+Three.js loader and mixer. No Framewright deployment or project edit. FBX binary hashes
+differ despite matching pose checks. The corrected precision assertion and full suite
+passed 2,087 tests with 77 skipped and 223 subtests. Evidence and retention pin are local.
+
+Review hands, the braking transition and 30/120 fps contact before advancing. This first
+calibration covers one forward in-place sprint. The stop and the non-forward directions
+still use the existing game logic. No game default change, human verdict or cooked check.
+
+## 2026-12-20 • Ennix V17 acceleration, braking and turning
+
+Review work/ennix-transitions-20261220/Review.html and [the route guide](GROUND_MOTION.md).
+The local TheAetherWars runtime and editor Momentum nodes built successfully.
+V17 inserts the grounded adjustment before the existing coat on a separate review
+mesh. V15 remains available. The authoritative game defaults stayed unchanged.
+Twelve 60 Hz Unreal routes and four each at 30/120 Hz completed. The 24 centered
+and baked GLB/FBX clips passed per-frame checks. Framewright's isolated viewer
+selected all clips and played, looped, sought and reset a centered jog. The two-action
+repeat matched packet, BLEND and GLB hashes. FBX bytes differed but passed both
+round trips. The live capsule followed within 0.066 cm horizontally at recorded precision.
+See evidence.json for hashes and rejected trials. Private review inputs and rollback
+are pinned. RAC verification passed with 2,104 tests, 77 skips and 223 subtests.
+After adding ten language checks, 49 focused tests passed. Visual sign-off remains open,
+especially the sprint pivot, wrists and the weight shift on the outgoing step.
+
+## 2026-12-20 • Ennix V18 sprint pivots and continuous steering
+
+See [running turns](RUNNING_TURNS.md) and work/ennix-pivots-20261220/Review.html.
+The local AetherMomentum node and editor modules built. V18 opts into input-driven
+bracing and toe-off while V17 remains the comparison. The directed runner captures
+one continuous performance from Unreal. No rest joins or game-default edits.
+All 14 courses passed at 60 Hz and five at native 30 and 120 Hz. Across nine sprint
+pivot timings the worst near-ground toe step fell from 11.26 to 6.20 cm at 60 Hz.
+All 28 clips passed 9,388 samples per format. The isolated Framewright viewer played
+two loops of the six-second centered switchback and selected all clips. Two directed
+runs matched inputs, game samples, packet, GLB and Blender hashes. Both FBX checks
+passed with differing file hashes. The model needed explicit corrections on three
+of six direction sequences. See evidence.json. RAC verification passed 2,144 tests
+with 77 skips and 223 subtests. After adding rate and angle coverage, 83 focused
+tests passed. The pinned directory holds current, rejected and comparison evidence.
+Visual approval, irregular player timing, slope checks and full storyboard export remain open.
+
+## 2026-12-20 • Ennix V22 unarmed shoulders, hands and head
+
+Open work/ennix-upper-20261220/Review.html. See [the director guide](UPPER_BODY.md).
+V22 copies 17 locomotion sequences and the preview graph, using the V18 mesh,
+pivot controller, coat and original idle. V21 is the retained rollback. No
+game default change. See evidence.json for checks and rejected iterations.
+The inspector and upper-body builder preserve native translations and rig data.
+All 14 continuous courses matched V18 travel and toe markers. Five also passed
+at 30 and 120 Hz. Measured straight sprint peaks fell from 83.3° to 12.4°
+wrist bend, 15.9 to 1.6 cm shoulder height difference, and 2.18° to 1.56°
+head rotation per 60 Hz tick. The rapid reversal still reaches 17.1° per tick.
+Two of 121 sampled straight sprint frames showed close fingers at launch.
+
+The 28 centered and baked clips passed 9,388 samples per format. The native
+fingerprint and V18 GLB geometry, images, materials, joints and bind data matched.
+The isolated Framewright viewer selected all clips and ran two switchback loops.
+Two directed six-second runs matched inputs, traces, packets, GLB and Blender
+bytes. Both FBX round trips passed with different file hashes. Explicit directions
+corrected the 1.2B model on both attempts. Use release.json for V22 and portable22
+for the library. 2,155 tests passed with 77 skips and 223 subtests, followed by
+90 focused tests on the final grip. The comparison and its dependencies are pinned.
+Human approval, full storyboard export and cooked game testing remain open.
+
+## 2026-12-20 — Grounded recovery and Framewright video
+
+Added V23 opt-in breathing, delayed rib counterturn, hip pitch about both
+sockets and effort-dependent recovery after braking. TheAetherWars local main
+fa6589d includes the three skeletal controls and graph support. Its isolated
+editor build succeeded. Captures used the working game with V23 and the V22
+unarmed grid. The default pawn did not change.
+
+See [recovery](RECOVERY.md) and work/ennix-recovery-20261220/evidence.json.
+Fourteen routes at 60 Hz, three each at 30 and 120 Hz. All 28 travel variants
+passed 16,108 samples per format on GLB and FBX reimport. A CPU local model
+reordered a switchback. The explicit brief guard retained the requested order.
+A separately bound JSON run reproduced the same keys and master GLB. Both
+inputs yield identical video copies under the final view-sharing packer.
+The earlier undeduplicated single-clip video copy remains with its original
+receipt. The 67,060,564-byte library passed real Framewright upload, scene
+binding and reopen in an isolated service test. Scene capture ran under
+desktop Chromium and tablet-sized WebKit. The review includes a 106-frame
+Framewright recovery film and an Unreal switchback. Human motion acceptance,
+a physical device, cooked gameplay and final generative video remain open.
+No asset promotion. Preserve V22, the fitted source dependencies, V18 and
+the module receipts from before the rebuild. The new profile is for video only.

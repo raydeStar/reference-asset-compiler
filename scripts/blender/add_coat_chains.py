@@ -276,6 +276,8 @@ def main():
 
     # Where the coat really ends round the body: lower-body outfit vertices off the legs, below the roots.
     off_legs = lower_body & (leg_distance(pos) > coat["leg_clearance_m"]) & (pos[:, 2] < top_z)
+    if coat["fit_hem"]:
+        off_legs &= pos[:, 2] >= floor_z  # A boot toe is a rather poor tailor.
     off_legs_az = np.degrees(np.arctan2(pos[off_legs, 0] - axis[0], -(pos[off_legs, 1] - axis[1])))
     off_legs_z = pos[off_legs, 2]
 
@@ -292,23 +294,30 @@ def main():
             raise SystemExit("Chain {0}: no garment {1:.0f} degrees round the body at the roots' height "
                              "({2:.3f} m).".format(chain, degrees, top_z))
         r_hem, hem_ray_z, hem_ray_deg = None, None, None
-        for lift in HEM_RETRIES_M:
+        lifts = HEM_RETRIES_M
+        if coat["fit_hem"]:
+            limit = min(seg, (top_z - hem_z) / 2)
+            lifts = np.linspace(0, limit, math.ceil(limit / 0.01) + 1)
+        for lift in lifts:
             r_hem, hem_ray_deg = radius_at(degrees, hem_z + lift, off_the_legs=True)   # a trouser leg is not the hem
             if r_hem is not None:
                 hem_ray_z = hem_z + lift
                 break
         bottom = coat_bottom(degrees)
+        if coat["fit_hem"] and r_hem is None:
+            raise ValueError(f"Chain {chain}: no hem within reach. Check the panel angle and hem_z_m.")
         if r_hem is None:
             r_hem = r_top
             print("COAT WARNING chain {0}: no hem at {1:.3f} m{2}; it hangs straight down. Set the profile's "
                   "hem_z_m or hem_above_knee_m (knee {3:.3f} m).".format(
                       chain, hem_z, "" if bottom is None else ", the coat ends at {0:.3f} m here".format(bottom),
                       knee_z))
+        end_z = hem_ray_z if coat["fit_hem"] else hem_z
         joints = []
         for k in range(nb + 1):
             t = k / nb
             r = r_top + (r_hem - r_top) * t
-            joints.append(Vector((axis[0] + radial.x * r, axis[1] + radial.y * r, top_z + (hem_z - top_z) * t)))
+            joints.append(Vector((axis[0] + radial.x * r, axis[1] + radial.y * r, top_z + (end_z - top_z) * t)))
         chains.append({"chain": chain, "degrees": degrees, "radial": radial, "joints": joints,
                        "names": coat_profile.bone_names(chain, nb), "radius_top_m": r_top, "radius_hem_m": r_hem,
                        "hem_ray_z_m": hem_ray_z, "hem_ray_deg": hem_ray_deg, "coat_bottom_z_m": bottom})
@@ -350,9 +359,10 @@ def main():
     changed = np.nonzero(k > 0.0)[0]
     az = np.degrees(np.arctan2(pos[changed, 0] - axis[0], -(pos[changed, 1] - axis[1])))
     around = angular_weights(az, np.array([c["degrees"] for c in chains]), coat["open_front"])
-    along = along_weights(depth[changed] / seg, nb)
+    segments = [(top_z - c["hem_ray_z_m"]) / nb if coat["fit_hem"] else seg for c in chains]
     chain_bones = [name for c in chains for name in c["names"][:nb]]
-    chain_part = np.concatenate([around[:, [ci]] * along for ci in range(len(chains))], axis=1)
+    chain_part = np.concatenate([around[:, [ci]] * along_weights(depth[changed] / length, nb)
+                                 for ci, length in enumerate(segments)], axis=1)
     kc = k[changed, None]
     blended = np.concatenate([(1.0 - kc) * original[changed], kc * chain_part], axis=1)
     if blended.shape[1] > MAX_INFLUENCES:

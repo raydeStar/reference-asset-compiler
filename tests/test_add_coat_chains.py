@@ -388,3 +388,21 @@ def test_the_game_review_keeps_the_coated_blend_and_exports_it_itself(tmp_path):
                               str(ROOT / "scripts/blender/add_coat_chains.py"), "--", "--profile", str(profile),
                               "--no-export"], capture_output=True, text=True, timeout=300)
     assert refused.returncode != 0 and "--no-export needs --save-blend and --receipt" in refused.stderr
+
+
+def test_fit_hem_opt_in():
+    assert not resolve_coat({})["fit_hem"]
+    with pytest.raises(ValueError, match="fit_hem"):
+        resolve_coat({"fit_hem": "false"})
+
+
+@needs_blender
+def test_short_panel_ends_at_actual_cloth(tmp_path):
+    bottom = KNEE_Z + 0.10
+    _, blend, _, receipt, _ = coat_run(tmp_path, {"fit_hem": True}, {"bottom": bottom, "r_bottom": 0.27})
+    bones = dump(tmp_path, blend, "after.json")["bones"]
+    for chain, result in receipt["chains"].items():
+        assert result["hem_found"]
+        z = bones[bone_names(chain, 3)[-1]]["head"][2]
+        assert bottom <= z <= bottom + 0.0101
+        assert z == pytest.approx(result["hem_ray_z_m"], abs=1e-4)

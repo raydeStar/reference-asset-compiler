@@ -537,7 +537,8 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
     known = {"schema", "name", "version", "source", "source_sha256", "skin_materials", "hair_materials", "bind",
              "hand_fit", "arm_joints", "hair_motion", "face", "teeth_look", "closed_lids", "mouth",
              "rigid_head_materials", "bake_morphs", "head_weights", "scatter_mask_m", "skin_look", "hair_look",
-             "looks", "height_cm", "manny_refpose", "unreal", "character_tier", "coat", "reshape", "notes"}
+             "looks", "height_cm", "manny_refpose", "unreal", "character_tier", "coat", "reshape", "notes",
+             "face_bones", "vertex_skin_materials", "portrait_fit", "clear_face_ink"}
     unknown = sorted(set(recipe) - known)
     if unknown:
         raise GameReviewError(f"unknown recipe fields: {', '.join(unknown)}")
@@ -578,6 +579,21 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
     if not isinstance(hair, list) or not all(isinstance(s, str) and s for s in hair):
         raise GameReviewError("hair_materials must be a list of slot names (or omitted to match hair/scalp)")
     rig = face_rig_info(source)
+    vertex_skin = recipe.get("vertex_skin_materials", [])
+    if (not isinstance(vertex_skin, list) or any(name not in skin for name in vertex_skin)
+            or (vertex_skin and not rig)):
+        raise GameReviewError("vertex_skin_materials must list skin slots on a rac face-rig source")
+    face_bones = recipe.get("face_bones", False)
+    if not isinstance(face_bones, bool) or (face_bones and not rig):
+        raise GameReviewError("face_bones must be a boolean and requires a rac face-rig source when enabled")
+    fit = recipe.get("portrait_fit", {})
+    limits = {"shorten_neck_m": .035, "eye_rim_m": .006, "blink_m": .006, "canine_inset_m": .008}
+    if not isinstance(fit, dict) or set(fit) - limits.keys() or (fit and not face_bones):
+        raise GameReviewError("portrait_fit requires face_bones and only supports " + ", ".join(limits))
+    fit = {k: _number(v, f"portrait_fit.{k}", 0., limits[k]) for k, v in fit.items()}
+    clear_ink = recipe.get("clear_face_ink", False)
+    if not isinstance(clear_ink, bool) or (clear_ink and not face_bones):
+        raise GameReviewError("clear_face_ink must be boolean and needs face_bones")
     rigid = recipe.get("rigid_head_materials", list(RIGID_HEAD_MATERIALS))
     if rig and "rigid_head_materials" not in recipe:     # the rig lists what turns with the head
         rigid = rigid + [m for m in rig["head_part_materials"] if m not in skin and m not in rigid]
@@ -792,11 +808,18 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
         "source": str(source),
         "source_sha256": source_hash,
         "skin_materials": skin,
+        "face_bones": face_bones,
+        "portrait_fit": fit,
+        "clear_face_ink": clear_ink,
+        "vertex_skin_materials": vertex_skin,
         "hair_materials": hair,
         "rigid_head_materials": rigid,
         "bake_morphs": bake,
         "bind": bind,
         "reshape": reshape,
+        # Width and vertical stretch on the centre line do not depend on where the rig sits.
+        "neck_profile": body_reshape.neck_profile(
+            reshape, {"midline_x": 0., "head_y": 0., "neck_y": 0.}) if reshape else None,
         "hand_fit": hand_fit,
         "arm_joints": arm_joints,
         "hair_motion": motion,
@@ -833,6 +856,7 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
             "bound": str(out / "02-rig" / f"{name}_bound.blend"),
             "manny": str(out / "03-manny" / f"{name}_manny.blend"),
             "finish": str(out / "04-finish" / f"{name}_game.blend"),
+            "facial": str(out / "04-finish" / f"{name}_facial.blend"),
             "coated": str(out / "04-finish" / f"{name}_coated.blend"),
             "fbx": str(out / "05-export" / f"{name}_{version}.fbx"),
             "textures": str(out / "05-export" / "textures"),

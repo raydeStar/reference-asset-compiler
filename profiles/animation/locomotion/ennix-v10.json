@@ -1,0 +1,40 @@
+{
+    "stance": {
+        "unwind_deg": 12,
+        "straighten_deg": 4,
+        "pelvis_lift_cm": 0.35,
+        "stagger_cm": 13,
+        "width_cm": 28,
+        "ankle_height_cm": 7.48,
+        "toe_out_deg": 9,
+        "sole_pitch_deg": 7.95,
+        "wrist_out_cm": 9.0,
+        "elbow_deg": 22,
+        "curl_deg": [
+            10,
+            18,
+            8
+        ],
+        "extra_out_r": 3.55,
+        "palm_slope_r": 0.285,
+        "wrist_forward_r": 3.0
+    },
+    "spread_cm": {
+        "Walk": 3.3,
+        "Jog": 3.6
+    },
+    "finger_curl_deg": {
+        "Walk": [
+            16,
+            26,
+            12
+        ],
+        "Jog": [
+            27,
+            42,
+            20
+        ]
+    },
+    "run_cm_s": 500,
+    "walk_cm_s": 166.6666667
+}

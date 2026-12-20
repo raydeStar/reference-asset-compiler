@@ -4513,3 +4513,128 @@ same smooth function of where it is, so a coat stays over a shirt and a face mor
 boxes and bands set in the recipe from the character's own measurements, and a warp that squeezes any bit of space
 below 0.3 of its volume is refused before it runs, since there a layer could pass through the one beneath it.
 
+
+### 2026-12-19 - Check the whole neck warp and the colour across the join
+
+Head and neck scales both add displacement in the overlap. Two settings of 1.14 made a test
+diameter 1.28 times its starting width at the chin. A positive Jacobian only excludes folding.
+Report peak width and vertical stretch before binding, then inspect the neck between the face
+and body camera distances. Ennix's revised profile peaked at 1.05.
+
+The 234 coincident pairs across the throat stayed together in both turns and with the jaw open.
+The lower section had 1,991 vertices sharing one UV below 1.47 m. Baking per-vertex colour to
+that single texel lost the shading. With the same rigged blend and game cameras, carrying the
+skin colour in RGB and the scatter mask in alpha eliminated the straight line across the throat.
+Check material transport before welding a seam or regenerating a character.
+
+A high rear hem can sit beyond the old 5 cm search. Fit the panel lengths independently and
+measure the result in motion. A closer fit to the cloth does not guarantee a lower swing angle
+or wall clearance. The knees, pelvis and collision constraints still drive the panels.
+
+## 2026-12-19 · Ennix V7, shorter neck and moving face
+
+A clean seam can still sit too high in a collar. Check the skull against the same fixed jacket
+in front and profile. In V7 the exported head and face controls moved down 22 mm, the upper
+neck moved 11 mm and the remaining joint origins held. The 234 seam pairs stayed together.
+The black spokes across the open mouth in V6 came from the inverted ink hull. Restricting
+the cut to ink faces near the measured eyes and teeth preserved the outline around the jaw.
+Use actual material membership after mesh reduction. Original triangle ranges no longer
+address the same features. The fitted blink still shows a sliver of iris.
+
+On the gym wall, pushing the pelvis farther out reduced penetration but worsened swing
+and pulled the wrists away. Test the hands and all six panels on the same climb. The smaller
+Reach03 shift still intersects the ledge and increases peak side and rear deflection.
+
+## 2026-12-20 | A held pose can masquerade as a valid moving idle
+
+An Unreal duplicate disappeared with its commandlet. A later pass sampled a held idle and a
+perfectly static character passed the pose envelope. Save each backup package explicitly, check
+save results, reject still sources and verify the reloaded pawn moves between loop endpoints.
+V10 recovered source motion from V7 with rest-axis compensation at the fingers.
+
+Matching the walk sample directly to the slower input produced 54 cm/s of median toe drift in
+both feet in the first V8 pass. Measure the blend in play. With a 500 cm/s axis and a midpoint
+sample at 250 the 167 cm/s input landed much better. Walk comparisons must include input speeds.
+A valid skeleton also failed every isolated nail probe in V7. Test one terminal joint at a time
+and compare the skinned nails of all ten digits before judging a curled grip.
+
+## 2026-12-20 | A climbing wall moves relative to the mesh between ticks
+
+A nearest-plane correction removed penetration but snapped a hem 63 cm relative to its
+root in one frame. Draw the panels around the lip, ease their release and keep their
+history through the climbing controller’s continuous TeleportPhysics updates. Move the
+capsule, start the traversal pose, then evaluate the mesh. With only a mesh prerequisite
+on climbing, the lower mantle still caught a thigh and sleeve even after the panel tips
+cleared. The ordered version cleared the low ledge at 30, 60 and 120 Hz. Record the actual
+surface and the bone traces separately. Watch that a sprint test stays on the runway.
+
+A hand’s authored shake could excuse an unrelated 12 cm foot snap under a body-wide
+velocity allowance. A single moving interval also suppressed the planted-foot alarm for a
+whole transition. Use per-joint allowances and measure common stationary intervals within
+blends. A momentarily slow foot at a swing reversal needs more evidence before calling it held.
+
+## 2026-12-20 | A correct raw animation can play with the wrong cadence
+
+In the straight Ennix sprint, the three raw readback keys agreed with the source within
+0.001 degrees. The first V12 run still had a 624 cm/s right toe median. Author L/R
+markers for the sync group. V13 had markers but the new sequence used a 30 Hz platform
+target for 60 Hz data. The 60 Hz game p90 toe speeds were 115.41 and 85.91 cm/s. Creating
+the sequence at a 60 Hz target in the isolated commandlet brought both to 6 cm/s in V14.
+V15 reproduced this on a fresh preview. Always check the creation rate, sync markers and
+the executing animation Blueprint. Keep a separate game receipt. The 30/120 fps runs
+still show more motion at contact edges. A single runtime rate cannot settle that question.
+
+Use actual boot weights for the offline contact fit. Planting keys alone missed a roughly
+5 mm dip between keys. A quarter-frame check caught it. Locking the neighbouring swing
+frames more tightly also made the knees snap. Keep a cyclic smoothness gate and inspect
+the whole stride. See work/animation-pilot-20261220/evidence.json.
+
+## 2026-12-20 • Keep explicit directions authoritative and measure the boot
+
+On Ennix the first turn constraint improved the push-off while making the sprint
+reversal worse (16.55 cm peak near-floor toe motion, previously 9.56). Keep phase
+counts and inspect the support foot in slow motion. V17 reduces the head snap but
+still reaches 9.57 cm on the sprint pivot. Preserve this case in comparisons.
+The local 1.2B model copied example routes. Even with independent prompts it
+missed three of six direction labels across five briefs. Check each proposed turn
+against explicit words, retain disagreements, and accept only bounded actions.
+A separate FBX failure came from almost neutral leaf eyes near an Euler singularity.
+Retain a whole eye track if any key departs from bind by at least 0.025 degrees.
+For neutral tracks use the bind orientation and verify every exported sample.
+Evidence is in work/ennix-transitions-20261220/evidence.json.
+
+## 2026-12-20 • Test the step after the pivot across the stride
+
+The first V18 heuristic improved the canonical reversal and worsened another timing
+to 14.36 cm. A later brace held too long and dragged through the first outgoing step.
+Keep a full set of phase offsets and the second pivot. Match controller sampling
+to the replay rate. Feeding 60 Hz steering into a 120 Hz replay created false jumps.
+Structured model output also admitted extra turns and wrong angles. Validate the
+ordered directions against explicit words, keep angles deterministic and expose
+disagreements. See work/ennix-pivots-20261220/evidence.json.
+
+## 2026-12-20 • Measure the forearm and hand together
+
+The sprint wrist stayed bent 81–83 degrees across its source cycle. Retain the idle
+hand basis, derive stride from the native limb positions, and let the forearm lead
+the wrist. Straightening alone carried the fingers into the coat. V20 had 56 of 121
+nearby samples in the straight sprint. The clearance-aware return path reduced
+that to two at launch on V22. V21's curl still looked splayed from the front.
+Gather the digits before flexion, keep the index softer, and check the signed
+order of distal joints along the knuckles. Head motion should be measured in
+world space through the pivot. See work/ennix-upper-20261220/evidence.json.
+
+## 2026-12-20 — Recovery is measured in the shot
+
+The Y-forward mesh uses left minus right for the positive lateral axis.
+V23's first hinge used the reverse axis. Retain axis-rejected under the
+recovery review. A 60 Hz event list at 120 Hz also failed the steering
+gate. Regenerating the list at the simulation rate passed unchanged checks.
+
+The preview viewer can load a master that the library refuses. Neutral morph
+targets account for most of the surplus here. Keep every master, reject posed
+or animated morphs in the video path and copy dense views without re-encoding.
+Shared byte ranges brought the 28-take GLB just within the 64 MiB boundary.
+The five parentless joints already carry travel. Moving only the first root
+back to rest and adding the path to the scene object doubles pelvis travel.
+Check an actual imported shot, including repeated seeks and a held end.

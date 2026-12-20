@@ -44,6 +44,8 @@ open_front         true for a coat open at the front: no vertex blends across
 top_blend_m        how far below the roots the coat hands over from the
                    pelvis/thigh weights to the chains (null: one segment).
 
+fit_hem            fit each chain to its panel within one segment or fail.
+
 Read by add_coat_chains.py by path (Blender's Python cannot import the
 package) and by rebuild_character.py, which checks the block before a build.
 """
@@ -60,6 +62,7 @@ DEFAULTS = {
     "leg_clearance_m": 0.12,
     "open_front": False,
     "top_blend_m": None,
+    "fit_hem": False,
 }
 CHAIN_NAME = re.compile(r"^([a-z][a-z0-9]*)_([lr])$")
 
@@ -108,6 +111,8 @@ def resolve_coat(block):
         raise ValueError("Coat leg_clearance_m must be positive.")
     if not isinstance(coat["open_front"], bool):
         raise ValueError("Coat open_front must be true or false.")
+    if not isinstance(coat["fit_hem"], bool):
+        raise ValueError("Coat fit_hem must be true or false.")
     return coat
 
 

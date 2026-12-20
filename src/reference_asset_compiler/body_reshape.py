@@ -157,6 +157,24 @@ def least_volume(spec: dict[str, Any], anchors: dict[str, float], step: float = 
     return float(np.linalg.det(jac).min())
 
 
+def neck_profile(spec: dict[str, Any], anchors: dict[str, float]) -> dict[str, Any] | None:
+    """Sample the combined warp on a neck-sized cylinder. This is a recipe diagnostic, not a mesh measurement."""
+    if "neck" not in spec:
+        return None
+    head, neck = spec["head"], spec["neck"]
+    radius = neck["radius_m"]
+    heights = np.linspace(min(head["from_z_m"], neck["from_z_m"]), head["chin_z_m"], 101)
+    axis = np.column_stack((np.full_like(heights, anchors["midline_x"]),
+                            np.full_like(heights, anchors["neck_y"]), heights))
+    edge = np.array([radius, 0., 0.])
+    width = (warp(axis + edge, spec, anchors)[:, 0] - warp(axis - edge, spec, anchors)[:, 0]) / (2 * radius)
+    height = np.diff(warp(axis, spec, anchors)[:, 2]) / np.diff(heights)
+    return {"peak_width_scale": round(float(width.max()), 4),
+            "at_source_z_m": round(float(heights[width.argmax()]), 4),
+            "min_vertical_scale": round(float(height.min()), 4),
+            "wider_than_both_settings": bool(width.max() > max(1., head["scale"], neck["scale"]) + 1e-5)}
+
+
 def check(spec: dict[str, Any], anchors: dict[str, float]) -> float:
     volume = least_volume(spec, anchors)
     if volume < FOLD_LIMIT:

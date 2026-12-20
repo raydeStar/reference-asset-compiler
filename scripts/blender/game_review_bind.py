@@ -71,6 +71,7 @@ def reshape(spec):
         name = body.material_slots[f.material_index].material.name if body.material_slots else '?'
         by_material[name] = max(by_material.get(name, 0.0), float(shift[list(f.vertices)].max()))
     return {'anchors_m': {k: round(float(v), 4) for k, v in anchors.items()}, 'least_volume': round(volume, 3),
+            'neck_profile': body_reshape.neck_profile(spec, anchors),
             'moved_vertices': int((shift > 5e-4).sum()), 'max_move_cm': round(float(shift.max()) * 100, 2),
             'max_move_cm_by_material': {k: round(v * 100, 2) for k, v in sorted(by_material.items()) if v > 5e-4},
             'shape_keys': len(me.shape_keys.key_blocks) if me.shape_keys else 0}

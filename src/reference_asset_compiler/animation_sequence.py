@@ -15,10 +15,8 @@ Every transition is measured on the assembled packet before anything is written:
 * the seam: how far the assembled pose leaves the span it continues at the blend's
   first and last frame (zero by construction; a guard on the blend itself);
 * the pose gap the blend covers, at its first and last frame;
-* the worst joint velocity jump inside the blend, beside the worst the two source
-  clips reach themselves around it;
-* foot slide, for each named foot the two clips both hold still across the blend
-  (planted is measured from the clips, never declared);
+* each joint's velocity jump inside the blend, compared to that joint in the sources;
+* foot slide during shared holds, including holds covering only part of the blend;
 * root position and heading continuity where the blend starts and ends.
 
 A transition beyond the stated tolerances is refused, naming the pair and the
@@ -400,17 +398,39 @@ def _positions(tracks, skeleton, feet):
     return world, points
 
 
-def _jumps(positions, fps, frames):
-    """The worst joint velocity change (cm/s) over the listed frames, from second differences.
-
-    Returns (cm/s, joint index, frame); (0, -1, -1) for no frames.
-    """
-    worst = (0.0, -1, -1)
+def _joint_jumps(positions, fps, frames):
+    """Peak velocity change and its frame per joint. A waving hand cannot excuse a snapping foot."""
+    worst = np.zeros(positions.shape[1])
+    at = np.full(len(worst), -1, dtype=int)
     for f in frames:
         change = np.linalg.norm(positions[f + 1] - 2 * positions[f] + positions[f - 1], axis=-1) * fps
-        if float(change.max()) > worst[0]:
-            worst = (float(change.max()), int(change.argmax()), f)
-    return worst
+        at[change > worst] = f
+        np.maximum(worst, change, out=worst)
+    return worst, at
+
+
+def _shared_holds(outgoing, incoming, path, fps, start, threshold):
+    """Intervals of low source speed. Ignore isolated slow samples near a swing reversal."""
+    def speeds(p):
+        return np.linalg.norm(np.diff(p, axis=0), axis=-1) * fps
+
+    def travel(p):
+        return float(np.linalg.norm(p[:, :2] - p[0, :2], axis=-1).max())
+
+    a, b = speeds(outgoing), speeds(incoming)
+    still = (a <= threshold) & (b <= threshold)
+    full = bool(still.all())
+    windows = []
+    # Indices of consecutive still intervals also delimit the inclusive frame range.
+    edges = np.flatnonzero(np.diff(np.r_[False, still, False]))
+    for first, last in edges.reshape(-1, 2):
+        if not full and last - first < max(2, math.ceil(fps / 12)):
+            continue
+        span = slice(first, last + 1)
+        windows.append({'frames': [int(start + first), int(start + last)],
+                        'slide_cm': travel(path[span]),
+                        'source_slide_cm': max(travel(outgoing[span]), travel(incoming[span]))})
+    return float(a.max()), float(b.max()), full, windows
 
 
 def assemble(packet: dict[str, Any], skeleton: dict[str, Any], request: dict[str, Any]):
@@ -543,29 +563,27 @@ def _measure(clip, per_span, spans, skeleton, request, fps, limits):
         seam = {'start_cm': gap(positions[s], out_pos[oi(s)])[0], 'end_cm': gap(positions[e], in_pos[ii(e)])[0]}
         pose_start, pose_start_joint = gap(out_pos[oi(s)], in_pos[ii(s)])
         pose_end, pose_end_joint = gap(out_pos[oi(e)], in_pos[ii(e)])
-        jump, joint, at = _jumps(positions, fps, range(s, e + 1))
+        peaks, peak_frames = _joint_jumps(positions, fps, range(s, e + 1))
+        joint = int(peaks.argmax())
+        jump, at = float(peaks[joint]), int(peak_frames[joint])
         out_frames = [f for f in range(max(s - 1, a['start_frame'] + 1), e) if oi(f) + 1 < len(out_pos)]
         in_frames = [f for f in range(s + 1, min(e + 2, span_end(b))) if ii(f) >= 1]
-        source_jump = max(_jumps(out_pos, fps, [oi(f) for f in out_frames])[0],
-                          _jumps(in_pos, fps, [ii(f) for f in in_frames])[0])
-        allowed_jump = max(limits['velocity_jump_cm_s'], source_jump + NOISE_CM_S)
+        source_peaks = np.maximum(_joint_jumps(out_pos, fps, map(oi, out_frames))[0],
+                                  _joint_jumps(in_pos, fps, map(ii, in_frames))[0])
+        allowances = np.maximum(limits['velocity_jump_cm_s'], source_peaks + NOISE_CM_S)
+        source_jump, allowed_jump = float(source_peaks[joint]), float(allowances[joint])
         slides = []
         for foot in feet:
             name = foot['name']
-            out_speed = float(np.linalg.norm(np.diff(out_points[name][oi(s):oi(e) + 1], axis=0), axis=-1).max() * fps)
-            in_speed = float(np.linalg.norm(np.diff(in_points[name][ii(s):ii(e) + 1], axis=0), axis=-1).max() * fps)
-            planted = out_speed <= limits['plant_speed_cm_s'] and in_speed <= limits['plant_speed_cm_s']
-            path = points[name][s:e + 1]
-            slide = float(np.linalg.norm(path[:, :2] - path[0, :2], axis=-1).max())
-            source_slide = max(
-                float(np.linalg.norm(out_points[name][oi(s):oi(e) + 1, :2] - out_points[name][oi(s), :2], axis=-1).max()),
-                float(np.linalg.norm(in_points[name][ii(s):ii(e) + 1, :2] - in_points[name][ii(s), :2], axis=-1).max()))
+            out_speed, in_speed, planted, holds = _shared_holds(
+                out_points[name][oi(s):oi(e) + 1], in_points[name][ii(s):ii(e) + 1],
+                points[name][s:e + 1], fps, s, limits['plant_speed_cm_s'])
             slides.append({'foot': name, 'bone': foot['bone'], 'outgoing_speed_cm_s': out_speed,
                            'incoming_speed_cm_s': in_speed, 'planted_in_both': planted,
-                           'slide_cm': slide if planted else None, 'source_slide_cm': source_slide if planted else None,
-                           'measured': planted,
-                           'note': None if planted else 'not planted in both clips across the blend, so a slide '
-                                                        'here is the clips\' own step, not the blend\'s'})
+                           'slide_cm': holds[0]['slide_cm'] if planted else None,
+                           'source_slide_cm': holds[0]['source_slide_cm'] if planted else None,
+                           'measured': planted, 'partial_holds': [] if planted else holds,
+                           'note': None if planted else 'No full-window hold. See partial_holds for shared intervals.'})
         root_out = out_world[:, top]
         root_in = in_world[:, top]
 
@@ -577,19 +595,25 @@ def _measure(clip, per_span, spans, skeleton, request, fps, limits):
                                     'end': float(np.linalg.norm(root_out[oi(e), :3, 3] - root_in[ii(e), :3, 3]))},
                 'heading_gap_deg': {'start': heading(root_out[oi(s)], root_in[ii(s)]),
                                     'end': heading(root_out[oi(e)], root_in[ii(e)])},
-                'velocity_jump_cm_s': _jumps(positions[:, top:top + 1], fps, range(s, e + 1))[0]}
+                'velocity_jump_cm_s': float(peaks[top])}
         problems = []
         if max(seam.values()) > limits['seam_cm']:
             problems.append(f"the assembled pose leaves its spans by {max(seam.values()):.4f} cm at a blend edge "
                             f"(limit {limits['seam_cm']:g} cm)")
-        if jump > allowed_jump:
-            problems.append(f'worst joint velocity jump {jump:.1f} cm/s ({names[joint]}, frame {at}) exceeds the '
-                            f"{limits['velocity_jump_cm_s']:g} cm/s limit and the {source_jump:.1f} cm/s the clips "
-                            'reach themselves')
+        if np.any(peaks > allowances):
+            bad = int(np.argmax(peaks - allowances))
+            problems.append(f'worst joint velocity jump {peaks[bad]:.1f} cm/s ({names[bad]}, frame {peak_frames[bad]}) '
+                            f"exceeds the {limits['velocity_jump_cm_s']:g} cm/s limit and the {source_peaks[bad]:.1f} "
+                            'cm/s this joint reaches in the sources')
         for row in slides:
             if row['measured'] and row['slide_cm'] > limits['foot_slide_cm']:
                 problems.append(f"{row['foot']} ({row['bone']}) slides {row['slide_cm']:.2f} cm while planted in both "
                                 f"clips (limit {limits['foot_slide_cm']:g} cm)")
+            for hold in row['partial_holds']:
+                if hold['slide_cm'] > max(limits['foot_slide_cm'], hold['source_slide_cm'] + 1e-5):
+                    first, last = hold['frames']
+                    problems.append(f"{row['foot']} ({row['bone']}) slides {hold['slide_cm']:.2f} cm during "
+                                    f"a shared hold on frames {first} to {last} (limit {limits['foot_slide_cm']:g} cm)")
         if root['position_gap_cm']['start'] > limits['root_gap_cm']:
             problems.append(f"the roots are {root['position_gap_cm']['start']:.2f} cm apart where the blend starts "
                             f"(limit {limits['root_gap_cm']:g} cm)")

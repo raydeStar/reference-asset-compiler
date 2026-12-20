@@ -2,7 +2,7 @@
 
 *Type: reference*
 
-Last updated: 2026-12-19. This file holds the current state only and is
+Last updated: 2026-12-20. This file holds the current state only and is
 rewritten in place. History is in [HANDOFF.md](HANDOFF.md) (append-only,
 dated); failures and retained lessons are in [DECISIONS.md](DECISIONS.md);
 scoped open work is in [AGENT_TASKS.md](AGENT_TASKS.md). The stage names below
@@ -28,6 +28,10 @@ with an exact skeleton, root motion extracted and events on their frames. A cook
 assembled package at a fixed 30, 60 and 120 Hz with 0 late frames. Engineering only: nobody has watched an assembled
 clip or the cooked playtest, and the artist's verdict on the motion is open (the launcher is outside the repository,
 on the workstation). Not yet applied to a game character's own clips.
+
+Local follow-up on 2026-12-20. The sequence compiler now tests velocity changes joint by
+joint and detects sliding during partial holds. These checks run before the shared export.
+Framewright's deployed compiler and interactive review remain separate verification steps.
 
 ### Portrait tools and local review
 
@@ -78,7 +82,72 @@ every morph the game drives, the smirk included. attempt07 (rac4, live face and 
 `work/ennix-game-20261218`) is the last build the artist drove from the webcam. Not yet passed by
 the artist in the game.
 
-**Moving in the game** (2026-12-19). The newest build is `work/ennix-game-20261219/game/attempt25` (recipe
+**Ennix recovery and video** (2026-12-20). Open
+`work/ennix-recovery-20261220/Review.html` for the V23 grounded motion review.
+The local director emits a second, bone-only video copy. The 28-clip
+`Ennix-Recovery.glb` passed Framewright import, binding and reopen using the
+compiler profile and shared travel. See [the recovery guide](RECOVERY.md).
+Review breathing, neck stability and weight release before any promotion.
+
+**Ennix upper body** (2026-12-20). Open `work/ennix-upper-20261220/Review.html`.
+V22 uses the V18 mesh and post-process with a new unarmed locomotion grid.
+See [upper-body motion](UPPER_BODY.md) for the local director and JSON interface.
+Watch the trailing arm and fingers at push-off, the head during the switchback and
+the walk from behind. Review only. No default character change.
+
+**Ennix sprint pivots and linked turns** (2026-12-20). Open `work/ennix-pivots-20261220/Review.html`.
+V18 adds a planted reversal and continuous steering. See [running turns](RUNNING_TURNS.md).
+All 14 courses ran at 60 Hz. Five also ran at 30 and 120 Hz. Both travel variants passed
+GLB/FBX checks. Framewright viewer playback passed. Review knee clearance, the turn out
+of the plant, and the second reversal in particular. No game default change or approval.
+
+**Ennix ground transitions** (2026-12-20). Open `work/ennix-transitions-20261220/Review.html`.
+V17 layers push-off, braking, turns and boot placement onto V15 before coat simulation.
+[Run a take](GROUND_MOTION.md) or play the review pawn. All 12 flat routes ran in Unreal.
+Both travel modes passed GLB and FBX checks and loaded in the isolated Framewright viewer.
+Inspect the sprint reversal first. Near-floor movement still peaks at 9.6 cm per 60 Hz tick.
+Pending visual approval. V15 remains the comparison. Game defaults are unchanged.
+
+**Ennix forward sprint** (2026-12-20). Open `work/animation-pilot-20261220/Review.html`.
+V15 is a separate animation preview on V11. The [local sprint runner](SPRINT_TAKES.md)
+rebuilt the same packet and GLB with a local 1.2B model. V15's 60 Hz straight-line
+replay passed. Review wrist shape, raised knee clearance, the blend into braking and
+the 30/120 fps contact differences. No change to the game default or human sign-off.
+
+**Coat and sprint review** (2026-12-20). Previous candidate `work/ennix-coat-20261220/Reach13/job.json`
+loads the V11 review mesh, the V10 fitted library and a separate mantle. Launch `Play-Ennix.ps1` in
+the parent folder. Use `-Previous` for V10. Inspect `Ennix-coat.mp4`, `Ennix-sprint.mp4` and
+`REVIEW.md`. V11 needs the local TheAetherWars skeletal control and editor module. The original
+mesh, FBX, graph and animation assets remain available. See the review for contact limitations.
+No cooked build, artist approval, budget waiver or replacement of the default pawn.
+
+**Rig and forward movement review** (2026-12-20). Earlier candidate
+`work/ennix-rig-20261220/V10`, rollback V7. See `REVIEW.md`, `Ennix-motion.mp4` and
+`Play-Ennix.ps1` in the V10 parent folder. The ten digit probes and 228 evaluated idle samples
+pass. In the review pawn at 500 cm/s the median near-ground toe speed fell from 55/42 to 6/6
+cm/s. Walking now uses 167 cm/s. Judge the hands, stance, pace and transitions in play.
+The mantle still crosses the wall and the coat still kicks on landing. Grips, other directions,
+face quality and the triangle overage remain open. No human acceptance or production change.
+
+**Shorter neck and expression review** (2026-12-19). Prior candidate `work/ennix-refine-20261219/V7`,
+rollback `work/ennix-neck-20261219/v6`. The artist found the neck still long in V6. V7 lowers the
+skull, jaw and eyes 22 mm and neck_02 11 mm. The other joint origins are unchanged on FBX reimport.
+The 234 seam pairs held through five Blender poses. Removing inner ink around the eyes and lips
+cleared the black bars across speech. Check the remaining blink slit, smile, collar and coat in
+motion with the artist. See `REVIEW.md`, `V7.json` and `Play-Ennix.ps1` in the new parent folder.
+The final FBX has 135,424 triangles against 80,000. No waiver, approval or production change.
+
+**Prior neck and deformation review** (2026-12-19). The artist rejected attempt25's neck and coat motion while
+liking the painted style. V6 is in `work/ennix-neck-20261219/v6`. See
+`Ennix-neck.png`, `Ennix-turn.png`, `Ennix-seam.png`, `Ennix-bones.png`, `game-review-v6.json` and
+`Play-Ennix.ps1` in the parent folder. V6 keeps the painted GLB, eases the neck warp and idle pitch,
+and transports skin RGB directly with scatter in alpha. The horizontal colour step visible in V5
+is gone in the matched views. All six coat panels have measured chain ends. The jaw and eyes
+have independent deform joints. The FBX isolation probe passed and Unreal retained 99 morphs and
+retargeted 47 clips. Webcam and game expression drivers remain morph-based. Pending artist review
+of the neck, eyes, mouth, coat and landing in play. No production change or waiver.
+
+**Prior movement baseline** (2026-12-19). `work/ennix-game-20261219/game/attempt25` (recipe
 `game-review-v4-coat.json`). Its coat skirt has six bone chains moved by the game's own coat physics, with gentler
 tuning and calmer front panels (`unreal.coat_physics` and its `groups`). His right foot no longer splays: standing
 and walking it turned out 47 and 35 degrees, from Manny's idle, and now 12 and 10, like his run

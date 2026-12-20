@@ -224,6 +224,12 @@ def swap(pawn):
     body = pawn.get_editor_property('mesh')
     mesh = unreal.load_asset(MESH)
     assert mesh, MESH
+    speed_space = UE.get('review_speed_blend')
+    if speed_space:
+        # Only the standalone review process changes the timing. No shared package is saved.
+        space = unreal.load_asset(speed_space)
+        if not space or not unreal.AetherReviewMotion.match_review_speed(space):
+            raise RuntimeError('Could not match sprint cadence to the review speed axis')
     abp = unreal.load_class(None, ABP_CLASS)
     assert abp, ABP_CLASS
     hidden = []
@@ -284,6 +290,15 @@ def fit_climb_reach(pawn):
     climb = pawn.get_component_by_class(cls) if cls else None
     if not climb:
         return {'applied': False, 'why': 'the player has no ClimbingComponent', 'asked': reach}
+    if (UE.get('coat_physics') or {}).get('solver') == 'AetherCoat':
+        # The climb moves the capsule, traversal starts the matching montage, then the
+        # mesh drapes over the pose. A stale pose puts a sleeve through the ledge.
+        mesh = pawn.get_editor_property('mesh')
+        mesh.add_tick_prerequisite_component(climb)
+        traversal = pawn.get_component_by_class(unreal.AetherTraversalAnimComponent)
+        if traversal:
+            traversal.add_tick_prerequisite_component(climb)
+            mesh.add_tick_prerequisite_component(traversal)
     settings = {}
     for prop, value in reach.items():
         hero = float(climb.get_editor_property(prop))
@@ -333,6 +348,8 @@ def closeup_steps():
                 for view in MOTION_VIEWS for fraction in MOTION_FRACTIONS]
     steps = [('face', look, view) for look in LOOKS for view in JOB['face_views']]
     steps += [('body', look, view) for look in LOOKS if look == 'default' or dresses(look) for view in JOB['body_views']]
+    if JOB.get('reshape') or JOB.get('face_bones'):
+        steps += [('neck', 'default', view) for view in JOB['body_views']]
     if FACE_PASS and 'face' in STATE:
         steps += [('expr', 'default', (state, view)) for state in JOB['face_states'] for view in FACE_PASS_VIEWS]
         steps += [('viseme', 'default', (shape, view)) for shape in JOB['visemes'] for view in FACE_PASS_VIEWS]
@@ -360,6 +377,8 @@ def hold_pose(body, pose):
 
 
 def shot_label(part, look, view):
+    if part == 'neck':
+        return f'neck_{view[0]}'
     if part == 'face':
         return f'{look}_face_{view[0]}'
     if part == 'pose':
@@ -395,6 +414,11 @@ def closeups(pawn, t):
         pawn.set_actor_tick_enabled(False)
         if not BASELINE:      # the baseline's motion steps set the hero's own clips
             freeze_idle(body)
+            if JOB.get('face_bones'):
+                actual = {str(body.get_bone_name(i)).lower() for i in range(body.get_num_bones())}
+                missing = {'jaw', 'eye_l', 'eye_r'} - actual
+                if missing:
+                    raise RuntimeError(f'Face bones missing in game: {sorted(missing)}')
         SHOTS.mkdir(parents=True, exist_ok=True)
         for old in SHOTS.glob('*.png'):
             old.unlink()
@@ -474,12 +498,17 @@ def closeups(pawn, t):
         name, yaw = view
         pitch, turn, orbit = -3, -yaw, 0
         boom.set_editor_property('target_arm_length', 430.0)
-        cam.set_field_of_view(36.0)
+        # Keep hair and soles in the silhouette check. Preserve the existing fixed cameras for earlier recipes.
+        cam.set_field_of_view(46.0 if part == 'body' and JOB.get('portrait_fit') else 36.0)
         if 'body_aim' not in STATE:      # one aim for every body and pose view: halfway up the bind height
             head, foot = body.get_socket_location('head'), body.get_socket_location('foot_l')
             at = pawn.get_actor_location()      # the turn axis, so a turned body stays centred
             STATE['body_aim'] = unreal.Vector(at.x, at.y, (head.z + foot.z) / 2 + 4)
         aim = STATE['body_aim']
+        if part == 'neck':
+            # The portrait crops the collar, and the full figure hides a kink in the throat.
+            aim = unreal.Vector(aim.x, aim.y, body.get_socket_location('neck_01').z + 2)
+            cam.set_field_of_view(15.0)
         if part == 'motion':      # clips carry her off her mark (climb, hang, a fall): follow the hips instead
             pelvis = body.get_socket_location('pelvis')
             aim = unreal.Vector(pelvis.x, pelvis.y, pelvis.z + 8)

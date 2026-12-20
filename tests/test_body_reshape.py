@@ -17,6 +17,16 @@ ANCHORS = {"midline_x": 0.0122, "neck_y": 0.0543, "head_y": 0.0199}      # Ennix
 MX, NY, HY = ANCHORS["midline_x"], ANCHORS["neck_y"], ANCHORS["head_y"]
 
 
+def test_neck_probe_reports_overlapping_head_and_neck_scale():
+    profile = br.neck_profile(ENNIX, ANCHORS)
+    assert profile["wider_than_both_settings"]
+    assert profile["peak_width_scale"] == pytest.approx(1.28)
+    assert profile["min_vertical_scale"] < 0.6
+    assert br.neck_profile({"shoulders": ENNIX["shoulders"]}, ANCHORS) is None
+    slimmer = {**ENNIX, "neck": {**ENNIX["neck"], "scale": 0.91}}
+    assert not br.neck_profile(slimmer, ANCHORS)["wider_than_both_settings"]
+
+
 def spec(**parts):
     return br.validate({**ENNIX, **parts})
 

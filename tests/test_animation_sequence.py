@@ -693,3 +693,36 @@ def test_the_published_schema_describes_the_request_the_stage_accepts():
                    {'spans': [dict(HALL_010[0], speed=2)]}):
         with pytest.raises(jsonschema.ValidationError):
             jsonschema.validate(request(**change), schema)
+
+
+def test_hand_motion_cannot_hide_a_new_foot_snap():
+    packet, skeleton = sequence_packet()
+    packet['clips']['Shift'] = copy.deepcopy(packet['clips']['Shake'])
+    for pose in packet['clips']['Shift']['tracks']['foot.L']:
+        pose[2] += 12.
+    spans = [span('a', 'idle', 'Shake', 0, 12, 0), span('b', 'idle', 'Shift', 11, 20, 11, 1)]
+    _, record = assemble(packet, skeleton, request(spans, events={}))
+    with pytest.raises(SequenceRefused, match=r'foot.L, frame 1[12]'):
+        refuse_failed(record, spans)
+
+
+def test_foot_can_finish_a_step_then_skate_during_the_same_crossfade():
+    packet, skeleton = sequence_packet()
+    packet['clips']['Land'] = clip(1., feet=lambda t: (3. if t > 0 else 4., 0.))
+    spans = [span('a', 'idle', 'Idle_Loop', 0, 30, 0), span('b', 'land', 'Land', 0, 24, 24, 6)]
+    _, record = assemble(packet, skeleton, request(spans, events={}))
+    with pytest.raises(SequenceRefused, match=r'left_foot .*frames 25.*30'):
+        refuse_failed(record, spans)
+
+
+def test_partial_holds_preserve_real_steps_and_ignore_isolated_slow_samples():
+    from reference_asset_compiler.animation_sequence import _shared_holds
+
+    # Two short holds with a step between. The single quiet interval at the end is too short.
+    p = np.zeros((10, 3))
+    p[:, 0] = [0, 0, 0, 0, 3, 3, 3, 3, 6, 6]
+    _, _, planted, windows = _shared_holds(p, p, p, 30, 12, 10)
+    assert not planted
+    assert [w['frames'] for w in windows] == [[12, 15], [16, 19]]
+    assert all(w['slide_cm'] == 0 and w['source_slide_cm'] == 0 for w in windows)
+    assert not _shared_holds(p, p, p, 60, 12, 10)[-1]

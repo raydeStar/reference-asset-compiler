@@ -118,6 +118,10 @@ if ($ReuseFrom) { $resolveArgs += @('--reuse-from', (Get-FullPath($ReuseFrom))) 
 Invoke-Logged -Step '00-job' -Exe $python -Arguments $resolveArgs
 $jobPath = Join-Path $out 'job.json'
 $job = Read-Json $jobPath
+if ($job.neck_profile -and $job.neck_profile.wider_than_both_settings) {
+    Write-Warning ("Head and neck scaling overlap. The neck probe reaches {0}x width at {1} m. Check the collar before ordering a larger shirt." -f
+        $job.neck_profile.peak_width_scale, $job.neck_profile.at_source_z_m)
+}
 if ($FaceLive -and -not $job.face_rig) { throw '-FaceLive needs a rac face-rig character (the recipe source has no face rig)' }
 $paths = $job.paths
 $receipt.job = $jobPath
@@ -207,9 +211,17 @@ Save-Receipt
 if ($Through -eq 'finish') { Write-Host "GAME_REVIEW_DONE through finish: $out"; return }
 
 $exportFrom = $paths.finish
+if ($job.face_bones) {
+    Invoke-Logged -Step '04-face-bones' -Exe $blenderPath -Arguments @('--background', '--python-exit-code', '1', $exportFrom,
+        '--python', (Join-Path $repoRoot 'scripts\blender\game_review_face_bones.py'), '--', $jobPath)
+    $exportFrom = $paths.facial
+    $receipt.face_bones = Read-Json ($exportFrom + '.json')
+    $receipt.facial_sha256 = Hash $exportFrom
+    Save-Receipt
+}
 if ($null -ne $job.coat) {        # after the finish, so a reused finish still gets its coat; never saved over it
     $coatReceipt = Join-Path (Split-Path $paths.coated) "$($job.name).coat.json"
-    Invoke-Logged -Step '04b-coat' -Exe $blenderPath -Arguments @('--background', '--python-exit-code', '1', $paths.finish,
+    Invoke-Logged -Step '04b-coat' -Exe $blenderPath -Arguments @('--background', '--python-exit-code', '1', $exportFrom,
         '--python', (Join-Path $repoRoot 'scripts\blender\add_coat_chains.py'), '--', '--profile', $jobPath,
         '--receipt', $coatReceipt, '--save-blend', $paths.coated, '--no-export')
     $receipt.coat = Read-Json $coatReceipt
@@ -222,6 +234,10 @@ Invoke-Logged -Step '05-export' -Exe $blenderPath -Arguments @('--background', '
     '--python', (Join-Path $repoRoot 'scripts\blender\export_game_review.py'), '--', $jobPath)
 $receipt.fbx = $paths.fbx
 $receipt.fbx_sha256 = Hash $paths.fbx
+if ($job.face_bones) {
+    Invoke-Blender '05-face-check' @('--python', (Join-Path $repoRoot 'scripts\blender\check_exported_face_bones.py'), '--', $jobPath)
+    $receipt.face_probe = Read-Json ($paths.fbx + '.bones.json')
+}
 Save-Receipt
 if ($Through -eq 'export') { Write-Host "GAME_REVIEW_DONE through export: $out"; return }
 

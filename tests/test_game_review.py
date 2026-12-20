@@ -475,3 +475,42 @@ def _coat_physics_build():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+@pytest.mark.parametrize("value", [True, "yes", 1])
+def test_face_bones_need_a_face_rig_and_an_explicit_boolean(tmp_path, value):
+    with pytest.raises(gr.GameReviewError, match="face_bones"):
+        gr.resolve(recipe(tmp_path, face_bones=value), tmp_path / "attempt", ROOT)
+
+
+def test_face_controls_and_paint_are_post_finish_options(tmp_path):
+    old = gr.resolve(rig_recipe(tmp_path), tmp_path / "old", ROOT)
+    job = gr.resolve(rig_recipe(tmp_path, face_bones=True, vertex_skin_materials=["skin"]), tmp_path / "new", ROOT)
+    assert job["face_bones"] and job["vertex_skin_materials"] == ["skin"]
+    assert job["paths"]["facial"] != job["paths"]["finish"]
+    assert gr.same_rig_inputs(job, old) == []
+    with pytest.raises(gr.GameReviewError, match="vertex_skin_materials"):
+        gr.resolve(rig_recipe(tmp_path, vertex_skin_materials=["teeth"]), tmp_path / "bad", ROOT)
+
+
+def test_portrait_fit_reuses_only_the_unmodified_finish(tmp_path):
+    old = gr.resolve(rig_recipe(tmp_path), tmp_path / "old", ROOT)
+    fit = dict(shorten_neck_m=.022, eye_rim_m=.003, blink_m=.002, canine_inset_m=.005)
+    spec = rig_recipe(tmp_path, face_bones=True, portrait_fit=fit, clear_face_ink=True)
+    job = gr.resolve(spec, tmp_path / "new", ROOT)
+    assert job["portrait_fit"] == fit and job["clear_face_ink"]
+    assert gr.same_rig_inputs(job, old) == []
+    assert old["portrait_fit"] == {} and not old["clear_face_ink"]
+
+
+@pytest.mark.parametrize("settings", [
+    dict(portrait_fit={"shorten_neck_m": .02}),
+    dict(face_bones=True, portrait_fit={"shorten_neck_m": 22}),
+    dict(face_bones=True, portrait_fit={"blink": .01}),
+    dict(face_bones=True, portrait_fit={"eye_rim_m": -.01}),
+    dict(clear_face_ink=True),
+    dict(face_bones=True, clear_face_ink="no"),
+])
+def test_reject_invalid_portrait_corrections(tmp_path, settings):
+    with pytest.raises(gr.GameReviewError, match="portrait_fit|clear_face_ink"):
+        gr.resolve(rig_recipe(tmp_path, **settings), tmp_path / "bad", ROOT)

@@ -11,6 +11,69 @@ It is a **review**: nothing here is production-ready, the saved player Blueprint
 never changed, and a failed production rig gate is recorded rather than waived. Mark judges the closeups and the play
 session; numbers in the receipt support that judgement and never replace it.
 
+## Neck, face and long coat review
+
+For a new painted character, start with the unaltered acquisition. Check the held idle and the head
+turn before changing the proportions. Use a new version number for each Unreal comparison. The
+importer clears the review destination for that version.
+
+* With a head reshape the resolved job includes `neck_profile`. It samples the combined width and
+  vertical stretch of a neck-sized cylinder from the lowest band to the chin. The launcher warns
+  when the two scales stack past either setting. Inspect the bind report and compare the four
+  `07-closeups/neck_*.png` shots in game. These appear with reshape or face bones. Changing the
+  reshape needs a new bind. A retarget pitch change can reuse a finish.
+* On a RAC face rig with lower teeth, separate eye surfaces and jaw and gaze morphs, set
+  `"face_bones": true`. After finish, the binder fits the lower teeth's opening arc and each
+  eyeball's two gaze arcs. It splits only the affected head weights, then reattaches the ink.
+  The three deform joints are `jaw`, `eye_l` and `eye_r`, parented to `head`. The FBX check
+  cycles them separately through eight degrees, checks movement and isolation, and checks source
+  controls and aliases against the baked rest receipt. See `*.fbx.bones.json`. Closeups also
+  require the three bones on the player. Expressions and the webcam still use morphs. Drive either
+  the joint or its equivalent morph for a given movement to avoid doubling it. Inspect the lids,
+  lip corners and ink at the intended range. These joints do not provide lid or lip correctives.
+* When whole patches of painted skin share a single UV, list those exact joined material names
+  under `vertex_skin_materials` on a RAC face rig. The FBX keeps their linear colour in RGB and
+  the hair scatter mask in alpha. Unreal multiplies the texture by RGB before grading. The source
+  must have a Color attribute, and paint must agree at each vertex. Other materials keep their
+  existing export path.
+* With `"fit_hem": true` inside `coat`, search upward from the specified hem in steps of at most
+  1 cm, within one segment and below the midpoint. A miss stops the build. Each panel uses its
+  own hit height for its chain and its weights. Check the recorded hit angles and heights, then
+  play a run, two jumps, landing and mantle. A successful fit cannot supply wall collision.
+
+These options run after the reusable finish. Leave them out for legacy behaviour. The
+Ennix V6 and V7 examples are in `work/ennix-neck-20261219/` and `work/ennix-refine-20261219/`.
+
+For a fitted RAC face with `face_bones` enabled, first compare front and side shots at the same
+camera and pose. If the jaw sits too high above the standing collar, start with just
+`portrait_fit.shorten_neck_m`. Here is the full V7 correction, in metres, for this particular rig.
+
+```json
+{
+  "face_bones": true,
+  "portrait_fit": {
+    "shorten_neck_m": 0.022,
+    "eye_rim_m": 0.0036,
+    "blink_m": 0.0035,
+    "canine_inset_m": 0.005
+  },
+  "clear_face_ink": true
+}
+```
+
+The skull drops rigidly, neck_02 drops halfway and the skin eases to zero displacement at
+`keep_below`. The build rejects a peak compression above 50%. The FBX check compares the
+neck, head and face joint heights with the expected rig within 0.1 mm and records the final
+triangle count. The earlier rig gate still describes the mesh before the finish.
+
+The eye rim adjustment recesses the outside edges of the eye caps. Blink moves each cap
+inward during closure. The canine adjustment tucks the outer upper teeth in on the raised
+side of a smile. These offsets assume the RAC face orientation and control names.
+If black spokes cross a moving mouth or lid, check the inverted hull. `clear_face_ink`
+removes ink faces around the measured teeth and eyes. Keep this off for a model without
+that shell. Inspect the neutral outline, blink, wide speech and smile from two angles.
+Use a new version for each Unreal import. A reused finish's own preview predates these edits.
+
 ## One command
 
 ```powershell
@@ -633,3 +696,71 @@ with the view's centre and width.
   no hem rule. Revisit only if a review flags it.
 - Other games: only The Aether Wars is wired (`unreal.game`).
 - Production readiness: deformation evidence, a cooked build and the ledger's gates, as everywhere else.
+
+## Fitting the review idle and forward movement
+
+Start from a fresh, successfully imported game review in a new version under
+`/Game/RAC/GameReview/<character>/V<number>`. The fitter requires the same body hierarchy, finger
+axes, clip names and blend space as the Ennix review. Keep its input job and import receipt together
+with the source FBX. The profile uses centimetres, seconds and degrees. Refit the measurements
+for a different body. A profile cannot repair a misplaced knuckle or a shared nail weight.
+
+From the repository root, set `$jobPath` to the new job.json. Run this once to hold the pose.
+
+```powershell
+$env:RAC_GAME_REVIEW_JOB = (Resolve-Path -LiteralPath $jobPath).Path
+$job = Get-Content -Raw -LiteralPath $env:RAC_GAME_REVIEW_JOB | ConvertFrom-Json
+$env:RAC_LOCOMOTION_PROFILE = (Resolve-Path profiles/animation/locomotion/ennix-v10.json).Path
+$env:RAC_LOCOMOTION_HOLD = '1'
+$editor = Join-Path $job.unreal.engine_dir 'UnrealEditor-Cmd.exe'
+$entry = (Resolve-Path scripts/ue5/fit_review_locomotion.py).Path
+& $editor $job.unreal.project -run=pythonscript "-script=$entry" -NullRHI -unattended -nop4 -nosplash
+if ($LASTEXITCODE) { throw 'The stance needs attention before its first step.' }
+```
+
+Inspect the held stance from front and side, including the soles and the fingers against the
+garments. Check evaluated poses as described in CHARACTER_ANIMATION.md. Once the held pose is
+sound, restore motion and fit the forward steps in the same PowerShell session.
+
+```powershell
+$env:RAC_LOCOMOTION_HOLD = '0'
+& $editor $job.unreal.project -run=pythonscript "-script=$entry" -NullRHI -unattended -nop4 -nosplash
+if ($LASTEXITCODE) { throw 'The stride fit stumbled. Inspect the commandlet log.' }
+$env:RAC_GAME_REVIEW_JOB = Join-Path $job.paths.unreal 'fitted-job.json'
+```
+
+The pass edits the review animations in place and saves source copies in BeforeFit for repeat fits.
+Use a fresh version after any source change. The original job preserves input speed only. The fitted
+job carries the revised walk speed. Look beside import.json for held.json and locomotion.json.
+Check motion between endpoints, skinned clearance, the loop seam and actual pawn displacement at
+each speed. The speed axis affects all directions. Only the forward walk and jog receive contact
+corrections. Inspect turns and strafes separately. Keep the review isolated pending artist acceptance.
+
+## V11 coat and speed review
+
+The local TheAetherWars editor build supplies Aether Coat, its editor graph node and
+AetherReviewMotion. Build the project with the matching runtime and editor sources before
+loading V11. Only its duplicated review mesh uses the new post-process. The default player
+and the original V10 review keep their prior graphs. The game exposes the active climb
+surface to the node. The node takes the snapshot on the game thread and uses positions
+in mesh space for the worker solve. A real discontinuity resets the drape. A continuous
+climb can use TeleportPhysics every tick and must retain the previous hem direction.
+
+To rebuild from a compatible successful review, set RAC_GAME_REVIEW_JOB to the source
+job, RAC_COAT_OUT to a fresh output directory and RAC_COAT_VERSION to an unused V number.
+Use the Unreal Python commandlet invocation above with scripts/ue5/build_coat_review.py.
+It shares the prior animation library and skeleton. It requires three links and a tip on each
+of the left and right front, side and back panels, in the Ennix coordinate convention.
+The new job and receipt reference a derived mesh. The existing FBX stays unchanged.
+
+The private fitted pull-up in work/ennix-coat-20261220/Reach13 is character specific.
+See its job, import mapping, clearance receipt and the parent ledge.py. The standalone
+player orders climbing, traversal and skeletal pose ticks, then applies the post-process
+to that pose. Its optional unreal.review_speed_blend selects the review blend space for
+in-memory speed-axis scaling. Never save this override into a rollback asset. The helper
+refuses targets outside the game review directory.
+
+Compare the same actions and rates, recording both the resolved skeletal chains and
+the weighted surface, including sleeves. A chain can clear the wall while a sleeve clips.
+The solver covers the active climbing surface and character legs. General world collision,
+fabric self-contact and Framewright baking are separate work.

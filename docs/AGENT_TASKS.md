@@ -14,7 +14,42 @@ crash, never kill GPU processes) apply to every task below.
 
 ## No GPU needed
 
-### Ennix in the game (2026-12-19)
+### Ennix in the game (2026-12-20)
+
+Review `work/ennix-recovery-20261220/Review.html` first. Compare the sprint
+stop to the jog, the rib lift and the return to quiet breathing. V23
+`Play-Ennix.ps1 -Previous` returns to V22. Verify a held video end and a
+moving shot with [the recovery guide](RECOVERY.md). Retain the V22 grid,
+the V18 rollback and source dependencies. Keep visual acceptance open.
+
+The earlier `work/ennix-upper-20261220/Review.html` and its sibling `Play-Ennix.ps1`
+are for V22. Use `-Previous` for V18. Check the hand passing the hip on launch and recovery,
+the brief head turn on reversal, the arm swing and wrist roll at jog and full sprint.
+Check the [upper-body guide](UPPER_BODY.md) before regenerating. Weapon grips, climbs,
+landings and idle are separate from this unarmed locomotion pass.
+
+The earlier `work/ennix-pivots-20261220/Review.html` and its sibling `Play-Ennix.ps1` are
+for V18. Use `-Previous` for V17. Inspect the double reversal in slow motion, especially
+knee clearance, the support foot and the first outgoing stride. Try hand-driven irregular
+timing and slopes. Review actual Framewright shot output separately from viewer playback.
+See [running turns](RUNNING_TURNS.md) for the model contract and limitations.
+
+The earlier `work/ennix-transitions-20261220/Review.html` and its sibling `Play-Ennix.ps1`
+for V17. Add `-Previous` for V15. See [ground motion](GROUND_MOTION.md).
+Check the quick sprint reversal at the pivot and first outgoing step, the shoulder lead
+in both directions, boot contact and the coat settling after the stop. Compare the centered
+Framewright clip with the Unreal replay. Retest mid-stride input changes and slopes separately.
+The older `work/animation-pilot-20261220/Play-Ennix.ps1` opens the V15 sprint on V11.
+Add `-Previous` for the V11 jog-based sprint. See [sprint takes](SPRINT_TAKES.md).
+Review the two recorded paths and test grabs from a hang, braking, landing, corners and uneven ground.
+Judge the dedicated sprint at normal speed and inspect its hand clearance at half speed.
+Check touchdown at 30 and 120 fps before generalising the 60 Hz result.
+Review the relaxed wrists, walk speed and jog transitions, then test weapon grips and side steps.
+The shorter neck comparison is in `work/ennix-refine-20261219/Ennix-neck.png`.
+Check the idle, both head turns, the jaw and eye controls, and the long
+coat on landing and at a wall. V11 uses the active climb plane and lip. Check other level contacts separately. The
+current webcam path uses morphs. Inspect the eyelid edge and lip corners before considering
+any switch to bone-driven gaze or speech. See [the review procedure](GAME_REVIEW.md#neck-face-and-long-coat-review).
 
 The game review's build `work/ennix-game-20261219/game/attempt14` has his body rig measured from inside the limbs,
 his hands kept off the coat, his forearms kept in the stand-in and his shirt under the coat
