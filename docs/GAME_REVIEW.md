@@ -119,7 +119,7 @@ Optional fields, each with the default that Remora needed:
 | `unreal.retarget_pose` | none (the installer's exact copy) | The character's own calibration of the Manny retargeter: `clavicles` (`manny` or `own_rest`), `clavicle_drop` (degrees), `pitch` (spine/neck bone -> degrees, + forward). Remora V13: `own_rest`, no drop, spine_01 -3, spine_03 -3, spine_05 -1, neck_01 -2. Manny source only. |
 | `unreal.glider_grip` | `false` | The Sailwing hangs from `spine_03` at the hero's flight offset, placed for Character02's hands; on Remora the hands stopped a few cm under the handles, open, uneven, wrists bent back (Mark on V14). On: the glider is moved for this character (the mean miss between her fist centres and his grip points, in the socket's frame; Remora 8 cm lower) and her glide clip is fitted per frame: her fist centre onto his grip point with his grip orientation (two-bone IK, elbow kept on its side) and his fist relative to the hand. The play script hangs the glider at the recorded offset. Remora V15; evidence `work/remora-run-20261109/glide-v15/`. Her right arm is up to 2.5 cm short at one moment of the loop. |
 | `unreal.climb_reach` | none (the hero's numbers) | Where the game's climbing component holds her body so her hands meet walls and ledges: `hang_feet_below_lip` (hero 207 cm), `hang_distance` (82), `wall_distance` (62); any left out keep the hero's (below). Remora V25: 195, 75.5, 56.5 (V24, before the shoulder joints moved: 191, 76, 55.5; V23, on its misplaced arm joints: 193.5, 74.5, 57). Set at runtime, so a change reuses steps 01-04. |
-| `unreal.coat_physics` | none (the game's tuning) | Only with a `coat` block: replaces the game's coat physics tuning for this review's AnimBP (`Tools/CoatPhysics.py` builds it; no game file changes). `cone_deg` (how far each chain segment may turn from its parent, 3-45), `drag` and `inertia` (how much the pawn's velocity and acceleration reach the coat, 0-1), `spring` (0-1000) and `damping` (0-1) pulling each segment back down the chain, `acc_clamp` (cm/s^2). Any left out keep the game's (30, 0.5, 0.6, 40, 0.6, 2500). Ennix: 15, 0.1, 0.2, 200, 0.9 (below, Coat motion). Not yet passed by the artist in play. |
+| `unreal.coat_physics` | none (the game's tuning) | Only with a `coat` block: replaces the game's coat physics tuning for this review's AnimBP (`Tools/CoatPhysics.py` builds it; no game file changes). `cone_deg` (how far each chain segment may turn from its parent, 3-45), `drag` and `inertia` (how much the pawn's velocity and acceleration reach the coat, 0-1), `spring` (0-1000) and `damping` (0-1) pulling each segment back down the chain, `acc_clamp` (cm/s^2). Any left out keep the game's (30, 0.5, 0.6, 40, 0.6, 2500). `groups` gives a chain group its own settings over those, by the group's name (`front` for `front_l` and `front_r`); a group the coat block has no chains for is refused. With `groups` the AnimBP is built in `scripts/ue5/coat_physics_build.py` from the game's own pieces, one chain at a time; without, the game's builder builds it as it is. Ennix: 15, 0.1, 0.2, 200, 0.9 (below, Coat motion). Not yet passed by the artist in play. |
 | `unreal.gait_style` | none | Clip name pattern (first match wins) -> `hip_roll`, `hip_yaw`, `hip_shift` (scales, 0.5-3), `narrow_cm` (0-6), `swing_clear` (0-1), `arm_in` and `upright` (degrees), `elbow_bend` (scale, 0.5-1.2). Remora V13 is Mark's pick F (below). Manny source only. |
 | `unreal` | The Aether Wars: project, level `/Game/MCP/L_AetherVault_MCP`, content root `/Game/RAC/GameReview`, player Blueprint, pawn class, walk key | Only this game is wired: its installer (`Tools/CharacterInstall.py`), animation slots and traversal clips. `project` defaults to `Documents/Unreal Projects/TheAetherWars/TheAetherWars.uproject` under the signed-in user's home and `engine_dir` to Epic's default UE 5.8 install; `RAC_GAME_PROJECT` and `RAC_UNREAL_ENGINE_DIR` move them for a workstation, and a recipe may name either. |
 
@@ -389,10 +389,44 @@ gives each chain's angle from hanging straight down. On the game's tuning the si
 degrees in the run and jumps and the chains moved 10 degrees with him standing still. Three tunings were filmed
 (`tune-v1` to `tune-v3`); `unreal.coat_physics` `{"drag": 0.1, "inertia": 0.2, "cone_deg": 15, "spring": 200,
 "damping": 0.9}` held the side and back chains to 33-47 degrees in the run and 40-61 in the jumps, kept the walk
-under 58, and still swings behind him in a run (attempt19, `film5/`, `v2-vs-base.jpg`). The front chains still
-reach 100-114 degrees with a knee raised high in a tuck or a climb: they ride up on the thigh, as a knee-length front
-panel does. `tools/coat_tune.ps1` rebuilds only the AnimBP with trial tuning, and `tools/coat_sweep.ps1` films each
-of a set of tunings; both are in `work/ennix-motion-20261219/tools/`.
+under 58, and still swings behind him in a run (attempt19, `film5/`, `v2-vs-base.jpg`). `tools/coat_tune.ps1`
+rebuilds only the AnimBP with trial tuning, and `tools/coat_sweep.ps1` films each of a set of tunings; both are in
+`work/ennix-motion-20261219/tools/`.
+
+On that one setting the front chains still reached 103-114 degrees in the jump's tuck and the climb, and as he stood
+up after a mantle the skirt flared out like wings. `tools/coat_lift.py` now gives the worst angle per chain group and
+how far the coat goes into a climbing wall while he climbs, hangs or mantles. Nine tunings were filmed (`tune-fA` to
+`tune-fE`, then `tune-dLegs`, `tune-dPlane`, `tune-dStill`, `tune-gDamp`); every chain simulates on its own, so a
+variant that changes one group leaves the others' numbers unchanged, and films of the same build repeat to the tenth
+of a degree:
+
+- A softer front spring alone (40 for 200) changed nothing. A tighter front cone alone (8) took 10-21 degrees off
+  the jumps and the climb, none off the ledge pull-up, and added 6 in the run.
+- Damping 1.0 did most of it: front cone 8, spring 60 and damping 1.0 took 29-46 degrees off the front in every
+  move, and spring 80 with damping 1.0 (the cone left at 15) did nearly as well.
+- Taking the leg spheres off the front lowered it further (the knee does lift the panels), but the spheres are what
+  keep the trousers inside the coat, so they stay. Taking off the pelvis plane, or feeding the coat none of the
+  pawn's motion, changed nothing.
+- Damping 1.0 on the side and back (side spring 120) halved their lift on the climb and still trails the coat
+  behind him in a run.
+
+Ennix's `unreal.coat_physics` is now `{"drag": 0.1, "inertia": 0.2, "cone_deg": 15, "spring": 200, "damping": 1.0,
+"groups": {"front": {"cone_deg": 8, "spring": 60}, "side": {"spring": 120}}}` (attempt20, `film6/`,
+`ennix-walk-jump-climb-v3.mp4`). Worst angle from hanging, front / side / back, v2 then v3:
+
+| Move | v2 (attempt19) | v3 (attempt20) |
+| --- | --- | --- |
+| Walk | 58 / 31 / 41 | 28 / 31 / 32 |
+| Run | 63 / 33 / 50 | 31 / 17 / 39 |
+| Jumps | 101-103 / 46-60 / 40-55 | 74-79 / 38-43 / 26-33 |
+| 7 m climb and pull-up | 111-114 / 85 / 68 | 72 / 39 / 35 |
+| Jump to a ledge, hang, pull up | 103 / 71 / 95 | 57 / 73 / 98 |
+
+While he climbs the coat now stays 21 cm clear of the wall (v2 went up to 25 cm in, 16 of 163 frames). Two moments
+remain. As he starts pulling up from a ledge hang his legs swing up behind him and the back chains kick to 93-98
+degrees for about 0.15 s. Through a mantle, his hips pass over the lip while the coat hangs below it, so the front
+panels go into the block (up to 67 cm, 21 of 30 mantle frames, in v2 too): the game's coat physics has no wall
+collision, and AnimDynamics limits follow bones, not the level.
 
 The shirt still came through the coat's upper back with the arms overhead; that was the bind's
 (`bind.upperarm_reach_cm`, above).

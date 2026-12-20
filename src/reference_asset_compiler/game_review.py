@@ -435,17 +435,36 @@ def _gait_style(raw: Any) -> dict[str, dict[str, float]] | None:
     return out
 
 
-def _coat_physics(raw: Any) -> dict[str, float] | None:
-    """The coat physics settings this character changes; any left out keep the game's."""
-    if raw is None:
-        return None
+def _coat_physics_settings(raw: Any, where: str) -> dict[str, float]:
     if not isinstance(raw, dict) or not raw:
-        raise GameReviewError(f"unreal.coat_physics must set at least one of {', '.join(COAT_PHYSICS)}")
+        raise GameReviewError(f"{where} must set at least one of {', '.join(COAT_PHYSICS)}")
     out: dict[str, float] = {}
     for key, value in raw.items():
         if key not in COAT_PHYSICS:
-            raise GameReviewError(f"unreal.coat_physics has an unknown setting {key!r}")
-        out[key] = _number(value, f"unreal.coat_physics.{key}", *COAT_PHYSICS[key])
+            raise GameReviewError(f"{where} has an unknown setting {key!r}")
+        out[key] = _number(value, f"{where}.{key}", *COAT_PHYSICS[key])
+    return out
+
+
+def _coat_physics(raw: Any, chain_groups: set[str]) -> dict[str, Any] | None:
+    """The coat physics settings this character changes, any left out keeping the game's; `groups` sets a chain
+    group's own (front for front_l and front_r) over those."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise GameReviewError(f"unreal.coat_physics must set at least one of {', '.join(COAT_PHYSICS)} or groups")
+    groups = raw.get("groups")
+    shared = {k: v for k, v in raw.items() if k != "groups"}
+    out: dict[str, Any] = _coat_physics_settings(shared, "unreal.coat_physics") if shared or groups is None else {}
+    if groups is not None:
+        if not isinstance(groups, dict) or not groups:
+            raise GameReviewError("unreal.coat_physics.groups must map chain groups to settings")
+        for group, settings in groups.items():
+            if group not in chain_groups:
+                raise GameReviewError(f"unreal.coat_physics.groups has {group!r}, which is not one of the coat's "
+                                      f"chain groups ({', '.join(sorted(chain_groups))})")
+        out["groups"] = {group: _coat_physics_settings(settings, f"unreal.coat_physics.groups.{group}")
+                         for group, settings in groups.items()}
     return out
 
 
@@ -728,9 +747,11 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
     unreal["retarget_pose"] = _retarget_pose(unreal["retarget_pose"])
     unreal["gait_style"] = _gait_style(unreal["gait_style"])
     unreal["climb_reach"] = _climb_reach(unreal["climb_reach"])
-    unreal["coat_physics"] = _coat_physics(unreal["coat_physics"])
-    if unreal["coat_physics"] and recipe.get("coat") is None:
+    if unreal["coat_physics"] is not None and recipe.get("coat") is None:
         raise GameReviewError("unreal.coat_physics tunes the coat block's chains: add a coat block")
+    chain_groups = ({name.rsplit("_", 1)[0] for name in _coat_profile(repo_root).resolve_coat(recipe["coat"])["chains"]}
+                    if recipe.get("coat") is not None else set())
+    unreal["coat_physics"] = _coat_physics(unreal["coat_physics"], chain_groups)
     if unreal["animation_source"] == "player" and (unreal["retarget_pose"] or unreal["gait_style"]):
         raise GameReviewError("unreal.retarget_pose and gait_style calibrate the Manny retargeter: "
                               "use animation_source manny")

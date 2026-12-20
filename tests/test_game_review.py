@@ -5,6 +5,7 @@ character inherits them rather than rediscovering the glow, the gaunt orange ski
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 from pathlib import Path
 
@@ -398,3 +399,37 @@ def test_coat_physics_tuning_needs_a_coat_and_stays_in_range(tmp_path):
                       ({}, "at least one of")):
         with pytest.raises(gr.GameReviewError, match=says):
             gr.resolve(recipe(tmp_path, coat=block, unreal={"coat_physics": bad}), tmp_path / "d", ROOT)
+
+
+def test_a_chain_group_takes_its_own_coat_physics_over_the_shared_settings(tmp_path):
+    block = {"chains": {"front_l": 45, "front_r": -45, "back_l": 150, "back_r": -150}}
+    tuning = {"drag": 0.1, "cone_deg": 15, "groups": {"front": {"cone_deg": 8, "damping": 1}}}
+    job = gr.resolve(recipe(tmp_path, coat=block, unreal={"coat_physics": tuning}), tmp_path / "a", ROOT)
+    assert job["unreal"]["coat_physics"] == {"drag": 0.1, "cone_deg": 15.0,
+                                             "groups": {"front": {"cone_deg": 8.0, "damping": 1.0}}}
+    only_front = {"groups": {"front": {"cone_deg": 8}}}                    # the rest keep the game's
+    assert gr.resolve(recipe(tmp_path, coat=block, unreal={"coat_physics": only_front}), tmp_path / "b",
+                      ROOT)["unreal"]["coat_physics"] == {"groups": {"front": {"cone_deg": 8.0}}}
+
+    build = _coat_physics_build()
+    per_chain = build.chain_tuning(["front_l", "front_r", "back_l", "back_r"], job["unreal"]["coat_physics"])
+    assert per_chain["front_l"] == per_chain["front_r"] == {"drag": 0.1, "cone_deg": 8.0, "damping": 1.0}
+    assert per_chain["back_l"] == per_chain["back_r"] == {"drag": 0.1, "cone_deg": 15.0}
+    assert build.chain_tuning(["front_l"], None) == {"front_l": {}}
+
+    for bad, says in (({"groups": {"side": {"cone_deg": 8}}}, "not one of the coat's chain groups \\(back, front\\)"),
+                      ({"groups": {"front": {"cone_deg": 90}}}, "unreal.coat_physics.groups.front.cone_deg"),
+                      ({"groups": {"front": {"stiffness": 1}}}, "unknown setting"),
+                      ({"groups": {"front": {}}}, "groups.front must set at least one of"),
+                      ({"groups": {}}, "must map chain groups"),
+                      ({"groups": ["front"]}, "must map chain groups")):
+        with pytest.raises(gr.GameReviewError, match=says):
+            gr.resolve(recipe(tmp_path, coat=block, unreal={"coat_physics": bad}), tmp_path / "c", ROOT)
+
+
+def _coat_physics_build():
+    """scripts/ue5/coat_physics_build.py: its chain_tuning() is plain Python; build() runs inside Unreal."""
+    spec = importlib.util.spec_from_file_location("rac_coat_physics_build", ROOT / "scripts" / "ue5" / "coat_physics_build.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module

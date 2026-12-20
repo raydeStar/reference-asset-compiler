@@ -735,15 +735,16 @@ def coat_physics(mesh):
     (Tools/CoatPhysics.py): an AnimDynamics post-process AnimBP on the mesh, which runs after whatever the pawn plays,
     with spheres on the thighs and calves that the chains stay outside. Skinned to the hips alone, a long skirt let the
     trousers through in every stride and jump (Ennix, 2026-12-19). The recipe's unreal.coat_physics replaces the
-    builder's tuning (any setting left out keeps the game's). A mesh without coat bones is left alone."""
+    builder's tuning (any setting left out keeps the game's), and its groups tune one chain group over that
+    (scripts/ue5/coat_physics_build.py). A mesh without coat bones is left alone."""
     import CoatPhysics as cp
-    chains = cp.coat_chains(mesh)
-    if not chains:
+    import coat_physics_build
+    if not cp.coat_chains(mesh):
         return None
     tuning = UE.get('coat_physics') or {}
-    abp = cp.build_anim_dynamics_abp(mesh, DEST, f'ABP_{TAG}_CoatPhysics', **tuning)
-    cp.assign_post_process(mesh, abp)
-    return {'chains': chains, 'anim_blueprint': abp.get_path_name(), 'tuning': tuning}
+    chains, abp = coat_physics_build.build(mesh, DEST, f'ABP_{TAG}_CoatPhysics', tuning)
+    return {'chains': chains, 'anim_blueprint': abp.get_path_name(), 'tuning': tuning,
+            'per_chain': coat_physics_build.chain_tuning(chains, tuning)}
 
 
 def main():

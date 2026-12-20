@@ -10747,3 +10747,27 @@ Tests: `tests/test_game_review_bind.py` (upper-arm reach on the open figure: the
 with the clamp run only before the later passes it failed at 0.10), `tests/test_add_coat_chains.py` (the coated
 blend kept, no FBX written), `tests/test_game_review.py` (the coat block, coat physics tuning and the new bind setting
 validated). Full suite: 2,054 passed, 12 skipped.
+
+### 2026-12-19 - Ennix's front panels calmed (v3)
+
+The artist asked for the front-panel fix and a v3 film. On one coat tuning the front panels rode a raised knee to
+103-114 degrees from hanging, and as he stood up after a mantle the skirt flared out like wings.
+
+- `unreal.coat_physics.groups` gives a chain group its own settings over the shared ones. With groups,
+  `scripts/ue5/coat_physics_build.py` builds the AnimBP from the game's own `CoatPhysics` pieces, one chain at a
+  time, in its builder's order; without, the game's builder runs as before. The import records each chain's
+  settings (`import.json` `coat_physics.per_chain`).
+- `work/ennix-motion-20261219/tools/coat_lift.py` gives the worst angle per chain group and the coat's depth in a
+  climbing wall. Nine tunings were filmed. Damping 1.0 did most of it; a softer spring alone did nothing; the leg
+  spheres do lift the front but keep the trousers in, so they stay; the pelvis plane and the pawn's motion are not
+  the cause ([GAME_REVIEW.md](GAME_REVIEW.md#coat-motion)).
+- Ennix attempt20 (`-ReuseFrom attempt19`): front cone 8, spring 60; side spring 120; damping 1.0 everywhere. The
+  climb's front went from 111-114 to 72 degrees, the jumps' from 101-103 to 74-79, the side and back on the climb
+  from 85 and 68 to 39 and 35. Every move still ends where it did (CLIMBING, MANTLING, NONE; HANGING, MANTLING,
+  NONE). Film: `film6/`, `ennix-walk-jump-climb-v3.mp4`, with v2 and v3 side by side for the jump, climb and ledge.
+- Left: the coat has no wall collision. Through a mantle the front panels go into the block (in v2 too), and the back
+  kicks to 93-98 degrees for about 0.15 s as he starts a ledge pull-up. The artist has not yet judged the coat in
+  play.
+
+Tests: `tests/test_game_review.py` (groups validated, refused for a chain group the coat lacks, and their settings
+reaching only that group's chains; with groups ignored the test fails).
