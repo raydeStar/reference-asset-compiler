@@ -33,6 +33,11 @@ his hands kept off the coat, his forearms kept in the stand-in and his shirt und
   (`work/ennix-motion-20261219/ennix-walk-jump-climb-v3.mp4`); the coat has no wall collision (the mantle, and the
   back's kick at the start of a ledge pull-up); and the installer (`CharacterInstall`) does not take the tuning yet.
   Accept: the artist passes the coat in play.
+- **Walk feet.** Built (2026-12-19): `unreal.gait_style` `toe_in_r` 35 on `MM_Idle` took his right foot from 35 to
+  10 degrees out on the walk and 47 to 12 standing (attempt22,
+  `work/ennix-motion-20261219/ennix-walk-toe-in-v4.mp4`). Left: the artist judges the walk in play; the game's own
+  hero has the same splay (32 degrees on the walk), from the same idle, and the game's installer does not take a
+  gait style. Accept: the artist's word.
 
 ### Face rig follow-ups (2026-12-18)
 

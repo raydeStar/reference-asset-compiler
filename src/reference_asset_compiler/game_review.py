@@ -255,7 +255,7 @@ game's files are not touched."""
 PITCH_BONES = ("spine_01", "spine_02", "spine_03", "spine_04", "spine_05", "neck_01", "neck_02", "head")
 GAIT_OPS = {"hip_roll": (0.5, 3.0), "hip_yaw": (0.5, 3.0), "hip_shift": (0.5, 3.0), "narrow_cm": (0.0, 6.0),
             "swing_clear": (0.0, 1.0), "arm_in": (-30.0, 30.0), "upright": (-15.0, 15.0), "elbow_bend": (0.5, 1.2),
-            "finger_relax": (0.0, 1.0)}
+            "finger_relax": (0.0, 1.0), "toe_in_l": (-30.0, 45.0), "toe_in_r": (-30.0, 45.0)}
 
 FACE_VIEWS = (("front", 0, -2), ("three_quarter", 35, -2), ("front_low", 0, 10))
 BODY_VIEWS = (("front", 0), ("three_quarter", 45), ("side", 90), ("back", 180))

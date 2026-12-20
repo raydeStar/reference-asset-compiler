@@ -27,6 +27,7 @@ global orientation; the character's own hip line can be skewed a few degrees).
 """
 import fnmatch
 import math
+import statistics
 
 import unreal
 
@@ -234,6 +235,45 @@ def _two_bone(hip, knee0, ankle0, hip0, target):
     return hip + scale(u, x) + scale(side, y), hip + scale(u, d)
 
 
+def planted_toe_out(frames, axes, side):
+    """Median toe-out of one foot, in degrees from the body's forward axis (+ toes away from the midline), over the
+    frames it is planted: its ball within 2 cm of the lowest it gets. A foot's direction is its ankle to its ball on
+    the ground plane. frames: [{bone: Xf}] in component space."""
+    fwd, lat, up = axes
+    outward = lat if side == 'r' else scale(lat, -1)
+    heights = [dot(f[f'ball_{side}'].pos, up) for f in frames]
+    floor = min(heights)
+    angles = []
+    for f, h in zip(frames, heights):
+        if h <= floor + 2.0:
+            d = f[f'ball_{side}'].pos - f[f'foot_{side}'].pos
+            angles.append(math.degrees(math.atan2(dot(d, outward), dot(d, fwd))))
+    return statistics.median(angles) if angles else None
+
+
+def inward_turn(axes, side, degrees):
+    """The signed angle about `up` (deg_axis) that turns a foot's toes `degrees` toward the body's midline."""
+    fwd, lat, up = axes
+    inward = scale(lat, -1) if side == 'r' else lat
+    return degrees if dot(deg_axis(up, 1.0).rotate_vector(fwd), inward) > 0 else -degrees
+
+
+def knee_turn(before, after, side):
+    """Median signed angle (degrees) the knee turned about the leg's hip-to-ankle line between two takes of the same
+    frames, over the frames where the knee is bent at least 2 cm off that line both times; None when it never is."""
+    angles = []
+    for b, a in zip(before, after):
+        offs = []
+        for f in (b, a):
+            hip, knee, ankle = f[f'thigh_{side}'].pos, f[f'calf_{side}'].pos, f[f'foot_{side}'].pos
+            line = unit(hip - ankle)
+            off = (knee - hip) - scale(line, dot(knee - hip, line))
+            offs.append(off if length(off) > 2.0 else None)
+        if None not in offs:
+            angles.append(math.degrees(math.atan2(dot(cross(offs[0], offs[1]), line), dot(offs[0], offs[1]))))
+    return statistics.median(angles) if angles else None
+
+
 def style_clip(seq, mesh, skeleton, axes, ops, pins=PIN_DEFAULT, relaxed=None):
     """Rewrite one sequence's tracks with the gait operations. relaxed: finger bone -> local rotation of the
     character's relaxed hand (her idle), what finger_relax blends toward. Returns a receipt."""
@@ -255,6 +295,10 @@ def style_clip(seq, mesh, skeleton, axes, ops, pins=PIN_DEFAULT, relaxed=None):
     k_roll, k_yaw, k_shift = ops.get('hip_roll', 1.0), ops.get('hip_yaw', 1.0), ops.get('hip_shift', 1.0)
     narrow, arm_in, upright = ops.get('narrow_cm', 0.0), ops.get('arm_in', 0.0), ops.get('upright', 0.0)
     elbow_bend = ops.get('elbow_bend', 1.0)
+    # toe_in turns a foot toward the midline about the vertical (its sole stays as level as it was), and the leg with
+    # it about the hip-ankle line, so the hip and ankle stay put and the knee follows the toes, as a turn from the hip
+    toe_in = {s: ops.get(f'toe_in_{s}', 0.0) for s in 'lr'}
+    turn = {s: inward_turn(axes, s, toe_in[s]) for s in 'lr'}
     finger_relax = ops.get('finger_relax', 0.0) if relaxed else 0.0
     fingers = set()
     if finger_relax:
@@ -277,6 +321,7 @@ def style_clip(seq, mesh, skeleton, axes, ops, pins=PIN_DEFAULT, relaxed=None):
             late.add(b)
     order = [b for b in names if b not in late] + [b for b in names if b in late]
     new_local = {b: [] for b in names}
+    after = []
     foot_err = 0.0
     # narrowing eases off on the foot that is in the air as it passes the planted one (swing_clear): a planted foot
     # keeps its full offset (no sliding), a passing foot swings around the standing leg instead of through its boot
@@ -327,24 +372,48 @@ def style_clip(seq, mesh, skeleton, axes, ops, pins=PIN_DEFAULT, relaxed=None):
                     knee, ankle = _two_bone(cur.pos, g0[f'calf_{s}'].pos, g0[f'foot_{s}'].pos, g0[b].pos, target)
                     foot_err = max(foot_err, length(ankle - target))
                     cur = Xf(cur.pos, from_to(g0[f'calf_{s}'].pos - g0[b].pos, knee - cur.pos) * g0[b].rot)
+                    if toe_in[s]:
+                        cur = Xf(cur.pos, deg_axis(unit(cur.pos - target), turn[s]) * cur.rot)
                 else:
                     aim = cur.rot.rotate_vector(l0[f'foot_{s}'].pos)
                     cur = Xf(cur.pos, from_to(aim, target - cur.pos) * cur.rot)
             elif b in ('foot_l', 'foot_r'):
-                cur = Xf(cur.pos, g0[b].rot)                               # soles kept
+                s = b[-1]
+                cur = Xf(cur.pos, (deg_axis(up, turn[s]) * g0[b].rot) if toe_in[s] else g0[b].rot)    # soles kept
             elif b in fingers:      # toward her relaxed hand: Manny's splayed fingers read as claws on her
                 step = scale(rotvec(l0[b].rot.inversed() * relaxed[b]), finger_relax)
                 cur = Xf(cur.pos, ng[p].rot * (l0[b].rot * from_rotvec(step)))
             elif b in pinned:
                 cur = ng[pinned[b]].compose(g0[pinned[b]].relative(g0[b]))
             ng[b] = cur
+        after.append(ng)
         for b in names:
             p = parents[b]
             new_local[b].append(ng[b] if p is None else ng[p].relative(ng[b]))
+    toe_out = {}
+    for s in 'lr':
+        if f'ball_{s}' not in names:
+            continue
+        before_deg, after_deg = planted_toe_out(glob, axes, s), planted_toe_out(after, axes, s)
+        toe_out[s] = {'before': None if before_deg is None else round(before_deg, 1),
+                      'after': None if after_deg is None else round(after_deg, 1)}
+        if toe_in[s] and before_deg is not None:
+            # checked where it is made: the planted foot must turn in by what was asked, and the knee with it
+            moved = before_deg - after_deg
+            knee = knee_turn(glob, after, s)
+            toe_out[s]['knee_turned'] = None if knee is None else round(knee, 1)
+            # the knee turns with the toes, about the hip-ankle line by the same signed angle; narrow_cm and the hip
+            # operations move the ankle or the hip as well, so with them only the foot is held to it
+            leg_alone = not narrow and k_roll == k_yaw == k_shift == 1.0
+            knee_off = knee is None or (leg_alone and abs(knee - turn[s]) > 1.0)
+            if abs(moved - toe_in[s]) > 0.5 or knee_off:
+                raise RuntimeError(f'{seq.get_name()}: toe_in_{s} {toe_in[s]} turned the planted foot {moved:.1f} degrees '
+                                   f'and the knee {knee} (degrees)')
     changed = _write_tracks(seq, names, loc, new_local, 'RAC gait style')
     unreal.EditorAssetLibrary.set_metadata_tag(seq, 'RACGaitStyle', ','.join(f'{k}={v}' for k, v in sorted(ops.items())))
     unreal.EditorAssetLibrary.save_loaded_asset(seq, False)
-    return {'keys': n, 'ops': ops, 'changed_bones': len(changed), 'max_foot_error_cm': round(foot_err, 3)}
+    return {'keys': n, 'ops': ops, 'changed_bones': len(changed), 'max_foot_error_cm': round(foot_err, 3),
+            'toe_out_deg': toe_out}
 
 
 def _write_tracks(seq, names, loc, new_local, label):

@@ -10771,3 +10771,26 @@ The artist asked for the front-panel fix and a v3 film. On one coat tuning the f
 
 Tests: `tests/test_game_review.py` (groups validated, refused for a chain group the coat lacks, and their settings
 reaching only that group's chains; with groups ignored the test fails).
+
+### 2026-12-19 - Ennix's right foot turned in (v4)
+
+The artist saw his toes pointing outward on the walk and asked for the right foot to be fixed.
+
+- Measured first (`work/ennix-motion-20261219/tools/toe_out.py` on the films, `clip_toe_out.py` on the clips in
+  Unreal): his right foot toed out 35 degrees on the walk and 47 standing, the left 4 in; the game's own hero
+  showed the same (32 on the walk), so it is the animation, not his skeleton. Every Manny walk and jog clip has both
+  feet within 13 degrees of straight ahead; Manny's idle has the right foot 47 out, and the game blends the idle
+  into the walk at walking speed.
+- `unreal.gait_style` takes `toe_in_l` and `toe_in_r`: the foot turns toward the midline about the vertical, the
+  thigh with it about the hip-ankle line, so the hip and ankle stay put and the knee follows. The clip receipt
+  gives the planted toe-out before and after and the knee's turn; the import stops if either is off.
+- Ennix attempt22 (`-ReuseFrom attempt20`): `toe_in_r` 35 on `MM_Idle` only. Standing 47 -> 12 degrees, walk
+  35 -> 10, run unchanged at 10, left foot unchanged; the knee turned 35 with the foot, and no foot moved. Film:
+  `film8/` (side walk, front walk, close run); `film7/` is the same moves from attempt21, built before the knee
+  check took a sign, and measures the same to the tenth of a degree. `ennix-walk-toe-in-v4.mp4` (cut from `film7`
+  and `film6`: v3 and v4 side by side, then from the front). The jumps and climb use other clips and were not filmed again.
+
+Tests: `tests/test_gait_toe_in.py` (with a stand-in for Unreal's vector and rotation types: either foot turns toward
+the midline on either hand of skeleton, by the angle asked, and the knee with it; a knee turned against the toes is
+told apart; with the turn's sign flipped or the knee's turn unsigned the tests fail), `tests/test_game_review.py`
+(the new settings' ranges). Full suite: all 2,075 pass or skip (the Blender ones skip without `RAC_BLENDER`).

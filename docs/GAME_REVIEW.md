@@ -120,7 +120,7 @@ Optional fields, each with the default that Remora needed:
 | `unreal.glider_grip` | `false` | The Sailwing hangs from `spine_03` at the hero's flight offset, placed for Character02's hands; on Remora the hands stopped a few cm under the handles, open, uneven, wrists bent back (Mark on V14). On: the glider is moved for this character (the mean miss between her fist centres and his grip points, in the socket's frame; Remora 8 cm lower) and her glide clip is fitted per frame: her fist centre onto his grip point with his grip orientation (two-bone IK, elbow kept on its side) and his fist relative to the hand. The play script hangs the glider at the recorded offset. Remora V15; evidence `work/remora-run-20261109/glide-v15/`. Her right arm is up to 2.5 cm short at one moment of the loop. |
 | `unreal.climb_reach` | none (the hero's numbers) | Where the game's climbing component holds her body so her hands meet walls and ledges: `hang_feet_below_lip` (hero 207 cm), `hang_distance` (82), `wall_distance` (62); any left out keep the hero's (below). Remora V25: 195, 75.5, 56.5 (V24, before the shoulder joints moved: 191, 76, 55.5; V23, on its misplaced arm joints: 193.5, 74.5, 57). Set at runtime, so a change reuses steps 01-04. |
 | `unreal.coat_physics` | none (the game's tuning) | Only with a `coat` block: replaces the game's coat physics tuning for this review's AnimBP (`Tools/CoatPhysics.py` builds it; no game file changes). `cone_deg` (how far each chain segment may turn from its parent, 3-45), `drag` and `inertia` (how much the pawn's velocity and acceleration reach the coat, 0-1), `spring` (0-1000) and `damping` (0-1) pulling each segment back down the chain, `acc_clamp` (cm/s^2). Any left out keep the game's (30, 0.5, 0.6, 40, 0.6, 2500). `groups` gives a chain group its own settings over those, by the group's name (`front` for `front_l` and `front_r`); a group the coat block has no chains for is refused. With `groups` the AnimBP is built in `scripts/ue5/coat_physics_build.py` from the game's own pieces, one chain at a time; without, the game's builder builds it as it is. Ennix: 15, 0.1, 0.2, 200, 0.9 (below, Coat motion). Not yet passed by the artist in play. |
-| `unreal.gait_style` | none | Clip name pattern (first match wins) -> `hip_roll`, `hip_yaw`, `hip_shift` (scales, 0.5-3), `narrow_cm` (0-6), `swing_clear` (0-1), `arm_in` and `upright` (degrees), `elbow_bend` (scale, 0.5-1.2). Remora V13 is Mark's pick F (below). Manny source only. |
+| `unreal.gait_style` | none | Clip name pattern (first match wins) -> `hip_roll`, `hip_yaw`, `hip_shift` (scales, 0.5-3), `narrow_cm` (0-6), `swing_clear` (0-1), `arm_in` and `upright` (degrees), `elbow_bend` (scale, 0.5-1.2), `finger_relax` (0-1), `toe_in_l` and `toe_in_r` (degrees toward the midline, -30 to 45). Remora V13 is Mark's pick F (below). Manny source only. |
 | `unreal` | The Aether Wars: project, level `/Game/MCP/L_AetherVault_MCP`, content root `/Game/RAC/GameReview`, player Blueprint, pawn class, walk key | Only this game is wired: its installer (`Tools/CharacterInstall.py`), animation slots and traversal clips. `project` defaults to `Documents/Unreal Projects/TheAetherWars/TheAetherWars.uproject` under the signed-in user's home and `engine_dir` to Epic's default UE 5.8 install; `RAC_GAME_PROJECT` and `RAC_UNREAL_ENGINE_DIR` move them for a workstation, and a recipe may name either. |
 
 Look settings: `roughness`, `specular`, `normal_strength` (0 drops the normal map), `saturation`, `albedo`,
@@ -267,8 +267,18 @@ came nearer than 21 cm to her mouth, and `arm_in` was not involved. `upright` st
 clip hunches (her backward walks leaned 10.5 degrees against the forward walk's 6: 4.5 on `MF_Unarmed_Walk_Bwd*`).
 `finger_relax` blends the fingers toward the character's own relaxed hand, taken from her retargeted `MM_Idle`:
 Manny's spread fingers in the jump and fall read as claws on her (0.7 on `MM_Jump`, `MM_Fall_Loop`, `MM_Land`, with
-`arm_in` 14 and 22 lowering upper arms that sat 61-67 degrees off her sides; V19). Each styled clip is tagged
-`RACGaitStyle`.
+`arm_in` 14 and 22 lowering upper arms that sat 61-67 degrees off her sides; V19). `toe_in_l` and `toe_in_r` turn a
+foot toward the midline about the vertical, sole as level as it was, and the thigh with it about the hip-ankle line,
+so the hip and ankle stay put and the knee follows the toes (a negative value turns it out). The clip's receipt
+(`import.json` `gait_style`) gives each foot's planted toe-out before and after and the angle the knee turned; the
+import stops if the planted foot did not turn by what was asked, or, with no other leg operation on the clip, the
+knee did not turn with it to within a degree. Each styled clip is tagged `RACGaitStyle`.
+
+Measure toe-out on the clip before choosing where to turn it. Ennix's right foot toed out 35 degrees on his walk,
+32 on the game's own hero, the left foot 3-4 degrees in on both; every walk and jog clip has both feet within 13 degrees of straight
+ahead (`MF_Unarmed_Walk_Fwd` right 5, `MF_Unarmed_Jog_Fwd` right 13). The splay is Manny's idle, right foot 47
+degrees out: the game blends it into the walk at walking speed. `toe_in_r` 35 on `MM_Idle` alone took the walk to
+10 degrees and the standing foot to 12, with the run unchanged at 10 (2026-12-19, Ennix V4).
 
 Remora V13, Mark's pick F (2026-11-09), from candidates S (calibration only) and F built and shot side by side in
 `work/remora-run-20261109` (sheets, `remora-run-motion.mp4`, `tools/`): walks hips roll 1.8, yaw 1.2, shift 1.5,
