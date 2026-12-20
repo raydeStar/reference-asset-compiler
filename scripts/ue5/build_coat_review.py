@@ -70,6 +70,25 @@ def build(job_path, out, version, momentum=None):
             transfer = breath
             ue['review_recovery'] = True
             ue['review_animation_version'] = job['version']
+        if os.getenv('RAC_TERRAIN_CONTACT') == '1':
+            if not ue.get('review_recovery'):
+                raise ValueError('Terrain needs the recovery graph')
+            terrain = ed.create_node_from_name('Animation|SkeletalControls|AetherTerrain',
+                                               unreal.Vector2D(-430, 700), [])
+            if not terrain:
+                raise RuntimeError('Build the Aether Terrain runtime and editor modules first')
+            control = terrain.get_editor_property('node')
+            for side in ('left', 'right'):
+                control.set_editor_property(side + '_sole', [unreal.Vector(*v) for v in hull[side]])
+                pairs = hull[side + '_heel']
+                if len(pairs) % 2 or not 8 <= len(pairs) <= 1024:
+                    raise ValueError('Use the paired heel calibration for this rig')
+                control.set_editor_property(side + '_heel', [unreal.Vector4(*v) for v in pairs])
+            terrain.set_editor_property('node', control)
+            cp._link(transfer, 'Pose', terrain, 'ComponentPose')
+            transfer = terrain
+            ue['review_terrain'] = True
+            ue['review_boot_samples'] = hull['boots_sha256']
         cp._link(transfer, 'Pose', node, 'ComponentPose')
         ue['review_momentum'] = True
     else:

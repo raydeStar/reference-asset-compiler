@@ -82,6 +82,14 @@ every morph the game drives, the smirk included. attempt07 (rac4, live face and 
 `work/ennix-game-20261218`) is the last build the artist drove from the webcam. Not yet passed by
 the artist in the game.
 
+**Ennix terrain and landing review** (2026-12-20). Open
+`work/ennix-grounding-20261220/Review.html` first. V25 adds per-boot
+ground sampling, heel clearance and impact response before the coat.
+Use `Ennix-Terrain.glb` and the matching static set for traveling shots.
+The [terrain guide](TERRAIN.md) covers the local director, calibration
+and Framewright placement. V24 was rejected for missed heel vertices.
+V23 is the rollback. Human motion review remains open.
+
 **Ennix recovery and video** (2026-12-20). Open
 `work/ennix-recovery-20261220/Review.html` for the V23 grounded motion review.
 The local director emits a second, bone-only video copy. The 28-clip

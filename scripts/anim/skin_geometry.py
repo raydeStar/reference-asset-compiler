@@ -35,7 +35,7 @@ def deform(data, transforms):
     return np.einsum("nv,nvi->ni", weights, points)
 
 
-def boot_data(rig):
+def boot_data(rig, *, full_soles=False):
     indices = {b.name: i for i, b in enumerate(rig.data.bones)}
     result = []
     for obj in bpy.context.scene.objects:
@@ -46,7 +46,8 @@ def boot_data(rig):
         if not any(g.name.startswith(("foot_", "ball_")) for g in obj.vertex_groups):
             continue
         data = skin_data(obj, indices)
-        # Select the actual boot mesh below its ankle/cuff, with the native rig's foot/ball weights.
+        # A heel can carry more calf than foot weight. Keep those vertices for
+        # terrain checks without changing historical gait-fitting inputs.
         sides = {}
         for side in "lr":
             groups = {
@@ -55,7 +56,7 @@ def boot_data(rig):
             sides[side] = [
                 v.index
                 for v in obj.data.vertices
-                if sum(g.weight for g in v.groups if g.group in groups) > 0.5
+                if sum(g.weight for g in v.groups if g.group in groups) > (0 if full_soles else 0.5)
             ]
         if any(sides.values()):
             used = sorted(set().union(*map(set, sides.values())))

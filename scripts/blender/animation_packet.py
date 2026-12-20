@@ -182,6 +182,7 @@ def main():
     p.add_argument("--clips", default="")
     p.add_argument("--render-views", action="store_true")
     p.add_argument("--boot-samples", action="store_true", help="Inspect weighted foot vertices for locomotion fitting")
+    p.add_argument("--full-soles", action="store_true", help="Include calf-dominant heel vertices for terrain checks")
     p.add_argument('--motion-fps', type=int, choices=(0, 12, 24, 30), default=0)
     p.add_argument('--ffmpeg', help='Explicit local FFmpeg executable for review videos')
     p.add_argument('--motion-width', type=int, choices=(180, 360), default=180)
@@ -221,14 +222,17 @@ def main():
         save(args.out / "skeleton.json", skeleton)
         if args.mode == "inspect":
             receipt["native_fingerprint"] = fingerprint(rig)
-            if args.boot_samples:
+            if args.boot_samples or args.full_soles:
                 from skin_geometry import boot_data
                 # Retain every influence, including the calf. An ankle bone is a poor substitute for a boot.
                 samples = []
-                for name, (vertices, indices, weights), sides in boot_data(rig):
+                for name, (vertices, indices, weights), sides in boot_data(rig, full_soles=args.full_soles):
                     samples.append(dict(mesh=name, points_cm=(vertices * [100, -100, 100]).tolist(),
                                         indices=indices.tolist(), weights=weights.tolist(), sides=sides))
-                save(args.out / "boots.json", dict(bones=[b.name for b in rig.data.bones], meshes=samples))
+                data = dict(bones=[b.name for b in rig.data.bones], meshes=samples)
+                if args.full_soles:
+                    data.update(full_soles=True, source_sha256=sha(args.source))
+                save(args.out / "boots.json", data)
             return
         before = fingerprint(rig)
         object_rest = rig.matrix_world.copy()

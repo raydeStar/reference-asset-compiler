@@ -16,7 +16,14 @@ crash, never kill GPU processes) apply to every task below.
 
 ### Ennix in the game (2026-12-20)
 
-Review `work/ennix-recovery-20261220/Review.html` first. Compare the sprint
+Open `work/ennix-grounding-20261220/Review.html` for the V25 support gate.
+Compare the lead foot, trailing heel and next step on the stairs, drop and
+running jump at normal and half speed. Check the coat over the knee and
+the return to gait. See [the terrain guide](TERRAIN.md). Use V25
+`Play-Ennix.ps1 -Previous` for V23. Keep the calibration, clips, evidence
+and original rig. No production switch or artist acceptance is recorded.
+
+For the prior pass, open `work/ennix-recovery-20261220/Review.html`. Compare the sprint
 stop to the jog, the rib lift and the return to quiet breathing. V23
 `Play-Ennix.ps1 -Previous` returns to V22. Verify a held video end and a
 moving shot with [the recovery guide](RECOVERY.md). Retain the V22 grid,

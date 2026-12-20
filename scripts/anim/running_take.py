@@ -12,7 +12,9 @@ from pathlib import Path
 
 import direct_sprint
 import sprint_take as tools
+import terrain_library
 from reference_asset_compiler import running_turns as turns
+from reference_asset_compiler import terrain_motion as terrain
 from reference_asset_compiler.upper_body import measure_upper
 from reference_asset_compiler.video_take import video_copy
 
@@ -21,8 +23,15 @@ def parse(raw):
     if not 0 < len(raw) <= 1024:
         raise ValueError("Use a short run request")
     req = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=tools.strict_object)
-    turns.schedule(req)
+    validate(req)
     return req
+
+
+def validate(req):
+    if isinstance(req, dict) and "terrain" in req:
+        terrain.validate(req)
+    else:
+        turns.schedule(req)
 
 
 def brief(text):
@@ -34,6 +43,19 @@ def brief(text):
         travel = "baked" if mode[1] == "baked" else "centered"
         text = text[: mode.start()]
     text = re.sub(r"[., ]+(?:(?:then|and) )?(?:brake|stop)(?: at the end)?$", "", text)
+    aliases = {
+        "up stairs": "stairs",
+        "up the stairs": "stairs",
+        "on level ground": "level",
+        "across a slope": "bank",
+        "off a ledge": "drop",
+        "and jump": "jump",
+    }
+    ground = re.fullmatch(r"(walk|jog) (" + "|".join((*terrain.ROUTES, *aliases)) + ")", text)
+    if ground:
+        request = dict(pace=ground[1], terrain=aliases.get(ground[2], ground[2]), travel=travel)
+        terrain.validate(request)
+        return request
     match = re.fullmatch(r"(?:continuous )?(jog|sprint)(?: continuously)?[ ,:]+(.+)", text)
     if not match:
         raise ValueError("Start with jog or sprint and give the turns in order")
@@ -63,6 +85,18 @@ def brief(text):
 
 def interpret(text, ask):
     explicit = brief(text)
+    if "terrain" in explicit:
+        prompt = (
+            "Return the terrain in JSON. A ledge means drop. Across a slope means bank. "
+            "Otherwise copy the terrain word from the brief."
+        )
+        raw = ask([dict(role="system", content=prompt), dict(role="user", content=text)])
+        try:
+            data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=tools.strict_object)
+        except (ValueError, RecursionError):
+            data = None
+        matched = data == {"terrain": explicit["terrain"]}
+        return explicit, dict(source="model" if matched else "explicit_brief", matched=matched)
     count = len(explicit["turns"])
     prompt = f"Extract exactly {count} turns in order. Copy left, right, or reverse for each. Turn around and U-turn mean reverse. Ignore speeds, angles, stopping and travel mode. Return JSON."
     result = ask([dict(role="system", content=prompt), dict(role="user", content=text)])
@@ -90,7 +124,7 @@ def interpret(text, ask):
 
 
 def local_direct(text, port, model):
-    count = len(brief(text)["turns"])
+    count = len(brief(text).get("turns", []))
     schema = dict(
         type="object",
         properties=dict(
@@ -104,6 +138,11 @@ def local_direct(text, port, model):
         required=["turns"],
         additionalProperties=False,
     )
+    if not count:
+        schema.update(
+            properties=dict(terrain=dict(type="string", enum=list(terrain.ROUTES))),
+            required=["terrain"],
+        )
     fmt = dict(type="json_schema", json_schema=dict(name="directions", strict=True, schema=schema))
     return interpret(
         text, lambda messages: direct_sprint.ask(port, model, messages, response_format=fmt)
@@ -112,7 +151,8 @@ def local_direct(text, port, model):
 
 def binding(profile):
     spec = tools.read(profile)
-    recovery = spec["schema"] == "rac.running-take.v3"
+    contact = spec["schema"] == "rac.running-take.v4"
+    recovery = contact or spec["schema"] == "rac.running-take.v3"
     upper = recovery or spec["schema"] == "rac.running-take.v2"
     if not upper and spec["schema"] != "rac.running-take.v1":
         raise ValueError("Unknown running profile")
@@ -182,18 +222,33 @@ def binding(profile):
         and ue["mesh"] == receipt["mesh"]["path"]
         and ue["dest"] == dest
         and ue.get("review_recovery", False) is recovery
+        and ue.get("review_terrain", False) is contact
     ):
         raise ValueError("Expected bound running mesh and graph")
-    return paths, ue, receipt, tools.bind(paths["rig"])
+    bound = tools.bind(paths["rig"])
+    if contact:
+        samples = bound[1]["boots"]
+        if tools.sha(samples) != ue.get("review_boot_samples") or not tools.read(samples).get(
+            "full_soles"
+        ):
+            raise ValueError("Use the full heel samples calibrated for this terrain graph")
+    return paths, ue, receipt, bound
 
 
 def capture(d, out, request, render, version, *, recovery=False):
-    control = turns.controls(request, recovery=recovery)
+    ground = "terrain" in request
+    control = (
+        {"directed": terrain.course(request)}
+        if ground
+        else turns.controls(request, recovery=recovery)
+    )
     script = out / "inputs.json"
     tools.write(script, control)
     env = os.environ.copy()
     env.pop("RAC_COURSES", None)
-    env["RAC_DIRECTED"] = str(script)
+    env.pop("RAC_DIRECTED", None)
+    env.pop("RAC_TERRAIN", None)
+    env["RAC_TERRAIN" if ground else "RAC_DIRECTED"] = str(script)
     cmd = [
         "pwsh",
         "-NoProfile",
@@ -218,8 +273,12 @@ def capture(d, out, request, render, version, *, recovery=False):
 
 
 def run(profile, req, audit, render):
-    turns.schedule(req)
+    validate(req)
     paths, ue, receipt, (rig, files, source, inspection) = binding(profile)
+    ground = "terrain" in req
+    if ground and not ue.get("review_terrain"):
+        raise ValueError("Use the terrain contact profile for these courses")
+    compiler = terrain if ground else turns
     out = Path(tempfile.mkdtemp(prefix="run-", dir=profile.parent))
     result = dict(
         status="blocked",
@@ -229,7 +288,7 @@ def run(profile, req, audit, render):
         plan=req,
         direction_checks=audit,
         profile_sha256=tools.sha(profile),
-        compiler_sha256=tools.sha(Path(turns.__file__)),
+        compiler_sha256=tools.sha(Path(compiler.__file__)),
         runner_sha256=tools.sha(Path(__file__)),
     )
     tools.write(out / "request.json", req)
@@ -253,13 +312,13 @@ def run(profile, req, audit, render):
             profile_binding=result["profile_sha256"],
             capture_sha256=result["samples_sha256"],
         )
-        packet, report = turns.compile_run(
+        packet, report = compiler.compile_run(
             req,
             data["scenarios"]["directed"]["rows"],
             tools.read(files["skeleton"]),
             tools.read(files["boots"]),
             provenance,
-            recovery=recovery,
+            **({} if ground else {"recovery": recovery}),
         )
         if ue.get("review_upper_body"):
             report["upper_body"] = measure_upper(data["scenarios"]["directed"]["rows"], check=True)
@@ -277,6 +336,12 @@ def run(profile, req, audit, render):
             result["framewright"] = video_copy(
                 out / "portable/animated.glb", out / "Framewright.glb", [report["clip"]]
             )
+        if ground:
+            result["video_clearance"] = terrain.video_clearance(out / "Framewright.glb", report)
+        if ground and req["travel"] == "baked":
+            stage = out / ("Ground-" + req["terrain"] + ".glb")
+            stage.write_bytes(terrain.ground_glb(req))
+            result["ground"] = dict(file=stage.name, sha256=tools.sha(stage), origin_m=[0, 0, 0])
         result.update(status="review_required", exports=exports)
     except (ValueError, KeyError, IndexError, TypeError, OSError, subprocess.SubprocessError) as e:
         result.update(status="rejected", reason=str(e)[:440])
@@ -291,6 +356,9 @@ def main():
     parser.add_argument("--port", type=int, default=1235)
     parser.add_argument("--plan-only", action="store_true")
     parser.add_argument("--render", action="store_true")
+    parser.add_argument(
+        "--reuse", action="store_true", help="Select the exact indexed terrain performance"
+    )
     args = parser.parse_args()
     try:
         raw = sys.stdin.buffer.read(1025)
@@ -300,17 +368,20 @@ def main():
             req, audit = local_direct(raw.decode("utf-8-sig"), args.port, args.model)
         else:
             req, audit = parse(raw), dict(source="json")
-        result = (
-            dict(
+        if args.reuse and (args.render or args.plan_only):
+            raise ValueError("Use --reuse alone to select a recorded take")
+        if args.reuse:
+            result = terrain_library.reuse(args.profile.resolve(), req, audit)
+        elif args.plan_only:
+            result = dict(
                 status="proposal",
                 plan=req,
                 direction_checks=audit,
                 human_approved=False,
                 production_ready=False,
             )
-            if args.plan_only
-            else run(args.profile.resolve(), req, audit, args.render)
-        )
+        else:
+            result = run(args.profile.resolve(), req, audit, args.render)
     except (
         ValueError,
         KeyError,

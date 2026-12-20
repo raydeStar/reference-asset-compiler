@@ -11038,3 +11038,27 @@ Framewright recovery film and an Unreal switchback. Human motion acceptance,
 a physical device, cooked gameplay and final generative video remain open.
 No asset promotion. Preserve V22, the fitted source dependencies, V18 and
 the module receipts from before the rebuild. The new profile is for video only.
+
+## 2026-12-20 · Ennix V25 terrain and landing review
+
+Use [Terrain takes](TERRAIN.md) and `work/ennix-grounding-20261220/Review.html`.
+The V25 graph is under `/Game/RAC/GameReview/Ennix/V25`. Unreal main
+`9135c90` adds the runtime and editor control and the isolated gym template.
+The review uses V22 fitted locomotion, V23 support and breathing, calibrated
+heels, a new post-process graph and the existing coat. No production switch.
+
+The same 11 courses were measured at 30, 60 and 120 Hz. The 60 Hz stair walk
+went from 8.53 cm penetration to 0.08 cm minimum clearance. Active near-ground
+drift went from 3.03 to 0.17 cm per frame with the expanded boot sample set.
+The running jump and ledge drop compressed by 28.62 and 24.87 cm respectively.
+All 14 scripted jog and sprint turn routes passed the existing movement,
+contact, upper-body and recovery checks.
+
+`Ennix-Terrain.glb` contains 22 clips with 115 joints. The GLB and FBX
+masters each passed 7,942 samples on reimport. The exported-skin check
+covers 7,647 low vertices per frame. The Framewright scene API test imported
+the library and static stairs, reopened the scene and measured the 40 cm
+rise. Keep the full masters, rig, calibration, profile, evidence.json and
+all prior source dependencies. V24 in `work/ennix-terrain-20261220` failed
+the expanded contact checks. V23 remains the rollback. Visual acceptance
+and manual gameplay review remain open.

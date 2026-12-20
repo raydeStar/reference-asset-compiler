@@ -4638,3 +4638,15 @@ Shared byte ranges brought the 28-take GLB just within the 64 MiB boundary.
 The five parentless joints already carry travel. Moving only the first root
 back to rest and adding the path to the scene object doubles pelvis travel.
 Check an actual imported shot, including repeated seeks and a held end.
+
+## 2026-12-20 · Measure the heel after bending the knee
+
+The V24 contact solver cleared the earlier sample set, but its video mesh
+still sank into the ground. Several low vertices carry about 42% foot
+weight and the balance follows the calf and twist. A majority-foot cutoff
+excluded them. This was a sampling error even with accurate joint reimports.
+V25 retains the mixed weights, checks heel support after leg IK and reskins
+the actual four-influence video export. The new check rejected 10 of the 22
+V24 takes. Keep both the negative and positive sets. A 120 Hz ledge test
+also exposed a sharp capsule descent before falling. Never apply that
+takeoff compensation to the touchdown frame.

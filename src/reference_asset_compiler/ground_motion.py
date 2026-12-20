@@ -139,7 +139,7 @@ def compile_route(rows, spec, skeleton, boots, provenance):
     return native_take(rows, route, spec["travel"], report, skeleton, boots, provenance)
 
 
-def native_take(rows, route, travel, report, skeleton, boots, provenance):
+def native_take(rows, route, travel, report, skeleton, boots, provenance, *, surface=None):
     """Recover native local transforms from one continuous 60 Hz game performance."""
     if travel not in ("centered", "baked"):
         raise ValueError("Unknown travel mode")
@@ -190,7 +190,16 @@ def native_take(rows, route, travel, report, skeleton, boots, provenance):
         raise ValueError("Reconstructed tracks do not match gameplay")
     for side in "lr":
         sole = _soles(boots, names, bind, side)(recovered)
-        floor = sole[:, :, 2].min(1)
+        clearance = sole[:, :, 2]
+        if surface is not None:
+            if travel == "centered":
+                sole[:, :, :2] += np.asarray(path)[:, None, :2]
+            clearance = clearance - surface(sole[:, :, 0], sole[:, :, 1])
+            if not np.isfinite(clearance).all():
+                raise ValueError("Invalid ground height")
+        floor = clearance.min(1)
+        if surface is not None:
+            report[side + "_clearance_cm"] = floor.round(4).tolist()
         report[side + "_floor_cm"] = round(float(floor.min()), 4)
         if floor.min() < -0.8 or max(abs(floor[0]), abs(floor[-1])) > 1.0:
             raise ValueError("Boot floor error on " + side)
