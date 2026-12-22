@@ -9,7 +9,8 @@ blender -b <manny.blend> --python game_review_finish.py -- <job.json> <out.blend
 2. Colour attribute 'ScatterMask' (R=G=B): 0 on skin within scatter_mask_m[0] of hair, 1 beyond scatter_mask_m[1].
    The skin material multiplies its subsurface opacity by it, so the hair's shadow edge does not glow red.
 3. Ink outline shells take the weights and shape-key deltas of the surface they outline (nearest vertex not ink).
-4. The head and neck turned and tilted, rendered at the jaw: the chin must turn with the head, with no step.
+4. The ink outline inside the lips is removed when the job says so (a rac face-rig's teeth measure the opening).
+5. The head and neck turned and tilted, rendered at the jaw: the chin must turn with the head, with no step.
 """
 import json
 import math
@@ -27,7 +28,7 @@ out, pose_png = Path(args[1]), Path(args[2])
 sys.path.insert(0, str(Path(job['repo_root']) / 'src'))
 from reference_asset_compiler.game_review import blend_weights, head_chain, is_hair, material_kind, smoothstep  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ink_shells import follow_outlined  # noqa: E402
+from ink_shells import clear_mouth, follow_outlined  # noqa: E402
 from single_sided import cull_back_faces, single_sided  # noqa: E402
 
 rig = next(o for o in bpy.data.objects if o.type == 'ARMATURE')
@@ -155,6 +156,11 @@ if motion.get('enabled', True):
 # shells and not the shells, which came through under the jaw as black blotches when the head turned.
 ink_ids = {i for i, name in enumerate(mats) if 'ink outline' in name.lower()}
 shell_report = follow_outlined(obj, ink_ids)
+# last of the mesh edits: it renumbers the vertices
+mouth_report = None
+if job.get('clear_mouth_ink'):
+    teeth = set(job['face_rig']['teeth_materials'])
+    mouth_report = clear_mouth(obj, ink_ids, {i for i, name in enumerate(mats) if name in teeth})
 out.parent.mkdir(parents=True, exist_ok=True)
 bpy.ops.wm.save_as_mainfile(filepath=str(out.resolve()))
 
@@ -169,6 +175,7 @@ report = {
     'rigid_materials': sorted({m for m in mats if material_kind(m, job) == 'rigid'}),
     'hair_motion': sway_report,
     'ink_shells': shell_report,
+    'mouth_ink': mouth_report,
 }
 assert report['chin_carried_by'].get('head', 0) > 0.98, report['chin_carried_by']
 

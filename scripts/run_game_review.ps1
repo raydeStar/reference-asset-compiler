@@ -230,6 +230,14 @@ if ($null -ne $job.coat) {        # after the finish, so a reused finish still g
     $exportFrom = $paths.coated
     Save-Receipt
 }
+# What the game would show and Blender hides: holes in single-sided cloth, ink over the teeth. Recorded, never a stop.
+Invoke-Logged -Step '04c-surface-check' -Exe $blenderPath -Arguments @('--background', '--python-exit-code', '1', $exportFrom,
+    '--python', (Join-Path $repoRoot 'scripts\blender\game_review_surface_check.py'), '--', $jobPath, $paths.surface)
+$receipt.surface_check = Read-Json (Join-Path $paths.surface 'surface-check.json')
+Save-Receipt
+foreach ($item in @($receipt.surface_check.look_at)) {
+    Write-Host "  LOOK AT $($item.picture): $($item.fault). Fix: $($item.fix) (docs\GAME_REVIEW_FIXES.md)" -ForegroundColor Yellow
+}
 Invoke-Logged -Step '05-export' -Exe $blenderPath -Arguments @('--background', '--python-exit-code', '1', $exportFrom,
     '--python', (Join-Path $repoRoot 'scripts\blender\export_game_review.py'), '--', $jobPath)
 $receipt.fbx = $paths.fbx
@@ -257,7 +265,7 @@ if ($dest -like '/Game/RAC/*') {      # the review's own folder: cleared on disk
 New-Item -ItemType Directory -Force -Path $paths.unreal | Out-Null
 $env:RAC_GAME_REVIEW_JOB = $jobPath
 Invoke-Logged -Step '06-unreal' -Exe (Join-Path $engine 'UnrealEditor-Cmd.exe') -Arguments @($project, '-run=pythonscript',
-    "-script=$(Join-Path $repoRoot 'scripts\ue5\game_review_import.py')", '-unattended', '-nop4', '-nosplash', '-stdout',
+    "-script=$(Join-Path $repoRoot 'scripts\ue5\game_review_import.py')", '-unattended', '-EnablePlugins=GeometryScripting', '-nop4', '-nosplash', '-stdout',
     "-abslog=$(Join-Path $out 'logs\06-unreal-engine.log')")
 $import = Read-Json (Join-Path $paths.unreal 'import.json')
 if (-not $import.ok) { throw "the Unreal import failed: see $(Join-Path $paths.unreal 'import.json')" }

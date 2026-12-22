@@ -384,6 +384,21 @@ def track_limb(cast, start, direction, step, count, reach, follow=True):
     return out
 
 
+def spine_above_hips(heights, hip_z, template, H):
+    """New heights for the pelvis and lower spine of a body whose measured hip joints came out above the template
+    pelvis (long legs under a high crotch); None when the pelvis is already above them. The pelvis goes as far over
+    the hip joints as Manny's does and spine_01 to spine_04 keep their shares of the way up to spine_05, which stays.
+    `heights` and `template` map joint names to z, the template's as shares of its height."""
+    if heights["pelvis"] >= hip_z:
+        return None
+    pelvis = hip_z + (template["pelvis"] - template["thigh_l"]) * H
+    top = heights["spine_05"]
+    reach = template["spine_05"] - template["pelvis"]
+    out = {name: pelvis + (top - pelvis) * (template[name] - template["pelvis"]) / reach
+           for name in ("spine_01", "spine_02", "spine_03", "spine_04")}
+    return dict(out, pelvis=pelvis)
+
+
 def crotch_from_below(cast, mid_x, leg_y, floor_z, H):
     """The crotch as the first surface above the floor between the legs, at the legs' own depth: a coat's back panel
     or open front hangs behind or in front of that line, not on it. Nine rays round the point; None unless five
@@ -665,6 +680,16 @@ def main() -> int:
         toe_y = float(foot[:, 1].min()) if len(foot) else ay - 0.14 * H
         joints["ball_" + side] = [float(ax_), toe_y + 0.4 * (ay - toe_y), float(lo[2] + 0.005 * H)]
         joints["toe_end_" + side] = [float(ax_), toe_y, float(lo[2] + 0.005 * H)]
+
+    # Hip joints above the pelvis turn the hips inside out: Remora's true hips (2026-12-21) are 5 cm over Manny's share.
+    raised = spine_above_hips({k: joints[k][2] - lo[2] for k in ("pelvis", "spine_05")}, joints["thigh_l"][2] - lo[2],
+                              {k: v[2] for k, v in T.items()}, H)
+    if raised:
+        notes.append("pelvis: {0:.3f} m, over the measured hip joints, not {1:.3f} m by proportion".format(
+            raised["pelvis"], joints["pelvis"][2] - lo[2]))
+        for name, z in raised.items():
+            c = torso_centroid(lo[2] + z)
+            joints[name] = [mid_x, float(c[1]) if c is not None else joints[name][1], float(lo[2] + z)]
 
     def beyond_torso(side_sign, cloud):
         # Below the chest an arm point must reach further out, so gear on the hips and thighs (a thigh pouch,

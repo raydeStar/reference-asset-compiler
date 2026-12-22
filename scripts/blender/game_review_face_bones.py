@@ -4,7 +4,6 @@ import sys
 from pathlib import Path
 
 import bpy
-import bmesh
 import numpy as np
 from mathutils import Vector
 
@@ -12,7 +11,7 @@ job = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text(encoding="ut
 sys.path.insert(0, str(Path(job["repo_root"]) / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from reference_asset_compiler.face_bones import eye_fit, jaw_fit, neck_drop, rim_weight  # noqa: E402
-from ink_shells import follow_outlined  # noqa: E402
+from ink_shells import follow_outlined, mouth_opening, remove_faces  # noqa: E402
 
 arm, = [o for o in bpy.data.objects if o.type == "ARMATURE"]
 obj, = [o for o in bpy.data.objects if o.type == "MESH"]
@@ -156,21 +155,18 @@ if job.get("clear_face_ink"):
     mesh.polygons.foreach_get("material_index", material)
     target = np.zeros(len(material), bool)
     for name, (_, weights, _) in controls.items():
-        points = (base + delta)[np.r_[lower, upper] if name == "jaw" else np.flatnonzero(weights)]
-        half = np.ptp(points[:, 0]) / 2
-        centre = (points.min(0) + points.max(0)) / 2
-        centre[1] = points[:, 1].min()
-        radii = [1.12, .92, .57] if name == "jaw" else [1.22, .92, .83]
-        target |= np.sum(((centres - centre) / (half * np.array(radii))) ** 2, axis=1) < 1
+        if name == "jaw":
+            centre, radii = mouth_opening((base + delta)[np.r_[lower, upper]])
+        else:
+            points = (base + delta)[np.flatnonzero(weights)]
+            centre = (points.min(0) + points.max(0)) / 2
+            centre[1] = points[:, 1].min()
+            radii = np.ptp(points[:, 0]) / 2 * np.array([1.22, .92, .83])
+        target |= np.sum(((centres - centre) / radii) ** 2, axis=1) < 1
     remove = target & np.isin(material, list(ink))
     if not remove.any():
         raise ValueError("No inner ink found around the lids or lips")
-    bm = bmesh.new()
-    bm.from_mesh(mesh)
-    bmesh.ops.delete(bm, geom=[f for f in bm.faces if remove[f.index]], context="FACES")
-    bm.to_mesh(mesh)
-    bm.free()
-    mesh.update()
+    remove_faces(mesh, remove)
     report["inner_ink_faces_removed"] = int(remove.sum())
 out = Path(job["paths"]["facial"])
 bpy.ops.wm.save_as_mainfile(filepath=str(out))

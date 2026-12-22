@@ -1,0 +1,87 @@
+# Game review: what you see and what to do
+
+*Type: how-to*
+
+For whoever runs the review road, person or agent. Each fault below was found once the hard way. Start from what is on
+screen, do what the row says, and prove it with a before/after picture. The road itself is
+[GAME_REVIEW.md](GAME_REVIEW.md); the stories behind the rows are in [DECISIONS.md](DECISIONS.md).
+
+## The routine
+
+1. Build with one command. Copy the recipe to a new file with a new `version`; never build over a version someone has seen.
+
+   ```powershell
+   .\scripts\run_game_review.ps1 -Recipe .\work\<asset>\game-review-v2.json -OutputDirectory .\work\<asset>\attempt02 -Compare .\work\<asset>\attempt01
+   ```
+
+2. Read the yellow `LOOK AT` lines. Each names a picture, the fault marked in red, and the fix. No line means the two
+   surface faults below were looked for and not found. It says nothing about taste.
+3. Open `07-closeups/closeups.jpg` and `compare.jpg` and look. Then use the table.
+4. Change **one** recipe setting, rebuild as the next version, compare again.
+5. Show the artist the before/after. They decide. A passing check is never their approval.
+
+If only looks changed, add `-ReuseFrom <last attempt>`: minutes instead of a full build. When the command refuses to
+reuse an attempt it says which setting differs; build in full then.
+
+## Faults the road finds by itself
+
+| Step `04c-surface-check` says | On screen | Do |
+|---|---|---|
+| `holes` | Dark flecks or gaps in cloth, in the game and not in Blender | Add the named material to `two_sided_materials`. Do not delete what shows through. |
+| `mouth_ink` | Black spikes instead of teeth when the character talks | Remove `"clear_face_ink": false`, or rebuild without `-ReuseFrom`. |
+
+## Faults to look for
+
+| On screen | Cause | Recipe setting |
+|---|---|---|
+| Coat side fans out when the arms rise | The arm hangs against the coat in the bind pose, so the coat follows it | `bind.sleeve_hold_cm`: 9 |
+| Skirt kicks up or flares on a climbing wall | The spring skirt does not know the wall | An Aether Coat review with `RAC_COAT_WALL_FLARE` 0 ([V11 coat and speed review](GAME_REVIEW.md#v11-coat-and-speed-review)) |
+| Under layer comes through the outer one | Layers follow different bones | `bind.layer_follow_mm`: 20 is the default; check it is not 0 |
+| Palms face the wrong way on the glider, or the bar misses the fists | The glide was fitted to another body | Leave `unreal.glider_grip` on; check `bar_measured` is true on both sides in `06-unreal/import.json` |
+| Hands miss the wall or ledge | Another body's reach | `unreal.climb_reach`: `"auto"` |
+| Cloth is the wrong colour, trims are right | | `material_look` with `cloth_tint` (below) |
+| Neck or ears glow red up close | Light scatters too far through the skin | `skin_look.scatter`: lower it from 1; 0.1 in hard close light |
+| Everything is flat grey, once | Shaders were still compiling | Nothing. Take the picture again |
+
+**Recolouring cloth.** `cloth_tint` moves grey and blue cloth and leaves gold, leather and teal detail alone. `tint` is
+red, green, blue per unit of brightness; `amount` is how far to go. This is Ennix's navy coat:
+
+```json
+"material_look": {
+  "Coat repaired cloth": {"cloth_tint": {"amount": 0.75, "tint": [0.224, 0.7, 2.03]}},
+  "Ennix collar serge": {"cloth_tint": {"amount": 0.75, "tint": [0.224, 0.7, 2.03]}}
+}
+```
+
+Judge a colour in a dark level and a bright one: the same coat reads navy by torchlight and royal blue in daylight.
+
+## Install it
+
+Only when the artist has asked for it: this changes the character people play. Close the game and the editor first.
+
+```powershell
+.\scripts\install_game_review.ps1 -Review .\work\<asset>\attempt02 -Mode install
+```
+
+It backs up the player Blueprint, installs, reads everything back in a fresh process, and puts the backup back if
+anything did not stick. `-Mode verify` reads only. `-Mode undo` restores the player from before the install. Keep the
+review's `/Game/RAC/GameReview/<Name>/<Version>` folder: the game now plays from it.
+
+Then run the game's own test suite. A new body moves the hands, and Ennix's first install missed a low urn the old hero
+hit. `-Set melee_trace_radius=90` on the install widened his strike; the number is his, so measure yours.
+
+## When the table has no row
+
+Do not guess at the mesh. Find which part is guilty, then why.
+
+1. **Hide one material at a time** in the game and photograph it (`show_material_section` on the mesh component). The
+   part that makes the fault vanish is involved. It may still be innocent: Ennix's flecks vanished with the ink, and
+   the shirt was at fault.
+2. **Does Blender show it?** If not, compare what each one skips or adds: one-sided faces, influences per vertex, morphs.
+   The mesh is probably fine.
+3. **Is it there in the rest pose?** If yes, stop looking at weights and animation.
+4. **Is it there with lighting off** (`viewmode unlit`)? If yes, it is not a shadow.
+5. Reproduce it in Blender before fixing it. A cause you cannot reproduce is a guess.
+6. Fix the step that made the fault, add a test, add a row here, and record it in [DECISIONS.md](DECISIONS.md).
+
+Never edit an installed or approved asset by hand to hide a fault. The next build brings it back.

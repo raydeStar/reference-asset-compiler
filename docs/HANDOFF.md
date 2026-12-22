@@ -11062,3 +11062,34 @@ rise. Keep the full masters, rig, calibration, profile, evidence.json and
 all prior source dependencies. V24 in `work/ennix-terrain-20261220` failed
 the expanded contact checks. V23 remains the rollback. Visual acceptance
 and manual gameplay review remain open.
+
+## 2026-12-21 · Game review road fits hands, hips, climb and glider itself
+
+The hand fit no longer takes an ink outline for the hand and traces each finger
+when the template hand does not fit (`digits.py`). The pelvis goes above hip
+joints measured higher than the template's. `unreal.climb_reach` defaults to
+`"auto"` (`climb_reach.py`) and `unreal.glider_grip` to `true`, held overhand
+about the measured handle. `bind.waist_hold_cm` is new. Settings are described
+in [the game review road](GAME_REVIEW.md).
+
+Test builds: Remora V28 (`work/ennix-grip-20261221/remora-over2`) and Ennix
+review build V2 (`ennix-over2` beside it). Worst wrist bend and forearm twist
+on the glider went from 48.7 and 43.5 to 18.3 and 29.7 degrees for Ennix, and
+from 45.6 and 58.9 to 15.9 and 34.5 for Remora. The artist approved her leg
+bends in still poses. V28 in motion has not been reviewed, so V25 stays her
+passed build. A fingertip still pokes slightly through the bar on Ennix's near
+hand. `retarget_pose` and `gait_style` are still set by hand. No asset
+promotion or ledger change.
+
+## 2026-12-22 · Ennix in the game, and his fixes built into the road
+
+Ennix's V6 build is the game's playable hero, installed at the artist's request. The faults found on the way are now
+handled by the road: `bind.sleeve_hold_cm` for a coat that fans out with the arms, `RAC_COAT_WALL_FLARE` for its skirt
+on a wall, the glider's own `flight_offset`, ink cleared from the mouth of every face rig, glTF `doubleSided` carried
+into Unreal, and `material_look` with `cloth_tint` for a recolour. Step `04c-surface-check` looks for holes in cloth and
+ink over the teeth and names the setting to change. On the build that had both faults it found both, and on the
+rebuild it found neither. `scripts/install_game_review.ps1` installs, verifies and undoes; it was tested on a copy of
+the player Blueprint. [GAME_REVIEW_FIXES.md](GAME_REVIEW_FIXES.md) is the guide to start from.
+
+Open: `bind.sleeve_hold_cm` stays opt-in. His rig gate still records the hero triangle budget failure (137,012), not
+waived. Remora V28 has not been reviewed in motion; V25 stays her passed build. No ledger approval changed.

@@ -38,6 +38,7 @@ escalations are retained verbatim so nobody repeats them. Start with
 - [PAINT_MATCH.md](PAINT_MATCH.md) — `rac paint-match` grades garment textures to colours measured on the authority artwork (or to another material as seen); geometry and other maps untouched.
 - [GAME_WEIGHT.md](GAME_WEIGHT.md) — `rac game-weight` reduces a finished many-part character to a game budget, part by part: morphs and seams kept on the face, garments re-baked, card hair's UVs held.
 - [GAME_REVIEW.md](GAME_REVIEW.md) — the paved road from a polished character GLB to a playable, closeup-checked review in the game: one recipe, one command, Remora's fixes as defaults.
+- [GAME_REVIEW_FIXES.md](GAME_REVIEW_FIXES.md) — start here when a character looks wrong in the game: what you see, the setting that fixes it, how to install and undo.
 - [CLOSE_INSPECTION.md](CLOSE_INSPECTION.md) — close material checks, distance renders, class relief and protected repairs.
 - [REFERENCE_PATCH.md](REFERENCE_PATCH.md) — registered concept-conditioned surface repairs, UV coverage, payload cleanup and the Raider quality checkpoint.
 - [DETAIL_LAYER.md](DETAIL_LAYER.md) — detail tiles for what a sheet cannot hold, the Unreal material that repeats them, and the guards around the engine runs.

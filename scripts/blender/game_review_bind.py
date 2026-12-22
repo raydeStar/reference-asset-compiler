@@ -29,8 +29,8 @@ job = json.loads(Path(args[0]).read_text(encoding='utf-8'))
 out = Path(args[1])
 sys.path.insert(0, str(Path(job['repo_root']) / 'src'))
 from reference_asset_compiler.game_review import is_hair, material_kind  # noqa: E402
-from reference_asset_compiler.weight_fill import refill  # noqa: E402
-from reference_asset_compiler import body_reshape  # noqa: E402
+from reference_asset_compiler.weight_fill import points_of_the_hand, points_to_refill, refill  # noqa: E402
+from reference_asset_compiler import body_reshape, sleeve_hold  # noqa: E402
 
 settings = {'voxel_m': 0.006, **job.get('bind', {})}
 rig = next(o for o in bpy.data.objects if o.type == 'ARMATURE')
@@ -253,6 +253,7 @@ def limb_enclosure(max_m, cap=4, rays=16, wrap=13):
     - a part whose weight is mostly one forearm and hand (a hand, a glove) moves only with that arm;
     - elsewhere a forearm, hand or finger bone moves a vertex only where the vertex's part wraps that bone: rays
       across the bone meet the part on at least `wrap` of `rays` sides, within max_m of a forearm, 6 cm of a hand
+      or palm bone
       and 2 cm of a finger (a sleeve's, a cuff's and a glove's reach). A sleeve passes; a skirt beside the hand does
       not wrap it, and the folds of a skirt round a thumb pressed into it (Ennix, 2026-12-19: 0.6 cm away) lie
       farther out than a glove's. A garment that is one piece with its sleeve keeps the forearm's weight on that
@@ -260,11 +261,15 @@ def limb_enclosure(max_m, cap=4, rays=16, wrap=13):
     - a finger's weight stays only on a part that also wraps the hand (a glove, a body that is one piece with its
       hands): Ennix's left thumb tip pressed into his coat skirt, and its folds wrapped the tip within 2 cm
       (attempt11, 27 vertices);
-    - a vertex still mostly on one forearm and hand after that moves only with that arm.
+    - a vertex still mostly on one forearm and hand after that moves only with that arm, and on a part that wraps the
+      hand it keeps all the hand and finger weight it came with (the root of Remora's thumb, 2026-12-21);
+    - a few vertices that lost the hand's weight but sit in the middle of the hand get it back
+      (weight_fill.points_of_the_hand: the root of Remora's thumb, 2026-12-21, spiked to her hip).
 
     Vertex normals are not used: a generated garment may face either way. What is dropped is made up from the
     vertex's other weights; a vertex left with none takes its neighbours' along the mesh (never across a gap), and
-    the changed vertices are smoothed among their neighbours, the rest held (weight_fill.refill). A weight taken
+    the changed vertices that are not the forearm's or hand's own are smoothed among their neighbours, the rest held
+    (weight_fill.refill). A weight taken
     away is never brought back by that: in attempt11 the refill carried the thumb's weight from those 27 vertices
     to 1,490 more across the coat's back, and the back panel swung through him with his arm. Ink shells, hair and
     rigid parts are left alone (they take their weights later). Runs after the other passes; `cap` keeps
@@ -320,7 +325,7 @@ def limb_enclosure(max_m, cap=4, rays=16, wrap=13):
     segment = {bone.name: (np.array(rig.matrix_world @ bone.head_local), np.array(rig.matrix_world @ bone.tail_local))
                for bone in rig.data.bones}
     before = W.copy()
-    report = {'max_cm': round(max_m * 100, 1)}
+    report = {'max_cm': round(max_m * 100, 1), 'kept_whole_in_the_hand': 0}
     limb = np.zeros(n, bool)
     for s in 'lr':
         end, arm = chain(s, False), chain(s, True)
@@ -349,7 +354,8 @@ def limb_enclosure(max_m, cap=4, rays=16, wrap=13):
 
     def reach_of(gi):
         base = names[gi].split('_')[0]
-        return max_m if base == 'lowerarm' else min(max_m, 0.06 if base == 'hand' else 0.02)
+        palm = base == 'hand' or 'metacarpal' in names[gi]      # the bones of the palm lie as deep as the hand's
+        return max_m if base == 'lowerarm' else min(max_m, 0.06 if palm else 0.02)
 
     def wrapped(pid, gi, u, a, ab, reach=None):
         """gi: the bone's vertex group (its reach by kind), or its name with `reach` given."""
@@ -377,7 +383,7 @@ def limb_enclosure(max_m, cap=4, rays=16, wrap=13):
                 a, b = segment['hand_' + s]
                 worn[(pid, s)] = any(wrapped(pid, 'hand_' + s, k / 8, a, b - a, min(max_m, 0.06)) for k in range(9))
         return worn[(pid, s)]
-    released = {}
+    released, own = {}, limb.copy()
     for s in 'lr':
         for gi in chain(s, False):
             if names[gi] not in segment:
@@ -398,6 +404,30 @@ def limb_enclosure(max_m, cap=4, rays=16, wrap=13):
         if end:
             mostly = ~limb & ~skip & (W[:, end].sum(axis=1) > 0.5 * np.maximum(W.sum(axis=1), 1e-12))
             W[np.ix_(mostly, [i for i in range(len(names)) if i not in arm])] = 0.0
+            own |= mostly
+            # What is still the hand's after that keeps the hand weights it came with. Scaling up what was left put
+            # the root of Remora's thumb on the index's palm bone and tore her wrist open on the glider (2026-12-21).
+            # A cuff that does not wrap the hand stays released.
+            whole = np.array([i for i in np.nonzero(mostly)[0].tolist() if wears_hand(int(part[i]), s)], np.int64)
+            if len(whole):
+                whole = whole[(before[np.ix_(whole, end)] - W[np.ix_(whole, end)]).sum(axis=1) > 0]
+                W[np.ix_(whole, end)] = before[np.ix_(whole, end)]
+                report['kept_whole_in_the_hand'] += int(len(whole))
+    kept = 0
+    for s in 'lr':
+        end, arm = chain(s, False), chain(s, True)
+        if not end:
+            continue
+        had, has = before[:, end].sum(axis=1), W[:, end].sum(axis=1)
+        taken, hand = np.zeros(npts, bool), np.zeros(npts, bool)
+        taken[point[~own & ~skip & (had > 0.5 * before.sum(axis=1)) & (has < 0.5 * had)]] = True
+        hand[point[own & (has > 0)]] = True
+        back = points_of_the_hand(pairs, taken & ~hand, hand)[point] & ~skip & (had > 0)
+        W[np.ix_(back, end)] = before[np.ix_(back, end)]
+        W[np.ix_(back, [i for i in range(len(names)) if i not in arm])] = 0.0
+        own |= back
+        kept += int(back.sum())
+    report['given_back_to_the_hand'] = kept
     lost = before.sum(axis=1) - W.sum(axis=1)
     changed = np.nonzero(lost > 1e-4)[0]
     report.update({'released_vertices': released, 'changed_vertices': int(len(changed)),
@@ -412,8 +442,7 @@ def limb_enclosure(max_m, cap=4, rays=16, wrap=13):
     np.add.at(pw, point, W[:, cols])
     np.add.at(cnt, point, 1)
     pw /= np.maximum(cnt, 1)[:, None]
-    free = np.zeros(npts, bool)
-    free[point[changed]] = True
+    free = points_to_refill(point, changed, own, npts)
     ends = [k for k, gi in enumerate(cols.tolist()) if gi in set(chain('l', False) + chain('r', False))]
     allow = np.ones(pw.shape, bool)
     allow[np.ix_(free, ends)] = pw[np.ix_(free, ends)] > 0
@@ -545,6 +574,43 @@ def hip_release(ramp_m, take):
 
 if settings.get('hip_release_cm', 0) > 0:
     report['hip_release'] = hip_release(settings['hip_release_cm'] / 100, settings.get('hip_release_take', 0.65))
+
+
+def waist_hold(top_m):
+    """With hip joints where the legs join, the heat hands the thighs everything up to the belt: Remora's belt pouch
+    (2026-12-21, 55% thigh) crumpled into the belt when her knee came up. All round the body the thigh's weight moves
+    to the pelvis, all of it top_m above the hip joint and none from two thirds of that below it."""
+    groups = {g.name: g for g in body.vertex_groups}
+    if 'pelvis' not in groups:
+        return {'skipped': 'no pelvis group'}
+    low, moved, touched = -top_m * 2 / 3, 0.0, set()
+    for s in 'lr':
+        if f'thigh_{s}' not in rig.data.bones:
+            continue
+        hip = (rig.matrix_world @ rig.data.bones[f'thigh_{s}'].head_local).z
+        donors = [n for n in groups if n == f'thigh_{s}' or (n.startswith('thigh_twist') and n.endswith(f'_{s}'))]
+        for v in body.data.vertices:
+            t = ((body.matrix_world @ v.co).z - hip - low) / (top_m - low)
+            if t <= 0:
+                continue
+            f = 1.0 if t >= 1 else t * t * (3 - 2 * t)
+            ws = {body.vertex_groups[g.group].name: g.weight for g in v.groups}
+            got = 0.0
+            for n in donors:
+                if ws.get(n, 0.0) > 0:
+                    groups[n].add([v.index], ws[n] * (1 - f), 'REPLACE')
+                    got += ws[n] * f
+            if got > 0:
+                groups['pelvis'].add([v.index], ws.get('pelvis', 0.0) + got, 'REPLACE')
+                moved += got
+                touched.add(v.index)
+    bpy.ops.object.vertex_group_limit_total(group_select_mode='ALL', limit=4)
+    bpy.ops.object.vertex_group_normalize_all(group_select_mode='ALL', lock_active=False)
+    return {'top_cm': round(top_m * 100, 2), 'vertices': len(touched), 'weight_moved': round(moved, 2)}
+
+
+if settings.get('waist_hold_cm', 0) > 0:
+    report['waist_hold'] = waist_hold(settings['waist_hold_cm'] / 100)
 
 
 def armhole_hold(band_m):
@@ -946,6 +1012,58 @@ if settings.get('limb_enclosure_cm', 0) > 0:
                                               cap=8 if settings.get('layer_follow_mm', 0) > 0 else 4)
 if settings.get('upperarm_reach_cm', 0) > 0:      # again: what layer_follow copied and limb_enclosure smoothed back
     report['upperarm_reach']['after_other_passes'] = upperarm_reach(settings['upperarm_reach_cm'] / 100)
+
+
+def hold_sleeved_side(band_m, sides):
+    """sleeve_hold.py on the clothes and body, seams welded; ink outlines are left out (the finish step gives them the
+    weights of what they outline), as are the hair and rigid head parts."""
+    me = body.data
+    left_out = [bool(m) and ('ink outline' in m.name.lower() or is_hair(m.name, job)
+                             or material_kind(m.name, job) == 'rigid') for m in me.materials]
+    n = len(me.vertices)
+    skip, used = np.zeros(n, bool), np.zeros(n, bool)
+    for p in me.polygons:
+        (skip if left_out and left_out[p.material_index] else used)[list(p.vertices)] = True
+    worn = np.nonzero(used & ~skip)[0]
+    P = np.array([body.matrix_world @ v.co for v in me.vertices])
+    key, point = {}, np.full(n, -1, np.int64)
+    for i in worn.tolist():
+        point[i] = key.setdefault(tuple(np.round(P[i] / 2e-5).astype(np.int64).tolist()), len(key))
+    count, own = len(key), point[worn]
+    shared = np.bincount(own, minlength=count)
+    points = np.stack([np.bincount(own, P[worn, k], count) for k in range(3)], axis=1) / shared[:, None]
+    bones = [g.name for g in body.vertex_groups]
+    weights = np.zeros((count, len(bones)))
+    for i in worn.tolist():
+        for g in me.vertices[i].groups:
+            weights[point[i], g.group] += g.weight / shared[point[i]]
+    edges = np.empty(len(me.edges) * 2, np.int32)
+    me.edges.foreach_get('vertices', edges)
+    edges = point[edges.reshape(-1, 2)]
+    edges = edges[(edges >= 0).all(axis=1) & (edges[:, 0] != edges[:, 1])]
+    edges = np.unique(np.sort(edges, axis=1), axis=0)
+    joints = {f'{b}_{s}': np.array(rig.matrix_world @ rig.data.bones[f'{b}_{s}'].head_local)
+              for b in ('upperarm', 'lowerarm') for s in 'lr'}
+    after, result = sleeve_hold.hold(points, edges, weights, bones, joints, band_m, sides)
+    moved = np.abs(after - weights).max(axis=1) > sleeve_hold.MOVED
+    for i in worn.tolist():
+        if not moved[point[i]]:
+            continue
+        have = {g.group for g in me.vertices[i].groups}
+        for gi in have | set(np.nonzero(after[point[i]])[0].tolist()):
+            w = float(after[point[i], gi])
+            if w > 0:
+                body.vertex_groups[gi].add([i], w, 'REPLACE')
+            elif gi in have:
+                body.vertex_groups[gi].remove([i])
+    return result
+
+
+if settings.get('sleeve_hold_cm', 0) > 0:      # after every pass that could hand the arm's weight back to the side
+    bare = [s for s in 'lr' if 'held_vertices' in (report.get('armhole_hold') or {}).get(s, {})]
+    report['sleeve_hold'] = hold_sleeved_side(settings['sleeve_hold_cm'] / 100, [s for s in 'lr' if s not in bare])
+    for s in bare:
+        report['sleeve_hold'][s] = {'skipped': 'a bare arm: armhole_hold has it'}
 per_bone = {g.name: 0 for g in body.vertex_groups}
 names = {g.index: g.name for g in body.vertex_groups}
 for v in body.data.vertices:

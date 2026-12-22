@@ -37,6 +37,9 @@ import CharacterInstall as ci  # noqa: E402  (The Aether Wars' own installer)
 import retarget_calibration as rc  # noqa: E402  (the character's own retarget pose and gait style)
 
 JOB = json.loads(Path(os.environ['RAC_GAME_REVIEW_JOB']).read_text(encoding='utf-8'))
+sys.path.insert(0, str(Path(JOB['repo_root']) / 'src'))
+from reference_asset_compiler.climb_reach import fit as fit_climb  # noqa: E402
+from reference_asset_compiler.game_review import CLIMB_REACH  # noqa: E402
 UE = JOB['unreal']
 TAG = JOB['tag']
 DEST = UE['dest']
@@ -214,6 +217,9 @@ def look_for(slot, look_name=None):
     defaults = {'skin': JOB['skin_look'], 'hair': JOB['hair_look'], 'teeth': JOB.get('teeth_look', {}),
                 'mouth': FACE_RIG_MOUTH_LOOK, 'tongue': FACE_RIG_MOUTH_LOOK}
     settings = dict(defaults.get(kind, {}))
+    chosen = JOB.get('material_look', {})
+    settings.update(chosen.get(kind, {}) if kind else {})
+    settings.update(next((v for k, v in chosen.items() if _key(k) == _key(slot)), {}))
     if look_name:
         named = JOB['looks'][look_name]
         settings.update(named.get(kind, {}) if kind else {})
@@ -224,6 +230,14 @@ def look_for(slot, look_name=None):
 def look_touches(slot, look_name):
     named = JOB['looks'][look_name]
     return any(_key(k) == _key(slot) for k in named) or (slot_kind(slot) in named)
+
+
+CLOTH_TINT = """float warm = saturate((Base.r - Base.b) / max(Base.r, .004) * 5);
+float teal = smoothstep(.45, .7, (min(Base.g, Base.b) - Base.r) / max(Base.b, .004));
+float light = dot(Base, float3(.2126, .7152, .0722));
+return lerp(Base, light * Tint, Amount * (1 - warm) * (1 - teal));"""
+"""Grey and blue cloth takes the tint at its own brightness; gold, leather and a teal glow keep their paint. A plain
+base_tint turned Ennix's buttons and patches blue with the coat (2026-12-22)."""
 
 
 def make_material(slot, e, look, suffix=''):
@@ -240,6 +254,9 @@ def make_material(slot, e, look, suffix=''):
                                                                      unreal.MaterialFactoryNew())
     m.set_editor_property('used_with_skeletal_mesh', True)
     m.set_editor_property('used_with_morph_targets', True)
+    # glTF doubleSided: a thin garment's inner wall can cross its outer one, and drawn from one side only the patch
+    # is a hole with whatever lies behind it showing (Ennix's shirt: black flecks of ink above the belt)
+    m.set_editor_property('two_sided', bool(e.get('two_sided')))
     kind = slot_kind(slot)
     if e.get('unlit'):      # glTF unlit (an inverted-hull ink outline): flat dark colour, no highlight
         kind = 'ink'
@@ -292,6 +309,27 @@ def make_material(slot, e, look, suffix=''):
         link(colour, pin, mul, 'A')
         link(k, '', mul, 'B')
         colour, pin = mul, ''
+    if look.get('cloth_tint'):
+        node = lib.create_material_expression(m, unreal.MaterialExpressionCustom, -250, -500)
+        node.set_editor_property('code', CLOTH_TINT)
+        node.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+        node.set_editor_property('description', 'Cloth tint')
+        pins = []
+        for label in ('Base', 'Amount', 'Tint'):
+            pin_in = unreal.CustomInput()
+            pin_in.set_editor_property('input_name', label)
+            pins.append(pin_in)
+        node.set_editor_property('inputs', pins)
+        amount = lib.create_material_expression(m, unreal.MaterialExpressionScalarParameter, -550, -420)
+        amount.set_editor_property('parameter_name', 'ClothTintAmount')
+        amount.set_editor_property('default_value', look['cloth_tint']['amount'])
+        colour_to = lib.create_material_expression(m, unreal.MaterialExpressionVectorParameter, -550, -320)
+        colour_to.set_editor_property('parameter_name', 'ClothTint')
+        colour_to.set_editor_property('default_value', unreal.LinearColor(*look['cloth_tint']['tint'], 1))
+        link(colour, pin, node, 'Base')
+        link(amount, '', node, 'Amount')
+        link(colour_to, '', node, 'Tint')
+        colour, pin = node, ''
     if kind in ('mouth', 'tongue'):      # enamel, gums and the dark back of the mouth, painted by rac face-rig
         vc = lib.create_material_expression(m, unreal.MaterialExpressionVertexColor, -650, -150)
         mul = lib.create_material_expression(m, unreal.MaterialExpressionMultiply, -300, -50)
@@ -476,6 +514,8 @@ def retarget(target):
                                                    UE['gait_style'])
     if UE.get('glider_grip'):
         REPORT['glider_grip'] = glider_grip(target)
+    if UE.get('climb_reach') == 'auto':
+        REPORT['climb_reach'] = climb_reach(target)
     REPORT['retargeted'] = len(created) + len(created_t)
     abps = [d for d in registry.get_assets_by_path(ANIM_DIR) if str(d.asset_class_path.asset_name) == 'AnimBlueprint']
     REPORT['anim_blueprints'] = [str(d.package_name) for d in abps]
@@ -496,6 +536,10 @@ def retarget(target):
         assert unreal.EditorAssetLibrary.does_asset_exist(copy), copy
         slots.append((cls_name, prop, current))
         REPORT.setdefault('mapping', {})[current] = copy
+    held = (REPORT.get('glider_grip') or {}).get('clip')
+    for cls_name, prop, current in slots:
+        if held and (cls_name, prop) == ('AetherTraversalAnimComponent', 'glide'):
+            REPORT['mapping'][current] = held
     REPORT['player_anim_slots'] = slots
     REPORT['cut_no_manny_source'] = cut
     REPORT['idle_clip'] = f'{ANIM_DIR}/{PREFIX}MM_Idle'
@@ -533,21 +577,52 @@ def walk_speed():
 def glider_grip(target):
     """The Sailwing hangs where the hero's hands are; on another body the hands miss the handles (Remora: open hands
     a few cm under them, arms uneven, wrists bent back). Fit this character's glide clip to the handles from the
-    hero's own glide clip and record the glider offset the play script hangs it at (retarget_calibration)."""
+    clip the glider was posed with (unreal.glider_reference) and record the glider offset the play script hangs it at (retarget_calibration)."""
     bp = unreal.load_asset(UE['player_blueprint'])
     cdo = unreal.get_default_object(bp.generated_class())
     glider = cdo.get_component_by_class(unreal.AetherGliderComponent)
-    traversal = cdo.get_component_by_class(unreal.AetherTraversalAnimComponent)
-    body = cdo.get_component_by_class(unreal.SkeletalMeshComponent)
-    hero_clip = traversal.get_editor_property('glide') if traversal else None
-    clip = unreal.load_asset(f"{ANIM_DIR}/{PREFIX}{TRAVERSAL['glide'].rsplit('/', 1)[-1]}")
-    assert glider and hero_clip and clip, 'glider_grip needs the player glider, its glide slot and this glide clip'
-    receipt = rc.fit_glider_grip(clip, target, rc.skeleton_info(target), hero_clip,
-                                 body.get_editor_property('skeletal_mesh_asset'),
-                                 str(glider.get_editor_property('back_socket')),
-                                 glider.get_editor_property('flight_offset'))
+    held = UE.get('glider_reference') or {}
+    hero_clip, hero_mesh = (unreal.load_asset(held[k]) if held.get(k) else None for k in ('clip', 'mesh'))
+    if not (glider and hero_clip and hero_mesh):
+        return {'skipped': 'no glider on the player, or no glider_reference clip and mesh'}
+    # her whole glide comes from that clip, not only the hands: the game's own AW_Glide became an arms-out pose on
+    # 2026-11-21, and fitting its arms to the handles either left them empty or folded her elbows behind her
+    path = hero_clip.get_path_name().split('.')[0]
+    rtg, _ = build_retargeter(hero_mesh, target, 'Glider')
+    batch_retarget([path], hero_mesh, target, rtg)
+    clip = unreal.load_asset(copy_of(path))
+    assert clip, copy_of(path)
+    posed_at = held.get('flight_offset')      # where it hung for those hands; the player's is the installed hero's own
+    offset = (unreal.Transform(unreal.Vector(*posed_at[:3]), unreal.Quat(*posed_at[3:]).rotator(), unreal.Vector(1, 1, 1))
+              if posed_at else glider.get_editor_property('flight_offset'))
+    receipt = rc.fit_glider_grip(clip, target, rc.skeleton_info(target), hero_clip, hero_mesh,
+                                 str(glider.get_editor_property('back_socket')), offset,
+                                 glider.get_editor_property('sailwing_mesh'))
+    receipt['reference_offset_from'] = 'recipe' if posed_at else 'player'
     receipt['clip'] = clip.get_path_name().split('.')[0]
+    far = sum(v * v for v in receipt['glider_moved_cm']) ** 0.5
+    if far > 25:      # Remora's is 7 cm; 57 cm was hands on the handles and elbows behind her back (2026-12-21)
+        receipt['check_the_pose'] = f'the glider had to move {far:.0f} cm to meet the hands: look at the glide'
+    elif not all(receipt['bar_measured'].values()):      # empty when the reference's own grip is overhand: no bar to find
+        receipt['check_the_pose'] = ("no handle was found in the reference's fists: is unreal.glider_reference's "
+                                     'flight_offset where the glider hung for that clip? look at the hands')
     return receipt
+
+
+def climb_reach(target):
+    """The climbing settings that put this character's knuckles on walls and ledges, from its own hang and climb idles
+    (climb_reach.fit). Where the knees would go through a wall first, the climbing clips' hands reach further."""
+    def clip(slot):
+        return unreal.load_asset(f"{ANIM_DIR}/{PREFIX}{TRAVERSAL[slot].rsplit('/', 1)[-1]}")
+    hang, climb = clip('hang_idle'), clip('climb_idle')
+    if not (hang and climb):
+        return {'skipped': 'no hang or climb idle was retargeted'}
+    skeleton = rc.skeleton_info(target)
+    out = fit_climb(rc.reach_pose(hang, target, skeleton), rc.reach_pose(climb, target, skeleton), CLIMB_REACH)
+    if out['hands_forward_cm']:
+        out['clips'] = {slot: rc.reach_forward(clip(slot), target, skeleton, out['hands_forward_cm'])
+                        for slot in TRAVERSAL if slot.startswith('climb_') and clip(slot)}
+    return out
 
 
 def build_retargeter(source, target, name):

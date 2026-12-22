@@ -120,6 +120,21 @@ tube(THUMB[0], THUMB[-1], 0.008, 1)                               # left thumb, 
 fold = tube(THUMB[2], THUMB[3], 0.012, 2, around=16, step=0.01, caps=False)   # skirt folded round the tip
 near = min(range(skirt_outer, skirt_inner), key=lambda k: sum((a - b) ** 2 for a, b in zip(verts[k], verts[fold])))
 edges = [(fold, near)]                                            # one piece with the skirt
+if variant == 'onepiece':                                         # the left hand is one piece with the arm and torso
+    def nearest(a, b):
+        i, j = min(((i, j) for i in a for j in b), key=lambda p: sum((x - y) ** 2 for x, y in zip(verts[p[0]], verts[p[1]])))
+        edges.append((i, j))
+    used = {}
+    for f, m in zip(faces, mats):
+        for k in f:
+            used[k] = m
+    flesh = [k for k, m in used.items() if m in (0, 1) and verts[k][0] > 0.12 and verts[k][2] > 0.77
+             and math.hypot(verts[k][0], verts[k][1]) > 0.151]    # not the torso's own
+    pieces = [[k for k in flesh if lo <= verts[k][2] <= hi and used[k] == m]
+              for lo, hi, m in ((0.77, 0.92, 1), (0.89, 1.128, 0), (1.135, 1.44, 0))]
+    nearest([k for k in pieces[0] if verts[k][0] > 0.285], pieces[1])      # the hand, not the thumb beside it
+    nearest(pieces[1], pieces[2])
+    nearest(pieces[2], [k for k, m in used.items() if m == 0 and math.hypot(verts[k][0], verts[k][1]) < 0.151 and 1.2 < verts[k][2] < 1.44])
 if variant == 'open':                                             # a shirt, its ink outline, and a vest over them
     shell((0, 0, 1.00), (0, 0, 1.40), 0.152, 0.158, 4)
     tube((0, 0, 1.00), (0, 0, 1.40), 0.161, 6, around=32, inward=True)
@@ -199,6 +214,7 @@ for v in me.vertices:
     arm = sum(x for k, x in w.items() if k.split('_')[0] in ('lowerarm', 'hand', 'thumb'))
     thumb = sum(x for k, x in w.items() if k.startswith('thumb'))
     legs = sum(x for k, x in w.items() if k.split('_')[0] in ('thigh', 'calf', 'pelvis'))
+    thigh = sum(x for k, x in w.items() if k.startswith('thigh'))
     m = me.materials[material[v.index]].name
     if m == 'Coat':
         key = 'sleeve' if co.z > 0.97 else ('skirt' if co.z < 0.92 else 'waistband')
@@ -207,10 +223,11 @@ for v in me.vertices:
     else:
         key = m
     part = out.setdefault(key, {'vertices': 0, 'arm_max': 0.0, 'arm_sum': 0.0, 'legs_max': 0.0, 'lowerarm_mean': 0.0,
-                                'thumb_max': 0.0, 'thumb_vertices': 0, 'hand_mean': 0.0})
+                                'thumb_max': 0.0, 'thigh_max': 0.0, 'thumb_vertices': 0, 'hand_mean': 0.0})
     part['hand_mean'] += hand
     part['vertices'] += 1
     part['thumb_max'] = max(part['thumb_max'], thumb)
+    part['thigh_max'] = max(part['thigh_max'], thigh)
     part['thumb_vertices'] += thumb > 0.001
     part['arm_max'] = max(part['arm_max'], arm)
     part['arm_sum'] += arm
@@ -268,6 +285,30 @@ def without_the_pass(rigged):
 @pytest.fixture(scope='module')
 def with_the_pass(rigged):
     return bind(rigged, 'on', limb_enclosure_cm=15.0)
+
+
+def test_a_hand_that_is_one_piece_with_the_body_keeps_its_own_bone(tmp_path_factory):
+    """No part of such a figure is mostly hand, so the hand is told by its own vertices (Remora, 2026-12-21; the
+    smoothing that emptied her palm is in test_weight_fill.py)."""
+    folder = make(tmp_path_factory.mktemp('bind-onepiece'), 'onepiece')
+    before, _ = bind(folder, 'off', limb_enclosure_cm=0.0)
+    after, report = bind(folder, 'on', limb_enclosure_cm=15.0)
+    assert report['limb_enclosure']['l']['hand_parts'] == 1          # the thumb: the hand is the body's piece
+    assert not {'hand_l', 'hand_r'} & set(report['deform_bones_without_vertices'])
+    assert after['Hand skin']['hand_mean'] > 0.95 * before['Hand skin']['hand_mean']
+    assert after['Hand skin']['legs_max'] < 0.01
+    # and what is still the hand's keeps its share of the thumb: scaling up the rest tore Remora's wrist on the glider
+    assert after['Hand skin']['thumb_max'] == pytest.approx(before['Hand skin']['thumb_max'], abs=0.02)
+    assert report['limb_enclosure']['kept_whole_in_the_hand'] > 0
+
+
+def test_the_waistband_stays_with_the_pelvis_when_a_leg_lifts(rigged):
+    """Remora's belt pouch (2026-12-21) took half its weight from the thigh and crumpled when her knee came up."""
+    loose, _ = bind(rigged, 'waist-off', limb_enclosure_cm=15.0, waist_hold_cm=0.0)
+    held, report = bind(rigged, 'waist-on', limb_enclosure_cm=15.0, waist_hold_cm=6.0)
+    assert report['waist_hold']['vertices'] > 0
+    assert held['waistband']['thigh_max'] < 0.75 * loose['waistband']['thigh_max']
+    assert held['Body skin']['thigh_max'] > 0.9                      # the legs themselves are still the thighs'
 
 
 def test_the_fixture_welds_the_hands_to_the_skirt_without_the_pass(without_the_pass):
@@ -465,3 +506,15 @@ def test_a_reshape_moves_the_mesh_and_its_face_morphs_before_the_weights(rigged,
         assert np.array(after[name]).reshape(-1, 3) == pytest.approx(expected, abs=1e-5), name
     moved = np.linalg.norm(np.array(after['mesh']) - np.array(before['mesh']))
     assert moved > 0.05 and report['moved_vertices'] > 0 and report['shape_keys'] == 2
+
+
+def test_the_sleeve_hold_runs_last_and_leaves_sleeves_hands_and_legs_alone(rigged, with_the_pass):
+    """The cloth itself is judged in test_sleeve_hold.py; here the pass reads and writes a real rigged mesh."""
+    before, _ = with_the_pass
+    after, report = bind(rigged, 'sleeves', limb_enclosure_cm=15.0, sleeve_hold_cm=6.0)
+    assert set(report['sleeve_hold']) >= {'band_cm', 'l', 'r'}
+    assert after['skirt']['arm_max'] < 0.01
+    for part in ('sleeve', 'Hand skin'):
+        assert after[part]['lowerarm_mean'] == pytest.approx(before[part]['lowerarm_mean'], abs=0.02)
+    assert after['Hand skin']['hand_mean'] == pytest.approx(before['Hand skin']['hand_mean'], abs=0.01)
+    assert after['Body skin']['thigh_max'] == pytest.approx(before['Body skin']['thigh_max'], abs=0.01)
