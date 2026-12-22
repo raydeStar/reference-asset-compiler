@@ -284,6 +284,8 @@ def fit_climb_reach(pawn):
     torso plays the same clips with her fists on the bare wall under the lip. Each setting is read back from the
     component, so ready.json shows the hero's number and the one in force. Without the key nothing is touched."""
     reach = UE.get('climb_reach')
+    if reach == 'auto':      # worked out from the character's own poses at import
+        reach = (IMPORT.get('climb_reach') or {}).get('settings')
     if not reach:
         return None
     cls = getattr(unreal, 'ClimbingComponent', None)

@@ -6,7 +6,7 @@ back, up to 30 cm away. The back panel swung through his body with his arm.
 """
 import numpy as np
 
-from reference_asset_compiler.weight_fill import refill
+from reference_asset_compiler.weight_fill import points_of_the_hand, points_to_refill, refill
 
 PELVIS, THUMB = 0, 1
 
@@ -96,3 +96,41 @@ def test_a_point_beside_nothing_but_a_taken_weight_takes_the_nearest_it_may_have
     out, _, from_nearest = refill(w, pairs, free, allow, positions)
     assert from_nearest == 1
     assert np.allclose(out[1], (1.0, 0.0))
+
+
+def test_a_hand_that_shed_a_trace_keeps_its_palm():
+    """Remora (2026-12-21): her whole left hand had lost a trace of thigh weight, so all of it was smoothed, and the
+    palm's own bone, a small patch between forearm and fingers, was blurred away."""
+    pairs, positions = strip(13)
+    w = np.zeros((13, 3))                 # forearm, palm, finger
+    w[:5, 0], w[5:8, 1], w[8:, 2] = 1.0, 0.97, 1.0
+    changed, own = np.arange(1, 12), np.ones(13, bool)
+    held = points_to_refill(np.arange(13), changed, own, 13)
+    assert not held.any()
+    out, _, _ = refill(w, pairs, held, np.ones((13, 3), bool), positions)
+    assert np.allclose(out[5:8, 1], 1.0)                                   # renormalised, not smoothed
+    smoothed, _, _ = refill(w, pairs, points_to_refill(np.arange(13), changed, ~own, 13), np.ones((13, 3), bool), positions)
+    assert smoothed[5:8, 1].max() < 0.6                                    # the fault, shown on the fixture
+
+
+def test_a_coat_that_lost_the_hand_is_still_refilled():
+    own = np.array([True, False, False])
+    assert points_to_refill(np.array([0, 1, 1]), np.array([0, 2]), own, 2).tolist() == [False, True]
+
+
+def test_a_released_spot_in_the_middle_of_the_hand_is_given_back():
+    """Remora (2026-12-21): twelve finger vertices went to the thigh and spiked from her hands to her hips."""
+    pairs, _ = strip(12)
+    own = np.zeros(12, bool)
+    own[:6] = True                                # hand, then coat
+    taken = np.zeros(12, bool)
+    taken[[2, 3]] = True                          # a spot inside the hand
+    taken[[8, 9]] = True                          # a fold of the coat round the thumb
+    own[[2, 3]] = False
+    assert np.nonzero(points_of_the_hand(pairs, taken, own))[0].tolist() == [2, 3]
+
+
+def test_a_coat_flap_that_only_touches_the_hand_stays_released():
+    pairs = np.array([(0, 1), (1, 2), (1, 3), (1, 4)])
+    own, taken = np.array([True, False, False, False, False]), np.array([False, True, False, False, False])
+    assert not points_of_the_hand(pairs, taken, own).any()

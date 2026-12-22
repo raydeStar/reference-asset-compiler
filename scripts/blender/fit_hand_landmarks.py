@@ -23,6 +23,15 @@ the index metacarpal. Here each hand is measured:
 4. Each joint's distance outside the hand surface is measured before and after; a fit that does not bring more joints
    inside is refused, and the input landmarks are left as they were.
 
+5. When no one turn and scale brings the template hand inside (Ennix: a shorter thumb, straighter fingers), each digit
+   is traced from the hand's own shape instead (reference_asset_compiler/digits.py): its three joints lie along the
+   middle of its branch, and the metacarpals keep the template's share of the way from wrist to knuckle.
+
+An ink outline is never taken for the hand: it is a second hand a few millimetres out, turned inside out. On Ennix
+(2026-12-21) the hand was grown on it, "inside" meant outside, and his finger joints were put in the air beside his
+hands with a report of 24 of 24 inside. The surface's facing is measured now (`faces_out`), and `enclosed_after` counts
+the joints the hand surrounds by casting rays, which does not depend on the facing: a fit it disagrees with is refused.
+
 Only the finger and metacarpal joints move; the wrist, forearm and everything else are kept. The output is a new
 landmarks file (review_status stays pending: a person still looks at the overlays).
 """
@@ -36,6 +45,9 @@ import bpy
 import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'src'))
+from reference_asset_compiler import digits as digit_shape  # noqa: E402
 
 DIGITS = ('thumb', 'index', 'middle', 'ring', 'pinky')
 args = sys.argv[sys.argv.index('--') + 1:]
@@ -52,6 +64,8 @@ bm.transform(body.matrix_world)
 bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
 bm.verts.ensure_lookup_table()
 co = np.array([v.co[:] for v in bm.verts])
+ink = {i for i, m in enumerate(body.data.materials) if m and 'ink outline' in m.name.lower()}
+inked = np.array([bool(v.link_faces) and all(f.material_index in ink for f in v.link_faces) for v in bm.verts])
 H = float(land['height_m'])
 
 
@@ -66,7 +80,7 @@ def grow_hand(side):
     end = joints.get('hand_end_' + side, wrist + fore * 0.1 * H)
     beyond = (co - wrist) @ fore > -0.002
     near = np.linalg.norm(co - end, axis=1)
-    near[~beyond] = np.inf
+    near[~beyond | inked] = np.inf
     start = int(np.argmin(near))
     seen = {start}
     stack = [bm.verts[start]]
@@ -74,7 +88,7 @@ def grow_hand(side):
         v = stack.pop()
         for e in v.link_edges:
             w = e.other_vert(v)
-            if w.index not in seen and beyond[w.index] and np.linalg.norm(co[w.index] - wrist) < 0.16 * H:
+            if w.index not in seen and beyond[w.index] and not inked[w.index] and np.linalg.norm(co[w.index] - wrist) < 0.16 * H:
                 seen.add(w.index)
                 stack.append(w)
     return np.array(sorted(seen)), fore
@@ -88,12 +102,49 @@ def frame(length, across):
     return np.stack([a, b, np.cross(a, b)])      # rows
 
 
+def faces_outward(faces, centre):
+    """Whether the hand's faces point away from its middle (summed over area): a generated mesh may face either way."""
+    total = 0.0
+    for f in faces:
+        total += (np.array(f.calc_center_median()) - centre) @ np.array(f.normal) * f.calc_area()
+    return total > 0
+
+
+RAYS = [np.array([np.cos(a) * np.cos(b), np.sin(a) * np.cos(b), np.sin(b)])
+        for b in (-0.9, -0.3, 0.3, 0.9) for a in np.arange(8) * np.pi / 4 + b]
+
+
+def enclosed(points, tree):
+    """Per point, whether the hand surrounds it: most rays meet its surface (the wrist's end is open)."""
+    return np.array([sum(tree.ray_cast(Vector(p), Vector(d), 0.25)[0] is not None for d in RAYS) >= 0.8 * len(RAYS)
+                     for p in points])
+
+
+def traced(side, names, idx, wrist, fore):
+    """Every finger joint from the hand's own branches, or None when it does not show five digits."""
+    at = {int(i): k for k, i in enumerate(idx)}
+    pairs = np.array([(at[a.index], at[b.index]) for a, b in (e.verts for e in bm.edges)
+                      if a.index in at and b.index in at])
+    start = np.nonzero((co[idx] - wrist) @ fore < 0.005 * H)[0]
+    found = digit_shape.trace(co[idx], pairs, wrist, start) if len(start) else None
+    if found is None:
+        return None
+    new = {f'{d}_{part}_{side}': p for d, points in found.items() for part, p in zip(('01', '02', '03', 'tip'), points)}
+    for d in DIGITS:
+        bone, knuckle = f'{d}_metacarpal_{side}', f'{d}_01_{side}'
+        if bone in names:
+            line = joints[knuckle] - wrist
+            share = float((joints[bone] - wrist) @ line / (line @ line))
+            new[bone] = wrist + share * (new[knuckle] - wrist)
+    return new if set(names) <= set(new) else None
+
+
 def signed_mm(points, tree):
     """Signed distance to the hand surface in mm by the nearest point's normal: > 0 outside, < 0 inside."""
     out = []
     for p in points:
         loc, normal, _, dist = tree.find_nearest(Vector(p))
-        out.append(dist * 1000 * (1 if loc is None or (Vector(p) - loc).dot(normal) > 0 else -1))
+        out.append(dist * 1000 * (1 if loc is None or (Vector(p) - loc).dot(normal) * tree_facing > 0 else -1))
     return np.array(out)
 
 
@@ -164,8 +215,10 @@ for side in ('l', 'r'):
     names = hand_names(side)
     # the hand's own surface, for inside/outside
     keep = set(idx.tolist())
-    faces = [[v.index for v in f.verts] for f in bm.faces if all(v.index in keep for v in f.verts)]
-    tree = BVHTree.FromPolygons([tuple(p) for p in co], faces)
+    hand_faces = [f for f in bm.faces if all(v.index in keep for v in f.verts)]
+    tree = BVHTree.FromPolygons([tuple(p) for p in co], [[v.index for v in f.verts] for f in hand_faces])
+    faces_out = faces_outward(hand_faces, pts.mean(0))
+    tree_facing = 1 if faces_out else -1
     centred = pts - pts.mean(0)
     _, _, vt = np.linalg.svd(centred, full_matrices=False)
     length = vt[0] if vt[0] @ fore > 0 else -vt[0]
@@ -240,16 +293,27 @@ for side in ('l', 'r'):
     new = {n: fitted_pts[i] for i, n in enumerate(order)}
     before = outside_mm([joints[n] for n in names], tree)
     after = outside_mm([new[n] for n in names], tree)
-    accepted = int((after == 0).sum()) > int((before == 0).sum()) and after.mean() < before.mean()
+    enclosed_before, enclosed_after = (int(enclosed([j[n] for n in names], tree).sum()) for j in (joints, new))
+    accepted = (int((after == 0).sum()) > int((before == 0).sum()) and after.mean() < before.mean()
+                and enclosed_after >= max(enclosed_before, 0.8 * len(names)))
+    method = 'template'
+    if not accepted:
+        shape = traced(side, names, idx, wrist, fore)
+        if shape:
+            shape_after = outside_mm([shape[n] for n in names], tree)
+            shape_enclosed = int(enclosed([shape[n] for n in names], tree).sum())
+            if shape_enclosed >= max(enclosed_before, 0.8 * len(names)) and shape_after.mean() < before.mean():
+                new, after, enclosed_after, accepted, method = shape, shape_after, shape_enclosed, True, 'traced'
     if accepted:
-        fitted.update(new)
+        fitted.update({n: new[n] for n in names})
     report['hands'][side] = {
         'hand_vertices': int(len(idx)), 'hand_length_m': round(mesh_len, 4), 'knuckle_width_m': round(mesh_width, 4),
         'thickness_m': round(mesh_thick, 4), 'scale_len_width_thick': [round(float(s), 3) for s in scale],
         'joints': len(names), 'inside_before': int((before == 0).sum()), 'inside_after': int((after == 0).sum()),
         'mean_outside_mm_before': round(float(before.mean()), 2), 'mean_outside_mm_after': round(float(after.mean()), 2),
         'max_outside_mm_before': round(float(before.max()), 2), 'max_outside_mm_after': round(float(after.max()), 2),
-        'accepted': bool(accepted), 'refined_from': best_layout, 'refine': {'rotation_deg': [round(float(np.degrees(v)), 1) for v in best[:3]],
+        'faces_out': bool(faces_out), 'enclosed_before': enclosed_before, 'enclosed_after': enclosed_after,
+        'accepted': bool(accepted), 'method': method, 'refined_from': best_layout, 'refine': {'rotation_deg': [round(float(np.degrees(v)), 1) for v in best[:3]],
                                                'shift_mm': [round(float(v) * 1000, 1) for v in best[3:6]],
                                                'scale_len_across': [round(float(np.exp(v)), 3) for v in best[6:]]},
         'outside_after_mm': {n: round(float(d), 1) for n, d in zip(names, after) if d > 0},

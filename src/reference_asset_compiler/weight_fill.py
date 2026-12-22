@@ -15,6 +15,53 @@ def _nearest_brute(donors: np.ndarray, positions: np.ndarray, queries: np.ndarra
     return out
 
 
+def points_to_refill(point: np.ndarray, changed: np.ndarray, own: np.ndarray, count: int) -> np.ndarray:
+    """Which of `count` points refill may change: those of the changed vertices that are not a forearm's or hand's own.
+
+    A hand that only shed what it touched is renormalised and held. Remora's left hand, one piece with her arm, lost a
+    trace of thigh weight all over, and smoothing it blurred the hand bone away into forearm and fingers (2026-12-21).
+    point: each vertex's point. changed: vertex indices. own: per vertex, True where only that arm moves it."""
+    free = np.zeros(count, bool)
+    free[point[changed[~own[changed]]]] = True
+    return free
+
+
+def points_of_the_hand(pairs: np.ndarray, taken: np.ndarray, own: np.ndarray) -> np.ndarray:
+    """Which points that lost a hand's weight are really the hand's: joined groups of them whose surroundings along
+    the mesh are mostly the hand's own.
+
+    At the root of Remora's thumb and on two fingertips (2026-12-21, one piece with her body) the rays missed the
+    wrap by a little. Those points lost the fingers' weight, could not take it back from the fingers round them, and
+    took the thigh's instead: a spike from each hand to the hip whenever she lifted an arm. A coat's fold round a
+    thumb is surrounded by coat, and stays released.
+    pairs: (k, 2) the mesh's edges. taken, own: per point."""
+    taken, own = np.asarray(taken, bool), np.asarray(own, bool)
+    keep = np.zeros(len(taken), bool)
+    around: dict[int, list[int]] = {j: [] for j in np.nonzero(taken)[0].tolist()}
+    for x, y in np.asarray(pairs, np.int64).reshape(-1, 2).tolist():
+        if x in around:
+            around[x].append(y)
+        if y in around:
+            around[y].append(x)
+    seen: set[int] = set()
+    for start in around:
+        if start in seen:
+            continue
+        seen.add(start)
+        group, border, stack = [start], set(), [start]
+        while stack:
+            for j in around[stack.pop()]:
+                if j not in around:
+                    border.add(j)
+                elif j not in seen:
+                    seen.add(j)
+                    group.append(j)
+                    stack.append(j)
+        if 2 * sum(1 for j in border if own[j]) > len(border):
+            keep[group] = True
+    return keep
+
+
 def refill(weights: np.ndarray, pairs: np.ndarray, free: np.ndarray, allow: np.ndarray, positions: np.ndarray,
            passes: int = 40,
            nearest: Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray] | None = None,

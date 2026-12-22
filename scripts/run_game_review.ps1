@@ -257,7 +257,7 @@ if ($dest -like '/Game/RAC/*') {      # the review's own folder: cleared on disk
 New-Item -ItemType Directory -Force -Path $paths.unreal | Out-Null
 $env:RAC_GAME_REVIEW_JOB = $jobPath
 Invoke-Logged -Step '06-unreal' -Exe (Join-Path $engine 'UnrealEditor-Cmd.exe') -Arguments @($project, '-run=pythonscript',
-    "-script=$(Join-Path $repoRoot 'scripts\ue5\game_review_import.py')", '-unattended', '-nop4', '-nosplash', '-stdout',
+    "-script=$(Join-Path $repoRoot 'scripts\ue5\game_review_import.py')", '-unattended', '-EnablePlugins=GeometryScripting', '-nop4', '-nosplash', '-stdout',
     "-abslog=$(Join-Path $out 'logs\06-unreal-engine.log')")
 $import = Read-Json (Join-Path $paths.unreal 'import.json')
 if (-not $import.ok) { throw "the Unreal import failed: see $(Join-Path $paths.unreal 'import.json')" }

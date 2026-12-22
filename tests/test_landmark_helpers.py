@@ -60,6 +60,18 @@ class HumanoidHelperTests(unittest.TestCase):
         np.testing.assert_allclose(centres[:, 2], [0.0, 0.5, 1.0, 1.5])
         np.testing.assert_allclose(arc, [0.0, 0.5, 1.0, 1.5])
 
+    def test_pelvis_and_lower_spine_follow_hips_measured_above_them(self):
+        manny = {"thigh_l": 0.52, "pelvis": 0.53, "spine_01": 0.55, "spine_02": 0.59, "spine_03": 0.63,
+                 "spine_04": 0.68, "spine_05": 0.78}
+        # Remora: hips 0.954 m on a 1.70 m body, the pelvis 0.902 m by proportion
+        out = humanoid.spine_above_hips({"pelvis": 0.902, "spine_05": 1.327}, 0.954, manny, 1.7)
+        self.assertAlmostEqual(out["pelvis"], 0.954 + 0.01 * 1.7)
+        chain = [out[n] for n in ("pelvis", "spine_01", "spine_02", "spine_03", "spine_04")] + [1.327]
+        self.assertEqual(chain, sorted(chain))
+        self.assertNotIn("spine_05", out)
+        # Ennix: the pelvis is already over the hips, nothing moves
+        self.assertIsNone(humanoid.spine_above_hips({"pelvis": 0.941, "spine_05": 1.387}, 0.913, manny, 1.78))
+
     def test_centerline_skips_bins_with_fewer_than_three_points(self):
         sparse = np.array([[0.3, 0, 0.5], [-0.3, 0, 0.5]])  # two points: not enough for a centroid
         points = np.vstack([ring(0.0), sparse, ring(1.0)])

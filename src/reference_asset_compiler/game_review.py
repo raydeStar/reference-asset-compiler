@@ -51,7 +51,8 @@ HAIR_LOOK = {"shading": "hair", "roughness": 0.55, "specular": 0.3, "scatter": 0
 """Unreal's hair shading along a flow map baked from the mesh. Mark picked it on Remora (2026-11-07) over the
 default-lit roughness 0.55 / specular 0.2, which read plastic; `"shading": "default"` in a look restores that."""
 BIND = {"method": "voxel_heat", "voxel_m": 0.006, "hole_cap_ratio": 0.5, "hip_release_cm": 20.0,
-        "hip_release_take": 0.75, "layer_follow_mm": 20.0, "armhole_hold_cm": 4.0, "limb_enclosure_cm": 15.0}
+        "hip_release_take": 0.75, "layer_follow_mm": 20.0, "armhole_hold_cm": 4.0, "limb_enclosure_cm": 15.0,
+        "waist_hold_cm": 6.0}
 """The landmark rig's own heat bind fails on a layered character and falls back to envelope capsules (Remora's
 arms split four ways, trousers and tunic flung out in every stride). voxel_heat rebinds on a watertight stand-in.
 The stand-in's heat then gives the buttock to the thigh and gives outfit layers a few millimetres apart slightly
@@ -70,7 +71,7 @@ hand-and-forearm skin, a tube open at the elbow, was lost, and the skin copied t
 to strings, 2026-12-19). Seams are welded, and an open loop is capped when its cap is at most this share of its
 piece's area (a limb's or sleeve's open end, not a patch's or a cape's outline; 0 = off)."""
 _VOXEL_ONLY = ("hole_cap_ratio", "shoulder_release_cm", "hip_release_cm", "hip_release_take", "layer_follow_mm",
-               "armhole_hold_cm", "limb_enclosure_cm", "upperarm_reach_cm")
+               "armhole_hold_cm", "limb_enclosure_cm", "upperarm_reach_cm", "waist_hold_cm")
 HAIR_MOTION = {"enabled": True, "sway_m": 0.035, "lift_m": 0.025, "free_from_m": 0.01, "free_at_m": 0.09}
 """Sway shapes on the loose hair in front of the ears (still within 1 cm of skin or scalp, free from 9 cm), which
 the review's play script drives with a spring from the head's acceleration."""
@@ -216,11 +217,15 @@ UNREAL = {
     "retarget_pose": None,
     # a per-frame gait layer on retargeted clips, by source clip name pattern (first match wins); None adds nothing
     "gait_style": None,
-    # fit the glide clip's hands to the Sailwing's handles from the hero's own glide, and hang the glider for them
-    "glider_grip": False,
+    # fit the glide clip's hands to the Sailwing's handles, and hang the glider for them
+    "glider_grip": True,
+    # the clip (and its body) whose hands are on those handles: the one the game's Tools/SailwingInstall.py posed the
+    # glider with. Not whoever the hero is now: Ennix's glide spreads his arms, and Remora copied it (2026-12-21)
+    "glider_reference": {"clip": "/Game/Character02/Hero/Animations/Character02_AW_Glide",
+                         "mesh": "/Game/Character02/Hero/SK_Character02_Hero"},
     # where the climbing component holds this character's body on walls and ledges, so her hands meet them (CLIMB_REACH);
-    # None keeps the hero's numbers
-    "climb_reach": None,
+    # "auto" works them out from its own hang and climb poses (climb_reach.py); None keeps the game's numbers
+    "climb_reach": "auto",
     # the coat block's physics, passed to the game's Tools/CoatPhysics.py builder (COAT_PHYSICS); None keeps its own
     "coat_physics": None,
 }
@@ -470,10 +475,11 @@ def _coat_physics(raw: Any, chain_groups: set[str]) -> dict[str, Any] | None:
     return out
 
 
-def _climb_reach(raw: Any) -> dict[str, float] | None:
-    """The climbing component settings this character changes (centimetres); any left out keep the hero's."""
-    if raw is None:
-        return None
+def _climb_reach(raw: Any) -> dict[str, float] | str | None:
+    """The climbing component settings this character changes (centimetres); any left out keep the hero's. "auto" is
+    worked out at import."""
+    if raw is None or raw == "auto":
+        return raw
     if not isinstance(raw, dict) or not raw:
         raise GameReviewError(f"unreal.climb_reach must set at least one of {', '.join(CLIMB_REACH)}")
     out: dict[str, float] = {}
@@ -623,6 +629,8 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
             bind[key] = _number(value, "bind.shoulder_release_cm", 0, 10)
         elif key == "hip_release_cm":           # thigh weight on the buttock moves to the pelvis (0 = off)
             bind[key] = _number(value, "bind.hip_release_cm", 0, 30)
+        elif key == "waist_hold_cm":           # thigh weight this far above the hip joints is the pelvis' (0 = off)
+            bind[key] = _number(value, "bind.waist_hold_cm", 0, 15)
         elif key == "hip_release_take":
             bind[key] = _number(value, "bind.hip_release_take", 0, 1)
         elif key == "layer_follow_mm":          # an outfit layer under another takes its weights (0 = off)
@@ -639,7 +647,7 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
         asked = [key for key in _VOXEL_ONLY if key != "hip_release_take" and (recipe.get("bind") or {}).get(key)]
         if asked:
             raise GameReviewError("bind.hole_cap_ratio, shoulder_release_cm, hip_release_cm, layer_follow_mm, "
-                                  "armhole_hold_cm, limb_enclosure_cm and upperarm_reach_cm reshape the voxel_heat "
+                                  "armhole_hold_cm, limb_enclosure_cm, upperarm_reach_cm and waist_hold_cm reshape the voxel_heat "
                                   "weights: use method voxel_heat")
         for key in _VOXEL_ONLY:      # the defaults are voxel_heat's; the rig's own weights are kept as they are
             bind.pop(key, None)

@@ -37,7 +37,7 @@ def test_defaults_are_the_remora_fixes(tmp_path):
     assert job["bind"] == {"method": "voxel_heat", "voxel_m": 0.006, "hole_cap_ratio": 0.5,   # not the rig's envelope
                            "hip_release_cm": 20.0, "hip_release_take": 0.75,       # fallback; holes capped; the
                            "layer_follow_mm": 20.0, "armhole_hold_cm": 4.0,        # buttock, layer, armhole and
-                           "limb_enclosure_cm": 15.0}                              # hand-on-coat fixes
+                           "limb_enclosure_cm": 15.0, "waist_hold_cm": 6.0}        # hand-on-coat fixes, the belt
     assert job["arm_joints"] == "measured_shoulder"                 # elbow, wrist and shoulder found on the mesh
     assert job["hair_motion"]["enabled"] and job["hair_motion"]["sway_m"] == 0.035
     assert "Eye_Lashes" in job["rigid_head_materials"] and "teeth" in job["rigid_head_materials"]
@@ -107,6 +107,7 @@ def test_material_kinds(tmp_path):
     ({"unreal": {"animation_source": "mixamo"}}, "manny or player"),
     ({"bind": {"shoulder_release_cm": 30}}, "bind.shoulder_release_cm"),
     ({"bind": {"hip_release_cm": 50}}, "bind.hip_release_cm"),
+    ({"bind": {"waist_hold_cm": 40}}, "bind.waist_hold_cm"),
     ({"bind": {"hip_release_take": 2}}, "bind.hip_release_take"),
     ({"bind": {"layer_follow_mm": 80}}, "bind.layer_follow_mm"),
     ({"bind": {"method": "rig", "hip_release_cm": 20}}, "use method voxel_heat"),
@@ -237,7 +238,9 @@ def test_face_gains_are_runtime_only(tmp_path):
 
 def test_climb_reach_is_runtime_only(tmp_path):
     job = gr.resolve(recipe(tmp_path), tmp_path / "a", ROOT)
-    assert job["unreal"]["climb_reach"] is None                     # the hero's numbers on the climbing component
+    assert job["unreal"]["climb_reach"] == "auto"                   # worked out from the character's poses at import
+    kept = gr.resolve(recipe(tmp_path, unreal={"climb_reach": None}), tmp_path / "n", ROOT)
+    assert kept["unreal"]["climb_reach"] is None                    # the game's own numbers
     remora = {"hang_feet_below_lip": 193.5, "hang_distance": 74.5, "wall_distance": 57}
     fitted = gr.resolve(recipe(tmp_path, unreal={"climb_reach": remora}), tmp_path / "b", ROOT)
     assert fitted["unreal"]["climb_reach"] == remora

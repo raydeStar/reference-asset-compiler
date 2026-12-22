@@ -437,6 +437,77 @@ def _write_tracks(seq, names, loc, new_local, label):
     return changed
 
 
+def reach_pose(seq, mesh, skeleton):
+    """(forward, up) of each knuckle and knee from the character's origin, averaged over a clip."""
+    fwd, _, up = body_axes(skeleton[2])
+    n = min(_num_keys(seq), 12)
+    bones = ['middle_01_l', 'middle_01_r', 'calf_l', 'calf_r']
+    frames = _sample(seq, mesh, [seq.get_play_length() * i / n for i in range(n)], bones, unreal.AnimPoseSpaces.WORLD)
+    return {b: (statistics.mean(dot(f[b].pos, fwd) for f in frames), statistics.mean(dot(f[b].pos, up) for f in frames))
+            for b in bones}
+
+
+def reach_forward(seq, mesh, skeleton, cm, pins=PIN_DEFAULT):
+    """Both hands of a clip carried `cm` forward by two-bone IK on the arms, elbows kept on their side and each hand
+    turned as it was; the body and legs keep their motion. Returns a receipt with any reach left over (cm)."""
+    names, parents, ref = skeleton
+    ahead = scale(body_axes(ref)[0], cm)
+    n = _num_keys(seq)
+    times = [seq.get_play_length() * i / max(n - 1, 1) for i in range(n)]
+    glob = _sample(seq, mesh, times, names, unreal.AnimPoseSpaces.WORLD)
+    loc = _sample(seq, mesh, times, names, unreal.AnimPoseSpaces.LOCAL)
+    pinned = {ik: src for src, ik in pins if ik in names and src in names}
+    late = set()
+    for b in names:
+        if b in pinned or parents[b] in late:
+            late.add(b)
+    order = [b for b in names if b not in late] + [b for b in names if b in late]
+    new_local, left = {b: [] for b in names}, 0.0
+    for g0, l0 in zip(glob, loc):
+        ng = {}
+        for b in order:
+            p, side = parents[b], b[-1]
+            cur = l0[b] if p is None else ng[p].compose(l0[b])
+            if b in ('upperarm_l', 'upperarm_r'):
+                goal = g0[f'hand_{side}'].pos + ahead
+                elbow, wrist = _two_bone(cur.pos, g0[f'lowerarm_{side}'].pos, g0[f'hand_{side}'].pos, g0[b].pos, goal)
+                left = max(left, length(wrist - goal))
+                cur = Xf(cur.pos, from_to(g0[f'lowerarm_{side}'].pos - g0[b].pos, elbow - cur.pos) * g0[b].rot)
+            elif b in ('lowerarm_l', 'lowerarm_r'):
+                goal = g0[f'hand_{side}'].pos + ahead
+                cur = Xf(cur.pos, from_to(cur.rot.rotate_vector(l0[f'hand_{side}'].pos), goal - cur.pos) * cur.rot)
+            elif b in ('hand_l', 'hand_r'):
+                cur = Xf(cur.pos, g0[b].rot)
+            elif b in pinned:
+                cur = ng[pinned[b]].compose(g0[pinned[b]].relative(g0[b]))
+            ng[b] = cur
+        for b in names:
+            p = parents[b]
+            new_local[b].append(ng[b] if p is None else ng[p].relative(ng[b]))
+    changed = _write_tracks(seq, names, loc, new_local, 'RAC climb reach')
+    unreal.EditorAssetLibrary.set_metadata_tag(seq, 'RACClimbReach', str(cm))
+    unreal.EditorAssetLibrary.save_loaded_asset(seq, False)
+    return {'keys': n, 'changed_bones': len(changed), 'reach_left_cm': round(left, 2)}
+
+
+def nearest_reach(arms, steps=400):
+    """The smallest-effort move of a held object that brings every hand within reach, or the best compromise when none
+    does. arms: (x, y, z, reach) per hand and moment, the wrist's place from its shoulder in the object's own frame.
+    Each step moves toward the arm that is worst off (averaging two opposite pulls goes nowhere)."""
+    best, best_over, at = (0.0, 0.0, 0.0), None, [0.0, 0.0, 0.0]
+    for k in range(steps):
+        over, worst = max((math.dist((0, 0, 0), [a[i] + at[i] for i in range(3)]) - a[3], n) for n, a in enumerate(arms))
+        if best_over is None or over < best_over - 1e-6:
+            best, best_over = tuple(at), over
+        if over <= 0.05:
+            break
+        v = [arms[worst][i] + at[i] for i in range(3)]
+        d = math.dist((0, 0, 0), v)
+        step = over * max(0.02, 1.0 / (1 + k * 0.2)) + 0.02
+        at = [at[i] - v[i] / d * step for i in range(3)]
+    return best
+
+
 def _palm(frame, s):
     """The grip point of a hand: the centre of the fist, where a handle runs (the index, middle and ring fingers'
     first and second joints). A point at the knuckles left Remora's fist under the Sailwing's T-bar."""
@@ -450,14 +521,68 @@ def _palm(frame, s):
     return scale(total, 1.0 / len(pts))
 
 
-def fit_glider_grip(seq, mesh, skeleton, hero_seq, hero_mesh, back_socket, flight_offset, pins=PIN_DEFAULT):
+def twist_about(q, axis):
+    """Degrees q turns about axis (-180..180), leaving out how it swings the axis."""
+    angle = 2 * math.degrees(math.atan2(q.x * axis.x + q.y * axis.y + q.z * axis.z, q.w))
+    return (angle + 180) % 360 - 180
+
+
+def fist_axes(frame, s):
+    """A closed hand's axes in a pose: along the bar it holds (index to pinky), from the wrist to the knuckles, and the
+    way the palm faces (toward the fingertips)."""
+    bar = unit(frame[f'pinky_01_{s}'].pos - frame[f'index_01_{s}'].pos)
+    along = frame[f'middle_01_{s}'].pos - frame[f'hand_{s}'].pos
+    along = unit(along - scale(bar, dot(along, bar)))
+    tips = frame[f'middle_03_{s}'].pos - frame[f'middle_01_{s}'].pos
+    facing = cross(bar, along)
+    return bar, along, facing if dot(tips, facing) >= 0 else scale(facing, -1)
+
+
+def bar_in_fist(points):
+    """The middle line of the bar a fist holds: two points on it, or None. points: the held mesh's vertices as
+    (along the bar, toward the knuckles, the way the palm faces) from the fist's centre, cm. The bar is what lies
+    within 5 cm of that line on both sides of the fist; the middle 3 cm each way are left out, where a T-bar's
+    upright joins."""
+    ends = []
+    for side in (-1, 1):
+        ring = [q for q in points if 3 < side * q[0] < 12 and math.hypot(q[1], q[2]) < 5]
+        if len(ring) < 4:
+            return None
+        # the middle of its outline, not of its vertices: a mesh is seldom even round a bar
+        ends.append(tuple((min(q[k] for q in ring) + max(q[k] for q in ring)) / 2 for k in range(3)))
+    return ends
+
+
+def mesh_points(mesh):
+    """A skeletal mesh's vertices, cm; none without Unreal's Geometry Script plugin."""
+    try:
+        dynamic = unreal.DynamicMesh()
+        unreal.GeometryScript_AssetUtils.copy_mesh_from_skeletal_mesh(
+            mesh, dynamic, unreal.GeometryScriptCopyMeshFromAssetOptions(), unreal.GeometryScriptMeshReadLOD())
+        got = unreal.GeometryScript_MeshQueries.get_all_vertex_positions(dynamic, False)
+        got = next(x for x in (got if isinstance(got, tuple) else (got,)) if isinstance(x, unreal.GeometryScriptVectorList))
+        return list(unreal.GeometryScript_List.convert_vector_list_to_array(got))
+    except (AttributeError, StopIteration, TypeError) as error:
+        unreal.log_warning(f'the held mesh cannot be read ({error}): the bar is taken to run through the knuckles')
+        return []
+
+
+def fit_glider_grip(seq, mesh, skeleton, hero_seq, hero_mesh, back_socket, flight_offset, held_mesh=None,
+                    pins=PIN_DEFAULT):
     """The glider hangs from back_socket at flight_offset, placed for the hero's hands. First the glider is moved for
     this character (in the socket's frame, averaged over the clip and both hands) so its handles meet her palms in the
     pose she already has; then each hand is put on its handle: her palm where the hero's palm is relative to the
     glider at the same moment, with the hero's grip orientation (two-bone IK on the arm, elbow kept on its side), and
-    the fingers take the hero's fist relative to the hand. Returns a receipt with the character's flight offset
+    the fingers take the hero's fist relative to the hand.
+
+    A bar overhead is held overhand, palms forward. Character02's glide holds it underhand, palms at his own face, and
+    everyone fitted to it did too ("youd never hold it like that", the artist, 2026-12-21). When the reference's palms face
+    back, each hand is turned half round on its handle, about the bar itself as measured on held_mesh: turned about
+    the knuckles, the bar came out through the back of Remora's hand. How far the fist rolls round the bar and where the elbow
+    points are then this character's own: the pair that bends the wrist and twists the forearm least, the same for both
+    arms and held through the clip. The forearm's twist bones share its twist. Returns a receipt with the character's flight offset
     (translation, rotation) and any reach left over (cm)."""
-    names, parents, _ = skeleton
+    names, parents, ref = skeleton
     n = _num_keys(seq)
     length_s = seq.get_play_length()
     times = [length_s * i / (n - 1) for i in range(n)]
@@ -467,6 +592,77 @@ def fit_glider_grip(seq, mesh, skeleton, hero_seq, hero_mesh, back_socket, fligh
     loc = _sample(seq, mesh, times, names, unreal.AnimPoseSpaces.LOCAL)
     hero = _sample(hero_seq, hero_mesh, [min(t, hero_len) for t in times], hero_names, unreal.AnimPoseSpaces.WORLD)
     flight = Xf(flight_offset.translation, flight_offset.rotation)
+    forward = body_axes(ref)[0]
+    knuckles = [f'{f}_{s}' for f in ('index_01', 'pinky_01', 'middle_01', 'middle_03') for s in 'lr']
+    facing = {s: dot(fist_axes(hero[0], s)[2], forward) for s in 'lr'} if set(knuckles) <= set(hero_names) else {}
+    over = bool(facing) and max(facing.values()) < -0.3
+    mirror = {'l': 1.0, 'r': -1.0}
+    roll, swing = 0.0, 0.0      # degrees: the fist round the bar, the elbow round the line from shoulder to wrist
+
+    as_hung = Xf(flight_offset.translation, flight_offset.rotation)
+    bars, measured = {}, {}      # each handle's middle line in the glider's own space: a point on it, and along it
+    vertices = mesh_points(held_mesh) if over and held_mesh else []
+    for s in 'lr' if over else '':
+        mount, centre, axes = hero[0][back_socket].compose(as_hung), _palm(hero[0], s), fist_axes(hero[0], s)
+        near = [mount.compose(Xf(p, mount.rot)).pos - centre for p in vertices]
+        ends = bar_in_fist([tuple(dot(p, a) for a in axes) for p in near if length(p) < 14])
+        measured[s] = bool(ends)
+        a, b = (centre + scale(axes[0], q[0]) + scale(axes[1], q[1]) + scale(axes[2], q[2])
+                for q in ends or ((-1, 0, 0), (1, 0, 0)))
+        middle = a + scale(b - a, dot(centre - a, b - a) / dot(b - a, b - a))
+        bars[s] = mount.rot.unrotate_vector(middle - mount.pos), mount.rot.unrotate_vector(unit(b - a))
+
+    def held(h, s, rolled=None):
+        """The hero's fist on the handle, turned over about the bar when his grip is underhand: its centre and turn."""
+        centre, rot = _palm(h, s), h[f'hand_{s}'].rot
+        if not over:
+            return Xf(centre, rot)
+        mount = h[back_socket].compose(as_hung)
+        middle, bar = mount.pos + mount.rot.rotate_vector(bars[s][0]), mount.rot.rotate_vector(bars[s][1])
+        along = fist_axes(h, s)[1]
+        along = unit(along - scale(bar, dot(along, bar)))
+        turn = deg_axis(bar, mirror[s] * (roll if rolled is None else rolled)) * deg_axis(along, 180)
+        return Xf(middle + turn.rotate_vector(centre - middle), turn * rot)
+
+    def hand_target(g0, h, s, rolled=None):
+        """Her palm onto the hero's grip point, her hand turned as his."""
+        mount_her = g0[back_socket].compose(flight)
+        fist = mount_her.compose(h[back_socket].compose(as_hung).relative(held(h, s, rolled)))
+        grip, rot = fist.pos, fist.rot
+        return Xf(grip - rot.rotate_vector(g0[f'hand_{s}'].relative(Xf(_palm(g0, s), g0[f'hand_{s}'].rot)).pos), rot)
+
+    def bent(g0, l0, s, shoulder, goal, turn):
+        """Upper arm and forearm that take the hand to goal, the elbow swung `turn` degrees; and the wrist reached."""
+        up, low, hand = f'upperarm_{s}', f'lowerarm_{s}', f'hand_{s}'
+        elbow, wrist = _two_bone(shoulder, g0[low].pos, g0[hand].pos, g0[up].pos, goal)
+        spin = deg_axis(unit(wrist - shoulder), mirror[s] * turn)
+        upper = Xf(shoulder, spin * (from_to(g0[low].pos - g0[up].pos, elbow - shoulder) * g0[up].rot))
+        lower = upper.compose(l0[low])
+        lower = Xf(lower.pos, from_to(lower.rot.rotate_vector(l0[hand].pos), goal - lower.pos) * lower.rot)
+        return upper, lower, wrist
+
+    fore, rest = {}, {}      # each forearm's own axis, and its hand's bind rotation in it
+    for s in 'lr':
+        low, hand = (Xf(ref[b].translation, ref[b].rotation) for b in (f'lowerarm_{s}', f'hand_{s}'))
+        rest[s] = low.relative(hand)
+        fore[s] = unit(rest[s].pos)
+
+    def strain(frames, rolled, turn):
+        """How hard a grip is on wrist, forearm and shoulder, over both arms: the worst wrist bend and twist too."""
+        cost = bend = twist = 0.0
+        for g0, l0, h in frames:
+            for s in 'lr':
+                goal = hand_target(g0, h, s, rolled)
+                _, lower, _ = bent(g0, l0, s, g0[f'upperarm_{s}'].pos, goal.pos, turn)
+                knuckle = goal.rot.rotate_vector(g0[f'hand_{s}'].relative(g0[f'middle_01_{s}']).pos)
+                b = math.degrees(math.acos(max(-1.0, min(1.0, dot(unit(knuckle), unit(goal.pos - lower.pos))))))
+                t = twist_about((lower.rot.inversed() * goal.rot) * rest[s].rot.inversed(), fore[s])
+                cost += (b / 35) ** 2 + (t / 50) ** 2 + (turn / 60) ** 2
+                bend, twist = max(bend, b), max(twist, abs(t))
+        return cost, bend, twist
+
+    few = [(glob[i], loc[i], hero[i]) for i in sorted({0, n // 3, 2 * n // 3})]
+    before = strain(few, 0.0, 0.0)
     # move the glider to her hands: the mean miss between her palms and the hero's grip points, in the socket's frame
     shift = _v(0, 0, 0)
     for g0, h in zip(glob, hero):
@@ -476,6 +672,21 @@ def fit_glider_grip(seq, mesh, skeleton, hero_seq, hero_mesh, back_socket, fligh
             shift = shift + g0[back_socket].rot.unrotate_vector(_palm(g0, s) - grip)
     shift = scale(shift, 1.0 / (2 * n))
     flight = Xf(flight.pos + shift, flight.rot)
+    # then nearer until both arms reach: with the game's hero changed to one with longer arms, Remora's stopped 5 cm
+    # short of the handles (2026-12-21)
+    for _ in range(2):
+        if over:
+            _, roll, swing = min((strain(few, a, b)[0], a, b) for a in range(-60, 61, 10) for b in range(-80, 81, 10))
+        arms = []
+        for g0, h in zip(glob, hero):
+            for s in 'lr':
+                sh, el, ha = g0[f'upperarm_{s}'].pos, g0[f'lowerarm_{s}'].pos, g0[f'hand_{s}'].pos
+                away = g0[back_socket].rot.unrotate_vector(hand_target(g0, h, s).pos - sh)
+                arms.append((away.x, away.y, away.z, 0.995 * (length(el - sh) + length(ha - el))))
+        nearer = nearest_reach(arms)
+        shift, flight = shift + _v(*nearer), Xf(flight.pos + _v(*nearer), flight.rot)
+        if not over:
+            break
     fingers = {}
     for s in 'lr':
         under = {f'hand_{s}'}
@@ -493,27 +704,22 @@ def fit_glider_grip(seq, mesh, skeleton, hero_seq, hero_mesh, back_socket, fligh
     reach_left = {'l': 0.0, 'r': 0.0}
     for i in range(n):
         g0, l0, h = glob[i], loc[i], hero[i]
-        mount_her = g0[back_socket].compose(flight)
-        mount_hero = h[back_socket].compose(Xf(flight_offset.translation, flight_offset.rotation))
-        target = {}
-        for s in 'lr':      # her palm onto the hero's grip point, her hand turned as his
-            rot = mount_her.rot * (mount_hero.rot.inversed() * h[f'hand_{s}'].rot)
-            grip = mount_her.compose(mount_hero.relative(Xf(_palm(h, s), rot))).pos
-            palm_in_hand = g0[f'hand_{s}'].relative(Xf(_palm(g0, s), g0[f'hand_{s}'].rot)).pos
-            target[s] = Xf(grip - rot.rotate_vector(palm_in_hand), rot)
-        ng = {}
+        target = {s: hand_target(g0, h, s) for s in 'lr'}
+        ng, arm_low = {}, {}
         for b in order:
             p = parents[b]
             cur = l0[b] if p is None else ng[p].compose(l0[b])
             side = b[-1]
             if b in ('upperarm_l', 'upperarm_r'):
-                elbow, wrist = _two_bone(cur.pos, g0[f'lowerarm_{side}'].pos, g0[f'hand_{side}'].pos, g0[b].pos,
-                                         target[side].pos)
+                cur, arm_low[side], wrist = bent(g0, l0, side, cur.pos, target[side].pos, swing)
                 reach_left[side] = max(reach_left[side], length(wrist - target[side].pos))
-                cur = Xf(cur.pos, from_to(g0[f'lowerarm_{side}'].pos - g0[b].pos, elbow - cur.pos) * g0[b].rot)
             elif b in ('lowerarm_l', 'lowerarm_r'):
-                aim = cur.rot.rotate_vector(l0[f'hand_{side}'].pos)
-                cur = Xf(cur.pos, from_to(aim, target[side].pos - cur.pos) * cur.rot)
+                cur = arm_low[side]
+            elif over and p in ('lowerarm_l', 'lowerarm_r') and '_twist_' in b:      # its share, by how far down it lies
+                own = Xf(ref[p].translation, ref[p].rotation).relative(Xf(ref[b].translation, ref[b].rotation))
+                turned = twist_about((ng[p].rot.inversed() * target[side].rot) * rest[side].rot.inversed(), fore[side])
+                share = max(0.0, min(1.0, dot(own.pos, fore[side]) / length(rest[side].pos)))
+                cur = ng[p].compose(Xf(own.pos, deg_axis(fore[side], turned * share) * own.rot))
             elif b in ('hand_l', 'hand_r'):
                 cur = Xf(cur.pos, target[side].rot)                        # the hero's grip on the handle
             elif side in 'lr' and b in fingers.get(side, ()):
@@ -530,6 +736,10 @@ def fit_glider_grip(seq, mesh, skeleton, hero_seq, hero_mesh, back_socket, fligh
     unreal.EditorAssetLibrary.save_loaded_asset(seq, False)
     return {'keys': n, 'hero_clip': hero_seq.get_path_name().split('.')[0], 'changed_bones': len(changed),
             'finger_bones': {s: len(fingers[s]) for s in 'lr'},
+            'turned_over': over, 'bar_measured': measured, 'reference_palms_forward': {s: round(v, 2) for s, v in facing.items()},
+            'fist_roll_deg': roll, 'elbow_swing_deg': swing,
+            'wrist_bend_and_forearm_twist_deg': {'as_copied': [round(v, 1) for v in before[1:]],
+                                                 'now': [round(v, 1) for v in strain(few, roll, swing)[1:]]},
             'glider_moved_cm': [round(shift.x, 2), round(shift.y, 2), round(shift.z, 2)],
             'flight_offset': [flight.pos.x, flight.pos.y, flight.pos.z, flight.rot.x, flight.rot.y, flight.rot.z, flight.rot.w],
             'reach_left_cm': {s: round(v, 2) for s, v in reach_left.items()}}

@@ -11062,3 +11062,21 @@ rise. Keep the full masters, rig, calibration, profile, evidence.json and
 all prior source dependencies. V24 in `work/ennix-terrain-20261220` failed
 the expanded contact checks. V23 remains the rollback. Visual acceptance
 and manual gameplay review remain open.
+
+## 2026-12-21 · Game review road fits hands, hips, climb and glider itself
+
+The hand fit no longer takes an ink outline for the hand and traces each finger
+when the template hand does not fit (`digits.py`). The pelvis goes above hip
+joints measured higher than the template's. `unreal.climb_reach` defaults to
+`"auto"` (`climb_reach.py`) and `unreal.glider_grip` to `true`, held overhand
+about the measured handle. `bind.waist_hold_cm` is new. Settings are described
+in [the game review road](GAME_REVIEW.md).
+
+Test builds: Remora V28 (`work/ennix-grip-20261221/remora-over2`) and Ennix
+review build V2 (`ennix-over2` beside it). Worst wrist bend and forearm twist
+on the glider went from 48.7 and 43.5 to 18.3 and 29.7 degrees for Ennix, and
+from 45.6 and 58.9 to 15.9 and 34.5 for Remora. The artist approved her leg
+bends in still poses. V28 in motion has not been reviewed, so V25 stays her
+passed build. A fingertip still pokes slightly through the bar on Ennix's near
+hand. `retarget_pose` and `gait_style` are still set by hand. No asset
+promotion or ledger change.

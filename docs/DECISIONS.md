@@ -4650,3 +4650,16 @@ the actual four-influence video export. The new check rejected 10 of the 22
 V24 takes. Keep both the negative and positive sets. A 120 Hz ledge test
 also exposed a sharp capsule descent before falling. Never apply that
 takeoff compensation to the touchdown frame.
+
+## 2026-12-21 · Hands on the handles can still be the wrong way round
+
+Ennix's finger joints were reported 24 of 24 inside while they hung beside his
+hands: the fit had measured the ink outline, a second hand turned inside out.
+Tell the outline from the skin by the way the surface faces and check by rays.
+The first corrected grip had closed fists on both bars and was still wrong,
+because the reference glide holds them palms back and every character fitted to
+it copied that. Film a grip from in front, beside and behind and ask which way
+the palms face. Turning the hand about the knuckles pushed the bar out through
+the back of it; turn about the handle measured on the glider's mesh. Importing
+a review build again under the same version overwrites it in Unreal, so a
+"before" picture needs a version of its own.
