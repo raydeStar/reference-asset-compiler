@@ -155,6 +155,12 @@ def unlit_entry(m):
     return entry
 
 
+
+def two_sided(m):
+    """glTF doubleSided, as Blender's importer keeps it, or the recipe's two_sided_materials."""
+    return not m.use_backface_culling or m.name in job.get('two_sided_materials', ())
+
+
 out = {}
 for m in bpy.data.materials:
     if not m.node_tree:
@@ -163,11 +169,12 @@ for m in bpy.data.materials:
     if not bsdf:
         unlit = unlit_entry(m) if m.users else None
         if unlit:
-            out[m.name.replace('.', '_')] = unlit
+            out[m.name.replace('.', '_')] = dict(unlit, two_sided=two_sided(m))
         continue
     key = m.name.replace('.', '_')
     entry = {'roughness': bsdf.inputs['Roughness'].default_value, 'metallic': bsdf.inputs['Metallic'].default_value,
-             'base_factor': colour_factor(bsdf.inputs['Base Color'])}
+             'base_factor': colour_factor(bsdf.inputs['Base Color']),
+             'two_sided': two_sided(m)}
     if m.name in vertex_skin:
         entry['vertex_skin'] = True
     for role, socket in (('base', 'Base Color'), ('rough', 'Roughness'), ('metal', 'Metallic'),

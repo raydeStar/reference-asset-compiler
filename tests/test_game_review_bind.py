@@ -506,3 +506,15 @@ def test_a_reshape_moves_the_mesh_and_its_face_morphs_before_the_weights(rigged,
         assert np.array(after[name]).reshape(-1, 3) == pytest.approx(expected, abs=1e-5), name
     moved = np.linalg.norm(np.array(after['mesh']) - np.array(before['mesh']))
     assert moved > 0.05 and report['moved_vertices'] > 0 and report['shape_keys'] == 2
+
+
+def test_the_sleeve_hold_runs_last_and_leaves_sleeves_hands_and_legs_alone(rigged, with_the_pass):
+    """The cloth itself is judged in test_sleeve_hold.py; here the pass reads and writes a real rigged mesh."""
+    before, _ = with_the_pass
+    after, report = bind(rigged, 'sleeves', limb_enclosure_cm=15.0, sleeve_hold_cm=6.0)
+    assert set(report['sleeve_hold']) >= {'band_cm', 'l', 'r'}
+    assert after['skirt']['arm_max'] < 0.01
+    for part in ('sleeve', 'Hand skin'):
+        assert after[part]['lowerarm_mean'] == pytest.approx(before[part]['lowerarm_mean'], abs=0.02)
+    assert after['Hand skin']['hand_mean'] == pytest.approx(before['Hand skin']['hand_mean'], abs=0.01)
+    assert after['Body skin']['thigh_max'] == pytest.approx(before['Body skin']['thigh_max'], abs=0.01)

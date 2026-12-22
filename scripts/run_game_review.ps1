@@ -230,6 +230,14 @@ if ($null -ne $job.coat) {        # after the finish, so a reused finish still g
     $exportFrom = $paths.coated
     Save-Receipt
 }
+# What the game would show and Blender hides: holes in single-sided cloth, ink over the teeth. Recorded, never a stop.
+Invoke-Logged -Step '04c-surface-check' -Exe $blenderPath -Arguments @('--background', '--python-exit-code', '1', $exportFrom,
+    '--python', (Join-Path $repoRoot 'scripts\blender\game_review_surface_check.py'), '--', $jobPath, $paths.surface)
+$receipt.surface_check = Read-Json (Join-Path $paths.surface 'surface-check.json')
+Save-Receipt
+foreach ($item in @($receipt.surface_check.look_at)) {
+    Write-Host "  LOOK AT $($item.picture): $($item.fault). Fix: $($item.fix) (docs\GAME_REVIEW_FIXES.md)" -ForegroundColor Yellow
+}
 Invoke-Logged -Step '05-export' -Exe $blenderPath -Arguments @('--background', '--python-exit-code', '1', $exportFrom,
     '--python', (Join-Path $repoRoot 'scripts\blender\export_game_review.py'), '--', $jobPath)
 $receipt.fbx = $paths.fbx

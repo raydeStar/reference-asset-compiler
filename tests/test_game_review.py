@@ -118,10 +118,15 @@ def test_material_kinds(tmp_path):
     ({"bind": {"method": "rig", "limb_enclosure_cm": 15}}, "use method voxel_heat"),
     ({"bind": {"upperarm_reach_cm": 40}}, "bind.upperarm_reach_cm"),
     ({"bind": {"method": "rig", "upperarm_reach_cm": 9}}, "use method voxel_heat"),
+    ({"bind": {"sleeve_hold_cm": 30}}, "bind.sleeve_hold_cm"),
+    ({"bind": {"method": "rig", "sleeve_hold_cm": 9}}, "use method voxel_heat"),
     ({"bind": {"hole_cap_ratio": 2}}, "bind.hole_cap_ratio"),
     ({"bind": {"method": "rig", "hole_cap_ratio": 0.5}}, "use method voxel_heat"),
     ({"arm_joints": "guessed"}, "arm_joints must be one of"),
     ({"unreal": {"glider_grip": "yes"}}, "glider_grip must be true or false"),
+    ({"unreal": {"glider_reference": {"hands": "/Game/X"}}}, "glider_reference takes"),
+    ({"unreal": {"glider_reference": {"flight_offset": [1, 2, 3]}}}, "flight_offset must be"),
+    ({"unreal": {"glider_reference": {"flight_offset": [111, -9, 0, 0, 0, 0, 0.5]}}}, "unit quaternion"),
     ({"unreal": {"climb_reach": {}}}, "at least one of"),
     ({"unreal": {"climb_reach": {"arm_length": 60}}}, "unknown setting"),
     ({"unreal": {"climb_reach": {"wall_distance": 30}}}, "climb_reach.wall_distance"),      # inside the capsule
@@ -272,6 +277,14 @@ def test_armhole_hold_is_a_default_of_voxel_heat_and_can_be_turned_off(tmp_path)
     assert gr.same_rig_inputs(off, job) == ["bind"]                 # the weights change: steps 01-04 rerun
     before_the_setting = dict(job, bind={k: v for k, v in job["bind"].items() if k != "armhole_hold_cm"})
     assert gr.same_rig_inputs(job, before_the_setting) == ["bind"]  # an older job's weights were not held
+
+
+def test_sleeve_hold_is_opt_in_and_changes_the_rig(tmp_path):
+    job = gr.resolve(recipe(tmp_path), tmp_path / "a", ROOT)
+    assert "sleeve_hold_cm" not in job["bind"]                      # until it is passed in the game
+    held = gr.resolve(recipe(tmp_path, bind={"sleeve_hold_cm": 9}), tmp_path / "b", ROOT)
+    assert held["bind"] == {**gr.BIND, "sleeve_hold_cm": 9.0}
+    assert gr.same_rig_inputs(held, job) == ["bind"]                # steps 01-04 rerun
 
 
 def test_limb_enclosure_is_a_default_of_voxel_heat_and_can_be_turned_off(tmp_path):
@@ -504,6 +517,33 @@ def test_portrait_fit_reuses_only_the_unmodified_finish(tmp_path):
     assert job["portrait_fit"] == fit and job["clear_face_ink"]
     assert gr.same_rig_inputs(job, old) == []
     assert old["portrait_fit"] == {} and not old["clear_face_ink"]
+
+
+def test_a_recipe_recolours_cloth_and_draws_a_slot_from_both_sides(tmp_path):
+    tint = {"amount": 0.75, "tint": [0.224, 0.7, 2.03]}
+    job = gr.resolve(recipe(tmp_path, material_look={"Coat": {"cloth_tint": tint}}, two_sided_materials=["Shirt"]),
+                     tmp_path / "blue", ROOT)
+    assert job["material_look"] == {"Coat": {"cloth_tint": tint}} and job["two_sided_materials"] == ["Shirt"]
+    plain = gr.resolve(recipe(tmp_path), tmp_path / "plain", ROOT)
+    assert plain["material_look"] == {} and plain["two_sided_materials"] == []
+    assert gr.same_rig_inputs(job, plain) == []                     # a look change reuses steps 01-04
+    for bad in ({"material_look": {"Coat": {"cloth_tint": {"amount": 0.5}}}},
+                {"material_look": {"Coat": {"cloth_tint": {"amount": 2, "tint": [1, 1, 1]}}}},
+                {"material_look": {"Coat": {"cloth_tint": {"amount": 1, "tint": [1, 1]}}}},
+                {"two_sided_materials": "Shirt"}):
+        with pytest.raises(gr.GameReviewError, match="cloth_tint|two_sided_materials"):
+            gr.resolve(recipe(tmp_path, **bad), tmp_path / "bad", ROOT)
+
+
+def test_a_talking_face_loses_the_ink_across_its_mouth(tmp_path):
+    job = gr.resolve(rig_recipe(tmp_path), tmp_path / "rig", ROOT)
+    assert job["clear_mouth_ink"] is True and job["clear_face_ink"] is False
+    kept = gr.resolve(rig_recipe(tmp_path, clear_face_ink=False), tmp_path / "kept", ROOT)
+    assert kept["clear_mouth_ink"] is False and gr.same_rig_inputs(job, kept) == ["clear_mouth_ink"]
+    before_the_setting = {k: v for k, v in job.items() if k != "clear_mouth_ink"}
+    assert gr.same_rig_inputs(job, before_the_setting) == ["clear_mouth_ink"]      # that finish still has the ink
+    assert gr.same_rig_inputs(kept, before_the_setting) == []
+    assert gr.resolve(recipe(tmp_path), tmp_path / "plain", ROOT)["clear_mouth_ink"] is False     # no teeth to measure
 
 
 @pytest.mark.parametrize("settings", [

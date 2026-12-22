@@ -4663,3 +4663,48 @@ the palms face. Turning the hand about the knuckles pushed the bar out through
 the back of it; turn about the handle measured on the glider's mesh. Importing
 a review build again under the same version overwrites it in Unreal, so a
 "before" picture needs a version of its own.
+
+## 2026-12-22 · A coat's side is told from its sleeve along the cloth
+
+Ennix's coat fanned out from cuff to waist whenever his arms went out: the arm
+hangs against the coat in the bind pose and the heat gave the coat's side the
+upper arm. `bind.armhole_hold` could not help, because it tells arm from outfit
+by colour and rightly skips a sleeve of the same cloth. `bind.sleeve_hold_cm`
+asks which is nearer along the surface, the outer sleeve or the chest and back.
+Three things failed first. Sorting by which way the cloth faces tore the rolled
+cuffs, whose folds face the bone. Cutting the triangles that joined sleeve and
+side left holes in the armpit. Exempting points that were already all arm left
+one strand of coat tied to the sleeve: that point was the fault itself. It
+showed in a jumping jack and not in the game's own clips so far reviewed, so
+judge a coat with the arms out and overhead, from in front and behind.
+
+The same day he called the coat funky on a climb. The picture was the game's own
+hero, run beside the review build in the same window: say which character is on
+screen before running two. The review build had its own fault: the AnimDynamics
+skirt kicked up round his waist on a ledge pull-up, in the build before the
+sleeve hold too. Aether Coat, which knows the wall, keeps it down, but its
+standing flare read as a stiff bell there. `RAC_COAT_WALL_FLARE` 0 hangs it
+straight on the wall only; the ground is unchanged.
+
+Installing that Ennix showed a second fault the far shots had hidden: the
+glider's handles hung 4 cm under his fists. The import took the glider's
+starting place from the player Blueprint, which was right until a character
+with a glider offset of its own was installed there; the next build moved it
+twice and could not find the bar (`bar_measured` false, unread). The
+reference's own offset now travels with its clip
+(`unreal.glider_reference.flight_offset`), and a missing bar raises
+`check_the_pose`. Anything measured from the installed hero drifts once the
+hero changes: carry the reference's number, not the player's.
+
+## 2026-12-22 · Black flecks on a shirt were holes, not ink
+
+Mark pointed at black flecks on Ennix's shirt. Hiding the ink outline in the game made them go, so the outline looked
+guilty, and five checks went into it: its bone pairing, the pose, weight rounding, shadows and its winding. All were
+clean. Blender never showed the flecks, in any pose, and that was the clue: Cycles was drawing the shirt from both
+sides, as its glTF asks (`doubleSided`), and the Unreal import dropped the flag. The shirt's inner wall crosses its
+outer one in places; the game skipped those triangles and the ink behind showed. The import now carries the flag. Do
+not delete ink faces to hide such a patch: that leaves a hole. When Blender and the game disagree, compare what
+each one skips before touching the mesh.
+
+The mouth was the outline: the shell hangs across the lips and shows when they part. The trim that `clear_face_ink`
+did for `face_bones` characters now runs for every face rig, measured from the teeth.

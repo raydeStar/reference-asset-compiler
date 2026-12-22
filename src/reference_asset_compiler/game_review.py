@@ -66,12 +66,14 @@ resting on a coat into one surface, and Ennix's coat skirt and trousers swung ou
 garment keeps a forearm, hand or finger weight only where it wraps that bone (a sleeve within the distance, a cuff
 within 6 cm, a glove within 2 cm; a finger only on a garment that also wraps the hand), a weight taken away is not
 refilled back, and a hand keeps only its own arm's weights (0 = off).
+sleeve_hold_cm, opt-in until reviewed in the game, is the sleeved arm's armhole_hold: the coat's side below the armpit
+stays with the torso when the arm lifts (sleeve_hold.py; Ennix 9).
 hole_cap_ratio closes the stand-in's holes before the remesh, which keeps only what a surface encloses: Ennix's
 hand-and-forearm skin, a tube open at the elbow, was lost, and the skin copied the coat's weights (the forearms went
 to strings, 2026-12-19). Seams are welded, and an open loop is capped when its cap is at most this share of its
 piece's area (a limb's or sleeve's open end, not a patch's or a cape's outline; 0 = off)."""
 _VOXEL_ONLY = ("hole_cap_ratio", "shoulder_release_cm", "hip_release_cm", "hip_release_take", "layer_follow_mm",
-               "armhole_hold_cm", "limb_enclosure_cm", "upperarm_reach_cm", "waist_hold_cm")
+               "armhole_hold_cm", "limb_enclosure_cm", "upperarm_reach_cm", "waist_hold_cm", "sleeve_hold_cm")
 HAIR_MOTION = {"enabled": True, "sway_m": 0.035, "lift_m": 0.025, "free_from_m": 0.01, "free_at_m": 0.09}
 """Sway shapes on the loose hair in front of the ears (still within 1 cm of skin or scalp, free from 9 cm), which
 the review's play script drives with a spring from the head's acceleration."""
@@ -221,8 +223,14 @@ UNREAL = {
     "glider_grip": True,
     # the clip (and its body) whose hands are on those handles: the one the game's Tools/SailwingInstall.py posed the
     # glider with. Not whoever the hero is now: Ennix's glide spreads his arms, and Remora copied it (2026-12-21)
+    # flight_offset is where the glider hung for those hands (x, y, z, then the turn as a quaternion). Read off the
+    # player it was right only until a character was installed with a glider of its own: the next build then moved the
+    # glider twice, and Ennix's handles hung 4 cm under his fists (2026-12-22)
     "glider_reference": {"clip": "/Game/Character02/Hero/Animations/Character02_AW_Glide",
-                         "mesh": "/Game/Character02/Hero/SK_Character02_Hero"},
+                         "mesh": "/Game/Character02/Hero/SK_Character02_Hero",
+                         "flight_offset": [111.33653451603983, -9.125605409147177, 0.0017517970525560145,
+                                           0.41080881466969943, 0.5807317405786677, 0.3686006491614564,
+                                           0.5984315539072961]},
     # where the climbing component holds this character's body on walls and ledges, so her hands meet them (CLIMB_REACH);
     # "auto" works them out from its own hang and climb poses (climb_reach.py); None keeps the game's numbers
     "climb_reach": "auto",
@@ -475,6 +483,25 @@ def _coat_physics(raw: Any, chain_groups: set[str]) -> dict[str, Any] | None:
     return out
 
 
+def _glider_reference(raw: Any) -> None:
+    """Whose hands the glider was posed for: their clip and body, and (flight_offset) where it hung for them."""
+    if raw is None:
+        return
+    unknown = sorted(set(raw) - {"clip", "mesh", "flight_offset"}) if isinstance(raw, dict) else ["not an object"]
+    if unknown:
+        raise GameReviewError(f"unreal.glider_reference takes clip, mesh and flight_offset, not {unknown}")
+    offset = raw.get("flight_offset")
+    if offset is None:
+        return
+    if not isinstance(offset, list) or len(offset) != 7:
+        raise GameReviewError("unreal.glider_reference.flight_offset must be [x, y, z, qx, qy, qz, qw]")
+    for value in offset[:3]:
+        _number(value, "unreal.glider_reference.flight_offset x, y, z", -500.0, 500.0)
+    turn = sum(_number(value, "unreal.glider_reference.flight_offset turn", -1.0, 1.0) ** 2 for value in offset[3:])
+    if abs(turn - 1.0) > 0.01:
+        raise GameReviewError("unreal.glider_reference.flight_offset's turn must be a unit quaternion")
+
+
 def _climb_reach(raw: Any) -> dict[str, float] | str | None:
     """The climbing component settings this character changes (centimetres); any left out keep the hero's. "auto" is
     worked out at import."""
@@ -525,6 +552,14 @@ def _look(raw: Any, label: str) -> dict[str, Any]:
                         or not all(isinstance(v, (int, float)) and 0 <= v <= 2 for v in value)):
                     raise GameReviewError(f"look {label}.{target}.base_tint must be three numbers in [0, 2]")
                 clean[key] = [float(v) for v in value]
+            elif key == "cloth_tint":      # recolours grey and blue cloth; gold, leather and teal detail keep their paint
+                if not isinstance(value, dict) or set(value) != {"amount", "tint"}:
+                    raise GameReviewError(f"look {label}.{target}.cloth_tint needs exactly amount and tint")
+                tint = value["tint"]
+                if not isinstance(tint, list) or len(tint) != 3:
+                    raise GameReviewError(f"look {label}.{target}.cloth_tint.tint must be three numbers in [0, 4]")
+                clean[key] = {"amount": _number(value["amount"], f"look {label}.{target}.cloth_tint.amount", 0.0, 1.0),
+                              "tint": [_number(v, f"look {label}.{target}.cloth_tint.tint", 0.0, 4.0) for v in tint]}
             else:
                 raise GameReviewError(f"look {label}.{target} has an unknown setting {key!r}")
         out[target] = clean
@@ -544,7 +579,8 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
              "hand_fit", "arm_joints", "hair_motion", "face", "teeth_look", "closed_lids", "mouth",
              "rigid_head_materials", "bake_morphs", "head_weights", "scatter_mask_m", "skin_look", "hair_look",
              "looks", "height_cm", "manny_refpose", "unreal", "character_tier", "coat", "reshape", "notes",
-             "face_bones", "vertex_skin_materials", "portrait_fit", "clear_face_ink"}
+             "face_bones", "vertex_skin_materials", "portrait_fit", "clear_face_ink",
+             "material_look", "two_sided_materials"}
     unknown = sorted(set(recipe) - known)
     if unknown:
         raise GameReviewError(f"unknown recipe fields: {', '.join(unknown)}")
@@ -600,6 +636,8 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
     clear_ink = recipe.get("clear_face_ink", False)
     if not isinstance(clear_ink, bool) or (clear_ink and not face_bones):
         raise GameReviewError("clear_face_ink must be boolean and needs face_bones")
+    # the outline inside the lips hides the teeth of any face-rig character that talks: gone unless the recipe says false
+    clear_mouth_ink = bool(rig and rig["teeth_materials"]) and recipe.get("clear_face_ink", True)
     rigid = recipe.get("rigid_head_materials", list(RIGID_HEAD_MATERIALS))
     if rig and "rigid_head_materials" not in recipe:     # the rig lists what turns with the head
         rigid = rigid + [m for m in rig["head_part_materials"] if m not in skin and m not in rigid]
@@ -641,14 +679,16 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
             bind[key] = _number(value, "bind.limb_enclosure_cm", 0, 30)
         elif key == "upperarm_reach_cm":        # upper-arm weight only this near the upper arm's bone (0 = off)
             bind[key] = _number(value, "bind.upperarm_reach_cm", 0, 30)
+        elif key == "sleeve_hold_cm":           # a sleeved coat's side stays with the torso under a raised arm (0 = off)
+            bind[key] = _number(value, "bind.sleeve_hold_cm", 0, 20)
         else:
             raise GameReviewError(f"bind has an unknown setting {key!r}")
     if bind["method"] != "voxel_heat":
         asked = [key for key in _VOXEL_ONLY if key != "hip_release_take" and (recipe.get("bind") or {}).get(key)]
         if asked:
             raise GameReviewError("bind.hole_cap_ratio, shoulder_release_cm, hip_release_cm, layer_follow_mm, "
-                                  "armhole_hold_cm, limb_enclosure_cm, upperarm_reach_cm and waist_hold_cm reshape the voxel_heat "
-                                  "weights: use method voxel_heat")
+                                  "armhole_hold_cm, limb_enclosure_cm, upperarm_reach_cm, waist_hold_cm and "
+                                  "sleeve_hold_cm reshape the voxel_heat weights: use method voxel_heat")
         for key in _VOXEL_ONLY:      # the defaults are voxel_heat's; the rig's own weights are kept as they are
             bind.pop(key, None)
     from reference_asset_compiler import body_reshape      # numpy, only when resolving
@@ -763,6 +803,10 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
                                  if recipe.get("hair_look") else {})}
     teeth_look = {**TEETH_LOOK, **(_look({"teeth": recipe["teeth_look"]}, "teeth_look")["teeth"]
                                    if recipe.get("teeth_look") else {})}
+    material_look = _look(recipe["material_look"], "material_look") if recipe.get("material_look") else {}
+    two_sided = recipe.get("two_sided_materials", [])
+    if not isinstance(two_sided, list) or not all(isinstance(s, str) and s for s in two_sided):
+        raise GameReviewError("two_sided_materials must be a list of slot names")
     looks = {}
     for label, raw in (recipe.get("looks") or {}).items():
         if not _LOOK.match(label) or label == "default":
@@ -783,6 +827,7 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
         raise GameReviewError("unreal.animation_source must be manny or player")
     if not isinstance(unreal["glider_grip"], bool):
         raise GameReviewError("unreal.glider_grip must be true or false")
+    _glider_reference(unreal["glider_reference"])
     unreal["retarget_pose"] = _retarget_pose(unreal["retarget_pose"])
     unreal["gait_style"] = _gait_style(unreal["gait_style"])
     unreal["climb_reach"] = _climb_reach(unreal["climb_reach"])
@@ -819,6 +864,7 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
         "face_bones": face_bones,
         "portrait_fit": fit,
         "clear_face_ink": clear_ink,
+        "clear_mouth_ink": clear_mouth_ink,
         "vertex_skin_materials": vertex_skin,
         "hair_materials": hair,
         "rigid_head_materials": rigid,
@@ -847,6 +893,8 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
         "skin_look": skin_look,
         "hair_look": hair_look,
         "teeth_look": teeth_look,
+        "material_look": material_look,
+        "two_sided_materials": two_sided,
         "closed_lids": lids,
         "mouth": mouth,
         "looks": looks,
@@ -869,6 +917,7 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
             "fbx": str(out / "05-export" / f"{name}_{version}.fbx"),
             "textures": str(out / "05-export" / "textures"),
             "unreal": str(out / "06-unreal"),
+            "surface": str(out / "04c-surface-check"),
             "closeups": str(out / "07-closeups"),
         },
         "character_tier": tier,
@@ -912,6 +961,9 @@ def same_rig_inputs(job: dict[str, Any], earlier: dict[str, Any]) -> list[str]:
     # a job from before the setting existed was rigged with the template elbow and wrist
     if job.get("arm_joints", ARM_JOINTS[0]) != earlier.get("arm_joints", ARM_JOINTS[0]):
         differs.append("arm_joints")
+    # a finish from before the setting still has the ink across the mouth
+    if job.get("clear_mouth_ink", False) != earlier.get("clear_mouth_ink", False):
+        differs.append("clear_mouth_ink")
     return differs
 
 

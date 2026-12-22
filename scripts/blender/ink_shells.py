@@ -5,12 +5,57 @@ rig, so binding weights it on its own. Anything that later rewrites the weights 
 review's chin-measured neck weights) leaves the two apart: when Ennix's head turned, the throat's shell and the throat
 moved differently and the shell came through as black blotches under the jaw. ``follow_outlined`` gives every shell
 vertex the weights and shape-key deltas of the nearest vertex that is not ink, the point it was pushed out from.
+
+A shell also closes over what opens. Behind parted lips it hangs across the mouth, and a talking character shows
+black spikes where the teeth should be. ``clear_mouth`` takes that part away, measured from the teeth.
 """
 
 from __future__ import annotations
 
+import bmesh
 import numpy as np
 from mathutils.kdtree import KDTree
+
+
+def mouth_opening(teeth):
+    """The ellipsoid the lips open over, from the teeth's points (metres, forward is -Y): (centre, radii)."""
+    teeth = np.asarray(teeth, dtype=float)
+    half = np.ptp(teeth[:, 0]) / 2
+    centre = (teeth.min(0) + teeth.max(0)) / 2
+    centre[1] = teeth[:, 1].min()
+    return centre, half * np.array([1.12, .92, .57])
+
+
+def remove_faces(mesh, remove):
+    """Delete the faces marked in a boolean array, with the vertices only they used."""
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if remove[f.index]], context="FACES")
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.update()
+
+
+def clear_mouth(obj, ink_ids, teeth_ids):
+    """Remove the ink inside the mouth opening; returns a report, or None without ink or teeth.
+
+    ink_ids, teeth_ids: material indices. The outline round the lips and jaw lies outside the opening and stays.
+    """
+    me = obj.data
+    teeth = sorted({i for p in me.polygons if p.material_index in teeth_ids for i in p.vertices})
+    ink = np.array([p.material_index in ink_ids for p in me.polygons], bool)
+    if not teeth or not ink.any():
+        return None
+    world = np.array(obj.matrix_world)
+    centre, radii = mouth_opening(np.array([me.vertices[i].co for i in teeth]) @ world[:3, :3].T + world[:3, 3])
+    points = np.empty(len(me.polygons) * 3, np.float32)
+    me.polygons.foreach_get("center", points)
+    points = points.reshape(-1, 3) @ world[:3, :3].T + world[:3, 3]
+    inside = ink & (np.sum(((points - centre) / radii) ** 2, axis=1) < 1)
+    if inside.any():
+        remove_faces(me, inside)
+    return {"ink_faces_removed": int(inside.sum()), "centre_m": [round(float(c), 4) for c in centre],
+            "radii_m": [round(float(r), 4) for r in radii]}
 
 
 def follow_outlined(obj, ink_ids, offsets=None):

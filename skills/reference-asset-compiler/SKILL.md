@@ -18,6 +18,10 @@ Before acting:
 4. Read the relevant profile in `profiles/` and only the stage guidance needed
    from `docs/PIPELINE.md`.
 
+For a character in the game, run `scripts/run_game_review.ps1` and follow
+[docs/GAME_REVIEW_FIXES.md](../../docs/GAME_REVIEW_FIXES.md): it goes from what is on screen to the one recipe setting
+that fixes it, and says how to install and undo. Do not repair an installed asset by hand.
+
 Preserve these invariants:
 
 - do not texture or rig before fixed-view modeling approval;

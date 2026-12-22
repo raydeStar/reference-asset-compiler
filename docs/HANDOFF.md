@@ -11080,3 +11080,16 @@ bends in still poses. V28 in motion has not been reviewed, so V25 stays her
 passed build. A fingertip still pokes slightly through the bar on Ennix's near
 hand. `retarget_pose` and `gait_style` are still set by hand. No asset
 promotion or ledger change.
+
+## 2026-12-22 · Ennix in the game, and his fixes built into the road
+
+Ennix's V6 build is the game's playable hero, installed at the artist's request. The faults found on the way are now
+handled by the road: `bind.sleeve_hold_cm` for a coat that fans out with the arms, `RAC_COAT_WALL_FLARE` for its skirt
+on a wall, the glider's own `flight_offset`, ink cleared from the mouth of every face rig, glTF `doubleSided` carried
+into Unreal, and `material_look` with `cloth_tint` for a recolour. Step `04c-surface-check` looks for holes in cloth and
+ink over the teeth and names the setting to change. On the build that had both faults it found both, and on the
+rebuild it found neither. `scripts/install_game_review.ps1` installs, verifies and undoes; it was tested on a copy of
+the player Blueprint. [GAME_REVIEW_FIXES.md](GAME_REVIEW_FIXES.md) is the guide to start from.
+
+Open: `bind.sleeve_hold_cm` stays opt-in. His rig gate still records the hero triangle budget failure (137,012), not
+waived. Remora V28 has not been reviewed in motion; V25 stays her passed build. No ledger approval changed.

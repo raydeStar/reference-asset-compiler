@@ -10,7 +10,9 @@ sys.path.insert(0, str(Path(unreal.Paths.convert_relative_path_to_full(unreal.Pa
 import CoatPhysics as cp  # noqa: E402
 
 
-def build(job_path, out, version, momentum=None):
+def build(job_path, out, version, momentum=None, wall_flare=None):
+    if wall_flare is not None and not 0 <= wall_flare <= 1:
+        raise ValueError('RAC_COAT_WALL_FLARE is between 0 and 1')
     job = json.loads(job_path.read_text(encoding='utf-8-sig'))
     ue = job['unreal']
     imp = json.loads((Path(job['paths']['unreal']) / 'import.json').read_text(encoding='utf-8-sig'))
@@ -45,6 +47,10 @@ def build(job_path, out, version, momentum=None):
         raise RuntimeError('Build the Aether Coat runtime and editor modules before opening the review')
     local = cp._spawn(ed, 'to_local', -300)
     cp._link(entry, 'Pose', comp, 'LocalPose')
+    if wall_flare is not None:      # 1 keeps the standing flare on a climbing wall, 0 hangs the skirt straight
+        drape = node.get_editor_property('node')
+        drape.set_editor_property('wall_flare', wall_flare)
+        node.set_editor_property('node', drape)
     if momentum:
         # Resolve the legs before the hem tests them for clearance.
         transfer = ed.create_node_from_name('Animation|SkeletalControls|AetherMomentum',
@@ -105,6 +111,8 @@ def build(job_path, out, version, momentum=None):
     imp['mesh']['path'] = path
     imp['dest'] = folder
     ue.update(mesh=path, dest=folder, coat_physics={'solver':'AetherCoat'})
+    if wall_flare is not None:
+        ue['coat_physics']['wall_flare'] = imp['coat_physics']['wall_flare'] = wall_flare
     job.update(tag=tag, version=version)
     job['paths'].update(unreal=str(out), closeups=str(out/'closeups'))
     (out/'job.json').write_text(json.dumps(job, indent=2), encoding='utf-8')
@@ -114,4 +122,5 @@ def build(job_path, out, version, momentum=None):
 
 if __name__ == '__main__':
     build(Path(os.environ['RAC_GAME_REVIEW_JOB']), Path(os.environ['RAC_COAT_OUT']),
-          os.environ['RAC_COAT_VERSION'], os.environ.get('RAC_REVIEW_MOMENTUM'))
+          os.environ['RAC_COAT_VERSION'], os.environ.get('RAC_REVIEW_MOMENTUM'),
+          float(os.environ['RAC_COAT_WALL_FLARE']) if os.environ.get('RAC_COAT_WALL_FLARE') else None)

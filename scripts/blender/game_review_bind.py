@@ -30,7 +30,7 @@ out = Path(args[1])
 sys.path.insert(0, str(Path(job['repo_root']) / 'src'))
 from reference_asset_compiler.game_review import is_hair, material_kind  # noqa: E402
 from reference_asset_compiler.weight_fill import points_of_the_hand, points_to_refill, refill  # noqa: E402
-from reference_asset_compiler import body_reshape  # noqa: E402
+from reference_asset_compiler import body_reshape, sleeve_hold  # noqa: E402
 
 settings = {'voxel_m': 0.006, **job.get('bind', {})}
 rig = next(o for o in bpy.data.objects if o.type == 'ARMATURE')
@@ -1012,6 +1012,58 @@ if settings.get('limb_enclosure_cm', 0) > 0:
                                               cap=8 if settings.get('layer_follow_mm', 0) > 0 else 4)
 if settings.get('upperarm_reach_cm', 0) > 0:      # again: what layer_follow copied and limb_enclosure smoothed back
     report['upperarm_reach']['after_other_passes'] = upperarm_reach(settings['upperarm_reach_cm'] / 100)
+
+
+def hold_sleeved_side(band_m, sides):
+    """sleeve_hold.py on the clothes and body, seams welded; ink outlines are left out (the finish step gives them the
+    weights of what they outline), as are the hair and rigid head parts."""
+    me = body.data
+    left_out = [bool(m) and ('ink outline' in m.name.lower() or is_hair(m.name, job)
+                             or material_kind(m.name, job) == 'rigid') for m in me.materials]
+    n = len(me.vertices)
+    skip, used = np.zeros(n, bool), np.zeros(n, bool)
+    for p in me.polygons:
+        (skip if left_out and left_out[p.material_index] else used)[list(p.vertices)] = True
+    worn = np.nonzero(used & ~skip)[0]
+    P = np.array([body.matrix_world @ v.co for v in me.vertices])
+    key, point = {}, np.full(n, -1, np.int64)
+    for i in worn.tolist():
+        point[i] = key.setdefault(tuple(np.round(P[i] / 2e-5).astype(np.int64).tolist()), len(key))
+    count, own = len(key), point[worn]
+    shared = np.bincount(own, minlength=count)
+    points = np.stack([np.bincount(own, P[worn, k], count) for k in range(3)], axis=1) / shared[:, None]
+    bones = [g.name for g in body.vertex_groups]
+    weights = np.zeros((count, len(bones)))
+    for i in worn.tolist():
+        for g in me.vertices[i].groups:
+            weights[point[i], g.group] += g.weight / shared[point[i]]
+    edges = np.empty(len(me.edges) * 2, np.int32)
+    me.edges.foreach_get('vertices', edges)
+    edges = point[edges.reshape(-1, 2)]
+    edges = edges[(edges >= 0).all(axis=1) & (edges[:, 0] != edges[:, 1])]
+    edges = np.unique(np.sort(edges, axis=1), axis=0)
+    joints = {f'{b}_{s}': np.array(rig.matrix_world @ rig.data.bones[f'{b}_{s}'].head_local)
+              for b in ('upperarm', 'lowerarm') for s in 'lr'}
+    after, result = sleeve_hold.hold(points, edges, weights, bones, joints, band_m, sides)
+    moved = np.abs(after - weights).max(axis=1) > sleeve_hold.MOVED
+    for i in worn.tolist():
+        if not moved[point[i]]:
+            continue
+        have = {g.group for g in me.vertices[i].groups}
+        for gi in have | set(np.nonzero(after[point[i]])[0].tolist()):
+            w = float(after[point[i], gi])
+            if w > 0:
+                body.vertex_groups[gi].add([i], w, 'REPLACE')
+            elif gi in have:
+                body.vertex_groups[gi].remove([i])
+    return result
+
+
+if settings.get('sleeve_hold_cm', 0) > 0:      # after every pass that could hand the arm's weight back to the side
+    bare = [s for s in 'lr' if 'held_vertices' in (report.get('armhole_hold') or {}).get(s, {})]
+    report['sleeve_hold'] = hold_sleeved_side(settings['sleeve_hold_cm'] / 100, [s for s in 'lr' if s not in bare])
+    for s in bare:
+        report['sleeve_hold'][s] = {'skipped': 'a bare arm: armhole_hold has it'}
 per_bone = {g.name: 0 for g in body.vertex_groups}
 names = {g.index: g.name for g in body.vertex_groups}
 for v in body.data.vertices:

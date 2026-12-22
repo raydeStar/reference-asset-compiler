@@ -66,3 +66,50 @@ def test_a_shell_takes_the_weights_and_shape_keys_of_the_surface_it_outlines(tmp
     report = out["report"]
     assert report["shell_vertices"] == 4 and report["materials"] == ["Comic ink outline"]
     assert report["gap_mm"]["max"] == 2.0 and report["shape_keys_followed"] == 1
+
+
+MOUTH = r'''
+import json, sys
+import bpy
+sys.path.insert(0, sys.argv[sys.argv.index("--") + 1])
+from ink_shells import clear_mouth
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+def quad(x, y, z, half, up):
+    return [(x - half, y, z - up), (x + half, y, z - up), (x + half, y, z + up), (x - half, y, z + up)]
+# teeth 5 cm wide; ink hanging across the mouth just in front of them; ink round the jaw and at the brow
+parts = [quad(0, 0, 1.5, 0.025, 0.006), quad(0, -0.006, 1.5, 0.012, 0.004), quad(0.05, -0.006, 1.5, 0.005, 0.02),
+         quad(0, -0.02, 1.58, 0.03, 0.003)]
+me = bpy.data.meshes.new("head")
+me.from_pydata([v for p in parts for v in p], [], [tuple(range(4 * i, 4 * i + 4)) for i in range(4)])
+for name in ("Upper teeth", "Comic ink outline"):
+    me.materials.append(bpy.data.materials.new(name))
+for i in (1, 2, 3):
+    me.polygons[i].material_index = 1
+obj = bpy.data.objects.new("head", me)
+bpy.context.scene.collection.objects.link(obj)
+obj.shape_key_add(name="Basis")
+jaw = obj.shape_key_add(name="jaw_drop", from_mix=False)
+jaw.data[8].co.z -= 0.01                                      # a corner of the jaw's outline, renumbered by the trim
+none = clear_mouth(obj, {1}, set())
+report = clear_mouth(obj, {1}, {0})
+left = sorted((p.material_index, round(p.center.x, 3), round(p.center.z, 3)) for p in me.polygons)
+moved = [[round(c, 3) for c in b.co] for a, b in zip(me.shape_keys.key_blocks[0].data, me.shape_keys.key_blocks[1].data)
+         if (a.co - b.co).length > 1e-6]
+print("RESULT", json.dumps(dict(none=none, report=report, left=left, moved=moved, vertices=len(me.vertices))))
+'''
+
+
+@pytest.mark.skipif(not BLENDER, reason="Set RAC_BLENDER for real Blender checks")
+def test_ink_across_the_mouth_goes_and_the_outline_round_it_stays(tmp_path):
+    script = tmp_path / "mouth.py"
+    script.write_text(MOUTH, encoding="utf-8")
+    run = subprocess.run([BLENDER, "-b", "--factory-startup", "--python", str(script), "--",
+                          str(ROOT / "scripts" / "blender")], capture_output=True, text=True, timeout=300)
+    line = next((x for x in run.stdout.splitlines() if x.startswith("RESULT ")), None)
+    assert line, run.stdout[-2000:] + run.stderr[-2000:]
+    out = json.loads(line[len("RESULT "):])
+    assert out["none"] is None                                            # no teeth, nothing to measure from
+    assert out["report"]["ink_faces_removed"] == 1
+    assert out["left"] == [[0, 0.0, 1.5], [1, 0.0, 1.58], [1, 0.05, 1.5]]   # teeth, brow and jaw line
+    assert out["vertices"] == 12 and out["moved"] == [[0.045, -0.006, 1.47]]  # the shape key follows the renumbering

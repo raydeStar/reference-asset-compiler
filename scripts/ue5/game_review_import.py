@@ -217,6 +217,9 @@ def look_for(slot, look_name=None):
     defaults = {'skin': JOB['skin_look'], 'hair': JOB['hair_look'], 'teeth': JOB.get('teeth_look', {}),
                 'mouth': FACE_RIG_MOUTH_LOOK, 'tongue': FACE_RIG_MOUTH_LOOK}
     settings = dict(defaults.get(kind, {}))
+    chosen = JOB.get('material_look', {})
+    settings.update(chosen.get(kind, {}) if kind else {})
+    settings.update(next((v for k, v in chosen.items() if _key(k) == _key(slot)), {}))
     if look_name:
         named = JOB['looks'][look_name]
         settings.update(named.get(kind, {}) if kind else {})
@@ -227,6 +230,14 @@ def look_for(slot, look_name=None):
 def look_touches(slot, look_name):
     named = JOB['looks'][look_name]
     return any(_key(k) == _key(slot) for k in named) or (slot_kind(slot) in named)
+
+
+CLOTH_TINT = """float warm = saturate((Base.r - Base.b) / max(Base.r, .004) * 5);
+float teal = smoothstep(.45, .7, (min(Base.g, Base.b) - Base.r) / max(Base.b, .004));
+float light = dot(Base, float3(.2126, .7152, .0722));
+return lerp(Base, light * Tint, Amount * (1 - warm) * (1 - teal));"""
+"""Grey and blue cloth takes the tint at its own brightness; gold, leather and a teal glow keep their paint. A plain
+base_tint turned Ennix's buttons and patches blue with the coat (2026-12-22)."""
 
 
 def make_material(slot, e, look, suffix=''):
@@ -243,6 +254,9 @@ def make_material(slot, e, look, suffix=''):
                                                                      unreal.MaterialFactoryNew())
     m.set_editor_property('used_with_skeletal_mesh', True)
     m.set_editor_property('used_with_morph_targets', True)
+    # glTF doubleSided: a thin garment's inner wall can cross its outer one, and drawn from one side only the patch
+    # is a hole with whatever lies behind it showing (Ennix's shirt: black flecks of ink above the belt)
+    m.set_editor_property('two_sided', bool(e.get('two_sided')))
     kind = slot_kind(slot)
     if e.get('unlit'):      # glTF unlit (an inverted-hull ink outline): flat dark colour, no highlight
         kind = 'ink'
@@ -295,6 +309,27 @@ def make_material(slot, e, look, suffix=''):
         link(colour, pin, mul, 'A')
         link(k, '', mul, 'B')
         colour, pin = mul, ''
+    if look.get('cloth_tint'):
+        node = lib.create_material_expression(m, unreal.MaterialExpressionCustom, -250, -500)
+        node.set_editor_property('code', CLOTH_TINT)
+        node.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+        node.set_editor_property('description', 'Cloth tint')
+        pins = []
+        for label in ('Base', 'Amount', 'Tint'):
+            pin_in = unreal.CustomInput()
+            pin_in.set_editor_property('input_name', label)
+            pins.append(pin_in)
+        node.set_editor_property('inputs', pins)
+        amount = lib.create_material_expression(m, unreal.MaterialExpressionScalarParameter, -550, -420)
+        amount.set_editor_property('parameter_name', 'ClothTintAmount')
+        amount.set_editor_property('default_value', look['cloth_tint']['amount'])
+        colour_to = lib.create_material_expression(m, unreal.MaterialExpressionVectorParameter, -550, -320)
+        colour_to.set_editor_property('parameter_name', 'ClothTint')
+        colour_to.set_editor_property('default_value', unreal.LinearColor(*look['cloth_tint']['tint'], 1))
+        link(colour, pin, node, 'Base')
+        link(amount, '', node, 'Amount')
+        link(colour_to, '', node, 'Tint')
+        colour, pin = node, ''
     if kind in ('mouth', 'tongue'):      # enamel, gums and the dark back of the mouth, painted by rac face-rig
         vc = lib.create_material_expression(m, unreal.MaterialExpressionVertexColor, -650, -150)
         mul = lib.create_material_expression(m, unreal.MaterialExpressionMultiply, -300, -50)
@@ -557,14 +592,20 @@ def glider_grip(target):
     batch_retarget([path], hero_mesh, target, rtg)
     clip = unreal.load_asset(copy_of(path))
     assert clip, copy_of(path)
-    receipt = rc.fit_glider_grip(clip, target, rc.skeleton_info(target), hero_clip,
-                                 hero_mesh,
-                                 str(glider.get_editor_property('back_socket')),
-                                 glider.get_editor_property('flight_offset'), glider.get_editor_property('sailwing_mesh'))
+    posed_at = held.get('flight_offset')      # where it hung for those hands; the player's is the installed hero's own
+    offset = (unreal.Transform(unreal.Vector(*posed_at[:3]), unreal.Quat(*posed_at[3:]).rotator(), unreal.Vector(1, 1, 1))
+              if posed_at else glider.get_editor_property('flight_offset'))
+    receipt = rc.fit_glider_grip(clip, target, rc.skeleton_info(target), hero_clip, hero_mesh,
+                                 str(glider.get_editor_property('back_socket')), offset,
+                                 glider.get_editor_property('sailwing_mesh'))
+    receipt['reference_offset_from'] = 'recipe' if posed_at else 'player'
     receipt['clip'] = clip.get_path_name().split('.')[0]
     far = sum(v * v for v in receipt['glider_moved_cm']) ** 0.5
     if far > 25:      # Remora's is 7 cm; 57 cm was hands on the handles and elbows behind her back (2026-12-21)
         receipt['check_the_pose'] = f'the glider had to move {far:.0f} cm to meet the hands: look at the glide'
+    elif not all(receipt['bar_measured'].values()):      # empty when the reference's own grip is overhand: no bar to find
+        receipt['check_the_pose'] = ("no handle was found in the reference's fists: is unreal.glider_reference's "
+                                     'flight_offset where the glider hung for that clip? look at the hands')
     return receipt
 
 
