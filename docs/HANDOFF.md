@@ -11093,3 +11093,38 @@ the player Blueprint. [GAME_REVIEW_FIXES.md](GAME_REVIEW_FIXES.md) is the guide 
 
 Open: `bind.sleeve_hold_cm` stays opt-in. His rig gate still records the hero triangle budget failure (137,012), not
 waived. Remora V28 has not been reviewed in motion; V25 stays her passed build. No ledger approval changed.
+
+## 2026-12-22 · A live webcam page for the whole body
+
+`rac body-live` drives a rigged GLB's body, hands and face from a webcam, and only the face when that is all the camera
+sees. It runs in the browser with MediaPipe, engine-free, and finds the bones by name. Guide:
+[BODY_LIVE.md](BODY_LIVE.md). Tested headless on recorded clips (jumping jacks, waist-up, two faces) at about 45 pictures
+a second. The artist saw legs, back and arms off the clip; joints now come from the picture rather than the tracker's 3D
+guess, and feet let go when yours move. Not yet tried on a real webcam.
+
+The character on the page is Ennix take L (the artwork match) with the game rig carried over: `rig_L.py` and `lids.py`
+in `work/body-live-20261222/`. The artist asked for the armpits, hair and eyelid lines to be fixed; the page's guide
+lists the causes. Take L is not installed in the game and no ledger approval changed.
+
+## 2026-12-22 · Live body page: arms, depth, tongue, and recording a take
+
+The artist tried the page on a webcam from the chest up: the face was good, the arms and hands were lost, the neck showed
+a colour step and stretched when looking down, and some expressions looked bad. Joints are now placed along their line of
+sight at bone length (`lift.js`), there is a chest-up mode, hands are matched to the wrist the body tracker saw, and the
+GNM tongue camera works here too. **Record** saves a side by side, the webcam clip and the motion; `rac body-take` puts
+that motion into the character's own GLB. The baked clip was opened and played in Blender. Error figures and causes are
+in [BODY_LIVE.md](BODY_LIVE.md).
+
+The artist then liked the result except for the body's rotation. Measured against filmed turns, he sat 9 degrees turned
+when facing the camera and followed about half of a turn; `Facing` in `lift.js` corrects both.
+
+The tongue came out on a hard laugh: the tip's uncertainty alone read 0.06 there, a full tongue-out. It now also has to
+exceed the lips' own and lie at the lower lip, and half a tongue is not shown ([FACE_RIG.md](FACE_RIG.md)).
+
+After the artist approved the look, the neck and expression repairs became `rac live-finish`, tried on three characters.
+On the showcase Ennix it gives the approved look (about 1 to 2 percent of the picture differs). The game's Ennix got an
+even neck and closed lips; a faint edge above his chest stays. Remora showed why it measures first: her neck was already
+sound, and the first version blunted her chin, took her teeth for her face and left a pinch under the jaw. Now her neck
+is left as it was. Her tongue came through her chin with the mouth wide open before this and still does. Weakest: forearms very close to the camera, where the hands leave
+the picture. Not run: a MiniMax H3 render from a take. Framewright's follow-motion route runs in the local ComfyUI and
+takes 2 to 15 seconds of guide video; its model files are present. No ledger approval changed.

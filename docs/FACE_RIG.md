@@ -100,6 +100,9 @@ rac face-rig work/ennix-planes-20261218/Ennix-K.glb work/ennix-face-20261218/rac
 
 ## Try it on the webcam
 
+For the whole body as well as the face, see [BODY_LIVE.md](BODY_LIVE.md). Its `rac live-finish` closes lips that part
+when they should touch and tucks eyeballs that poke through a lid.
+
 Once per checkout, install the page's two pinned libraries: three.js (MIT) and
 MediaPipe Tasks Vision (Apache 2.0).
 
@@ -150,9 +153,15 @@ rac face-live work/face-rig/character-face.glb --model C:\models\face_landmarker
   mouth is closed, smiling, puckered or wide open, and rises to 0.035–0.09 with
   the tongue out, side licks included. The tracker counts it from
   max(0.026, 2.2 × this face's baseline), full 0.016 later. The baseline is the
-  20th percentile of the last 150 crops. Replayed on those clips it finds 59 of
-  61 tongue-out frames with 2 false frames of 327 (`tests/test_face_tongue.py`).
-  The misses and false frames are a frame of lag as the tongue goes out and in.
+  20th percentile of the last 150 crops.
+- A hard laugh on a webcam reaches 0.06 too, because the open mouth is dark. So
+  the tip must also be at least 1.6 to 2.2 times less certain than the lips, and
+  must hang at the lower lip: the wider the mouth, the lower. A tip up inside a
+  wide mouth is a tongue lying in it.
+- Only a level past 0.3 to 0.6 shows. Half a tongue lies across the lower teeth.
+- Replayed on the clips it finds 59 of 61 tongue-out frames and shows any tongue
+  in 6 of the 327 others, 15 when blurred (`tests/test_face_tongue.py`). Nearly
+  all are a frame or two of lag as the tongue goes out and in.
 - Where the tip points sit gives the side: past 0.1 of a mouth half-width it
   adds `tongue_left` or `tongue_right` (mirrored like the rest), up to 0.8.
 - **Tongue sensitivity** (0.5–2) divides those thresholds for a camera or face
