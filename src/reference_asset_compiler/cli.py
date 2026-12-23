@@ -10,7 +10,7 @@ from pathlib import Path
 from .cohort import audit_cohort
 from .cleanup import record_cleanup_receipt, validate_cleanup_input
 from .animation_export import select_animations
-from . import animation_workflow, face_rig, game_weight, gnm_fit, paint_match
+from . import animation_workflow, artwork_match, face_rig, game_weight, gnm_fit, paint_match
 from . import polish_workflow, retention
 from .budgets import decide as decide_budget
 from .contracts import ARTICULATION_MODES, ASSET_KINDS
@@ -45,6 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
     face_rig.add_cli(subcommands)
     game_weight.add_cli(subcommands)
     paint_match.add_cli(subcommands)
+    artwork_match.add_cli(subcommands)
     portrait = subcommands.add_parser(
         "portrait-finish", help="Review a fitted face, jaw or ink outline"
     )
@@ -426,6 +427,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "paint-match":
             print_payload(paint_match.run_cli(args))
+            return 0
+        if args.command == "match-artwork":
+            print_payload(artwork_match.run_cli(args))
             return 0
         if args.command == "portrait-finish":
             from . import portrait_finish

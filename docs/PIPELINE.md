@@ -154,6 +154,10 @@ masks, reviewed live on a webcam with `rac face-live`. Review the mouth and
 lids in motion from front, three-quarter and side; the teeth check is evidence,
 not approval.
 
+When a finished character is near its drawing but not on it, fit and paint it from
+the drawing with [`rac match-artwork`](MATCH_ARTWORK.md). Fit the shape before
+rigging; painting alone is safe at any point. Its sheets go to the artist.
+
 Before the game, a finished character can have its garment colours graded to
 the authority artwork with [`rac paint-match`](PAINT_MATCH.md), then be brought
 to its tier's budget with [`rac game-weight`](GAME_WEIGHT.md), part by part.
