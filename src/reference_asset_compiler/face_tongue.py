@@ -3,8 +3,9 @@
 MediaPipe's face tracker reports no tongue. GNM's GLR landmark model places 66 of its 729 points on the
 tongue (30 on the tip), and its own uncertainty on those tip points is what tells a tongue that is out:
 on GNM's four sample clips the tip sigma sits near 0.012 eye-widths with the tongue in (closed, smiling,
-puckered or wide open) and rises to 0.035-0.09 once the tongue is out, side licks included. The points
-themselves say which way it points. This module is numpy only: the GNM worker
+puckered or wide open) and rises to 0.035-0.09 once the tongue is out, side licks included. A dark mouth in a
+hard laugh on a webcam reaches 0.06 as well, so the tip must also be less certain than the lips are, and must lie
+at the lower lip instead of up inside the mouth. The points themselves say which way it points. This module is numpy only: the GNM worker
 (``face_tongue_worker.py``) runs the model and calls it, and the tests run it on recorded measurements.
 """
 
@@ -25,6 +26,15 @@ FLOOR = 0.026
 RATIO = 2.2
 SPAN = 0.016
 """... and counts fully SPAN later."""
+OVER_LIPS = (1.6, 2.2)
+"""Tip sigma over the lips' sigma: blur and distance raise both. Out reads about 2.5-4, in about 1, a laugh 2."""
+OPEN = (0.18, 0.32)
+REACH = (-0.075, 0.0)
+"""How far below the lower lip's inner edge (eye widths) the tip must hang: a mouth open by OPEN[0] or less needs
+REACH[0], one open by OPEN[1] or more REACH[1]. In a wide mouth a tip above the lip is a tongue lying in it."""
+REACH_SOFT = 0.03
+SHOW = (0.3, 0.6)
+"""The part of the level that shows. Half a tongue lies across the teeth and always looks wrong."""
 WINDOW = 150
 """Baseline samples kept (about ten seconds at 15 a second); the baseline is their 20th percentile."""
 ATTACK, RELEASE = 0.6, 0.35
@@ -60,7 +70,8 @@ def measure(coords, sigmas, groups) -> dict:
     ``coords`` (N, 2) image pixels and ``sigmas`` (N,) or (N, D) from GLR. ``sigma`` is the tip points'
     mean sigma in eye widths. ``side`` is the tip's offset from the mouth centre in mouth half-widths,
     positive toward the person's own left. ``drop`` is how far the lowest tip point hangs below the
-    lower lip's inner edge, in eye widths."""
+    lower lip's inner edge, in eye widths. ``lips`` is the lips' own sigma in eye widths, and ``open`` how far
+    apart the lips' middles are, in eye widths."""
     c = np.asarray(coords, float)
     s = np.asarray(sigmas, float).reshape(len(c), -1).mean(axis=1)
     left, right = c[groups["left_eye"]].mean(axis=0), c[groups["right_eye"]].mean(axis=0)
@@ -89,7 +100,9 @@ def measure(coords, sigmas, groups) -> dict:
     inner = np.interp(tip_x, bx, by)
     return {"sigma": float(s[groups["tongue_tip"]].mean() / iod),
             "side": float(tip_x.mean() / half),
-            "drop": float((tip_y - inner).max() / iod)}
+            "drop": float((tip_y - inner).max() / iod),
+            "lips": float(s[np.r_[groups["upper_lip"], groups["lower_lip"]]].mean() / iod),
+            "open": float((low_y.mean() - ((c[groups["upper_lip"]] - centre) @ down).mean()) / iod)}
 
 
 def _smoothstep(x):
@@ -120,6 +133,9 @@ class TongueTracker:
         """Take one measurement ``dt`` seconds after the last; returns the level."""
         start, full = self.threshold(sensitivity)
         raw = _smoothstep((m["sigma"] - start) / (full - start))
+        raw *= _smoothstep((m["sigma"] / max(m["lips"], 1e-6) - OVER_LIPS[0]) / (OVER_LIPS[1] - OVER_LIPS[0]))
+        reach = float(np.interp(m["open"], OPEN, REACH))
+        raw *= _smoothstep((m["drop"] - reach) / REACH_SOFT + 1)
         steps = min(max(float(dt), 0.0), 1.0) / STEP_S
         rate = ATTACK if raw > self.level else RELEASE
         self.level += (raw - self.level) * (1 - (1 - rate) ** steps)
@@ -133,7 +149,7 @@ class TongueTracker:
 
     def weights(self, mirror=True) -> dict:
         """Face-rig weights. ``mirror``: the character copies you like a mirror image (the page's default)."""
-        level = self.level
+        level = _smoothstep((self.level - SHOW[0]) / (SHOW[1] - SHOW[0]))
         if level < 0.01:
             return {}
         out = {name: round(value * level, 3) for name, value in POSE.items()}

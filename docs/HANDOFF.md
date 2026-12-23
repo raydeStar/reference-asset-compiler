@@ -11118,6 +11118,9 @@ in [BODY_LIVE.md](BODY_LIVE.md).
 The artist then liked the result except for the body's rotation. Measured against filmed turns, he sat 9 degrees turned
 when facing the camera and followed about half of a turn; `Facing` in `lift.js` corrects both.
 
+The tongue came out on a hard laugh: the tip's uncertainty alone read 0.06 there, a full tongue-out. It now also has to
+exceed the lips' own and lie at the lower lip, and half a tongue is not shown ([FACE_RIG.md](FACE_RIG.md)).
+
 After the artist approved the look, the neck and expression repairs became `rac live-finish`, tried on three characters.
 On the showcase Ennix it gives the approved look (about 1 to 2 percent of the picture differs). The game's Ennix got an
 even neck and closed lips; a faint edge above his chest stays. Remora showed why it measures first: her neck was already

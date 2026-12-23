@@ -11,6 +11,8 @@ from reference_asset_compiler import face_tongue as ft
 
 CLIPS = json.loads((Path(__file__).parent / "fixtures" / "gnm_tongue_clips.json").read_text())["clips"]
 
+MOUTH = dict(lips=0.01, open=0.2)          # sharp lips, a mouth just open
+
 
 def _face(tip_offset=(0.0, 0.0), sigma=0.012):
     """Synthetic landmarks: eyes 60 px apart, lips a 50 px wide ring, a tongue tip near the mouth centre.
@@ -60,32 +62,60 @@ def test_groups_come_from_gnm_vertex_weights():
         ft.groups_from(landmark_indices, weights.__getitem__)
 
 
-def test_gnm_sample_clips_tongue_out_found_and_tongue_in_quiet():
+def _shown(measured):
+    """How far out the character's tongue comes, 0 to 1, frame by frame."""
+    tracker, shown = ft.TongueTracker(), []
+    for k in range(len(measured["sigma"])):
+        tracker.update({n: measured[n][k] for n in ("sigma", "side", "drop", "lips", "open")})
+        shown.append(tracker.weights().get("tongue_out", 0) / ft.POSE["tongue_out"])
+    assert ft.BASELINE_RANGE[0] <= tracker.baseline <= ft.BASELINE_RANGE[1]
+    return np.array(shown)
+
+
+@pytest.mark.parametrize("blurred, most_flashes", [(False, 8), (True, 18)])
+def test_gnm_sample_clips_tongue_out_found_and_tongue_in_quiet(blurred, most_flashes):
     """The four sample clips: closed, smiling, puckered and wide-open mouths, straight and sideways tongues."""
-    found = total_out = false = total_in = 0
+    found = total_out = flashes = total_in = 0
     for clip in CLIPS.values():
-        tracker = ft.TongueTracker()
-        levels = np.array([tracker.update(dict(sigma=s, side=d, drop=h))
-                           for s, d, h in zip(clip["sigma"], clip["side"], clip["drop"])])
-        out = np.zeros(len(levels), bool)
+        shown = _shown(clip["blurred"] if blurred else clip)
+        out = np.zeros(len(shown), bool)
         for a, b in clip["out"]:
             out[a:b + 1] = True
-        keep = np.ones(len(levels), bool)
+        keep = np.ones(len(shown), bool)
         keep[clip["skip"]] = False
-        found += int((levels > .5)[out & keep].sum())
+        found += int((shown > .5)[out & keep].sum())
         total_out += int((out & keep).sum())
-        false += int((levels > .5)[~out & keep].sum())
+        flashes += int((shown > .05)[~out & keep].sum())         # even a little of it lies across the teeth
         total_in += int((~out & keep).sum())
-        assert ft.BASELINE_RANGE[0] <= tracker.baseline <= ft.BASELINE_RANGE[1]
     assert found >= total_out - 3 and total_out == 61
-    assert false <= 3 and total_in == 327
+    assert flashes <= most_flashes and total_in == 327
+
+
+def test_a_hard_laugh_is_not_a_tongue():
+    """Measured on a webcam: a dark, wide mouth makes the tip as uncertain as a tongue that is out."""
+    laugh = dict(sigma=.062, side=-.07, drop=-.127, lips=.031, open=.4)
+    tracker = ft.TongueTracker()
+    for _ in range(20):
+        tracker.update(laugh)
+    assert tracker.weights() == {}
+    for _ in range(8):
+        tracker.update({**laugh, "drop": .12, "lips": .02})      # the same mouth with the tongue over the lip
+    assert tracker.weights()["tongue_out"] > 1.5
+
+
+def test_half_a_tongue_is_not_shown():
+    tracker = ft.TongueTracker()
+    tracker.level = .28
+    assert tracker.weights() == {}
+    tracker.level = .62
+    assert tracker.weights()["tongue_out"] == ft.POSE["tongue_out"]
 
 
 def test_weights_follow_the_level_and_mirror_the_side():
     tracker = ft.TongueTracker()
     assert tracker.weights() == {}
     for _ in range(8):
-        tracker.update(dict(sigma=0.07, side=0.5, drop=0.2))
+        tracker.update(dict(sigma=0.07, side=0.5, drop=0.2, **MOUTH))
     assert tracker.level > .95
     w = tracker.weights(mirror=True)
     assert w["tongue_out"] == pytest.approx(ft.POSE["tongue_out"], rel=.05)
@@ -93,7 +123,7 @@ def test_weights_follow_the_level_and_mirror_the_side():
     assert "tongue_right" in w and "tongue_left" not in w      # your left is his right in a mirror
     assert "tongue_left" in tracker.weights(mirror=False)
     for _ in range(12):
-        tracker.update(dict(sigma=0.012, side=0.0, drop=0.0))
+        tracker.update(dict(sigma=0.012, side=0.0, drop=0.0, **MOUTH))
     assert tracker.weights() == {}
 
 
@@ -102,13 +132,13 @@ def test_sensitivity_lowers_the_threshold():
     start, full = tracker.threshold()
     assert start == pytest.approx(max(ft.FLOOR, ft.RATIO * ft.BASELINE)) and full > start
     assert tracker.threshold(2.0)[0] == pytest.approx(start / 2)
-    weak = dict(sigma=0.022, side=0.0, drop=0.0)
+    weak = dict(sigma=0.022, side=0.0, drop=0.0, **MOUTH)
     assert ft.TongueTracker().update(weak, 1.0) == 0
     assert ft.TongueTracker().update(weak, 2.0) > 0
 
 
 def test_a_slower_camera_reaches_the_same_level_in_the_same_time():
-    out = dict(sigma=0.07, side=0.0, drop=0.2)
+    out = dict(sigma=0.07, side=0.0, drop=0.2, **MOUTH)
     fast, slow = ft.TongueTracker(), ft.TongueTracker()
     for _ in range(4):
         fast.update(out, dt=0.1)

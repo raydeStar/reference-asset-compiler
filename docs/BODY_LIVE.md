@@ -136,6 +136,7 @@ face included. Any program that reads glTF plays it. The character's file itself
 | Brown or black flakes on the cloth when it folds | the ink outline poking through the opposite side of a fold | leave the outline's faces out where other cloth faces them within 14 mm |
 | A ragged dark smear on a closed eyelid | lash paint that was never seen with the eye shut | keep an even line at the lid's edge, fill the rest from the skin beside it |
 | Shirt showing through the coat at the armpit | hidden cloth moving differently from what covers it | leave out the part of the shirt the coat always covers |
+| The tongue comes out when you only open your mouth | the tracker is as unsure of a dark open mouth as of a tongue | fixed 2026-12-22; if it returns, turn a light toward your face |
 | Wrong arm moves | the **Mirror** button | switch it |
 | The neck stretches when the head looks down | the head bone alone carries the bend | `rac live-finish` |
 | Smiles turn muddy | full light on top of cheeks that are already painted with shading | `rac live-finish` keeps about a third of the light's change |
