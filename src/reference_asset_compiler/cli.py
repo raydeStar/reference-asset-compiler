@@ -10,7 +10,7 @@ from pathlib import Path
 from .cohort import audit_cohort
 from .cleanup import record_cleanup_receipt, validate_cleanup_input
 from .animation_export import select_animations
-from . import animation_workflow, artwork_match, face_rig, game_weight, gnm_fit, paint_match
+from . import animation_workflow, artwork_match, body_live, face_rig, game_weight, gnm_fit, live_finish, paint_match
 from . import polish_workflow, retention
 from .budgets import decide as decide_budget
 from .contracts import ARTICULATION_MODES, ASSET_KINDS
@@ -43,6 +43,8 @@ def build_parser() -> argparse.ArgumentParser:
     animation_workflow.add_cli(subcommands)
     gnm_fit.add_cli(subcommands)
     face_rig.add_cli(subcommands)
+    body_live.add_cli(subcommands)
+    live_finish.add_cli(subcommands)
     game_weight.add_cli(subcommands)
     paint_match.add_cli(subcommands)
     artwork_match.add_cli(subcommands)
@@ -421,6 +423,15 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "face-live":
             face_rig.live(args)
+            return 0
+        if args.command == "body-live":
+            body_live.live(args)
+            return 0
+        if args.command == "live-finish":
+            print_payload(live_finish.run(args))
+            return 0
+        if args.command == "body-take":
+            print_payload(body_live.bake_take(args))
             return 0
         if args.command == "game-weight":
             print_payload(game_weight.run(args))
