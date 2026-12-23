@@ -971,7 +971,8 @@ def resolve(path, glb, model, page=None):
     return None
 
 
-def _handler(glb, model, page, relay=None, tongue=None):
+def _handler(glb, model, page, relay=None, tongue=None, files=None):
+    """`files` (URL path -> file or bytes) is another live page's own list; the two libraries are always served."""
     import socket
 
     sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM) if relay else None
@@ -995,7 +996,14 @@ def _handler(glb, model, page, relay=None, tongue=None):
                 return BytesIO(self._json({"port": relay}))
             if path == "/tongue":
                 return BytesIO(self._json(tongue.status() if tongue else {"state": "off", "reason": TONGUE_OFF}))
-            target = resolve(self.path, glb, model, page)
+            if files is None:
+                target = resolve(self.path, glb, model, page)
+            else:
+                target = files.get(unquote(path))
+                if isinstance(target, bytes):
+                    return BytesIO(self._json(json.loads(target)))
+                if target is None and path.startswith("/vendor/"):
+                    target = resolve(self.path, glb, model, page)
             if target is None or not target.is_file():
                 self.send_error(404, "Not part of the face page")
                 return None

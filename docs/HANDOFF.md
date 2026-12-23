@@ -11093,3 +11093,15 @@ the player Blueprint. [GAME_REVIEW_FIXES.md](GAME_REVIEW_FIXES.md) is the guide 
 
 Open: `bind.sleeve_hold_cm` stays opt-in. His rig gate still records the hero triangle budget failure (137,012), not
 waived. Remora V28 has not been reviewed in motion; V25 stays her passed build. No ledger approval changed.
+
+## 2026-12-22 · A live webcam page for the whole body
+
+`rac body-live` drives a rigged GLB's body, hands and face from a webcam, and only the face when that is all the camera
+sees. It runs in the browser with MediaPipe, engine-free, and finds the bones by name. Guide:
+[BODY_LIVE.md](BODY_LIVE.md). Tested headless on recorded clips (jumping jacks, waist-up, two faces) at about 45 pictures
+a second. The artist saw legs, back and arms off the clip; joints now come from the picture rather than the tracker's 3D
+guess, and feet let go when yours move. Not yet tried on a real webcam.
+
+The character on the page is Ennix take L (the artwork match) with the game rig carried over: `rig_L.py` and `lids.py`
+in `work/body-live-20261222/`. The artist asked for the armpits, hair and eyelid lines to be fixed; the page's guide
+lists the causes. Take L is not installed in the game and no ledger approval changed.

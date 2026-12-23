@@ -34,6 +34,7 @@ escalations are retained verbatim so nobody repeats them. Start with
 - [EYE_DETAIL.md](EYE_DETAIL.md) - lid-margin lashes (pronounced/subtle/none presets) and eye occlusion that follow face morphs; append-only.
 - [HAIR_DETAIL.md](HAIR_DETAIL.md) covers the local directional finish for static hair sculpts and the Remora and Ennix replays.
 - [FACE_RIG.md](FACE_RIG.md) — facial expressions for GNM-built heads: `rac face-rig` bakes 68 OpenXR-named morphs, gaze, teeth fit and masks; `rac face-live` drives them from a webcam, locally.
+- [BODY_LIVE.md](BODY_LIVE.md) — `rac body-live`: a local page where a webcam drives a rigged character's body, hands and face, or just the face when that is all it sees.
 - [RAIDER_POLISH_REPLAY.md](RAIDER_POLISH_REPLAY.md) - exact Raider replay and the boundary between shared stages and artistic decisions.
 - [PAINT_MATCH.md](PAINT_MATCH.md) — `rac paint-match` grades garment textures to colours measured on the authority artwork (or to another material as seen); geometry and other maps untouched.
 - [GAME_WEIGHT.md](GAME_WEIGHT.md) — `rac game-weight` reduces a finished many-part character to a game budget, part by part: morphs and seams kept on the face, garments re-baked, card hair's UVs held.

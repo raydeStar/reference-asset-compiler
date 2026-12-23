@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Live body</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+ :root{--bg:#0d1118;--panel:rgba(16,21,30,.86);--ink:#ece6da;--muted:#96a0ac;--gold:#d6a860;--line:#2c3542}
+ html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.4 "Segoe UI",system-ui,sans-serif;overflow:hidden}
+ #stage{position:fixed;inset:0}
+ #panel{position:fixed;top:16px;left:16px;width:280px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;backdrop-filter:blur(6px)}
+ h1{font:600 22px Georgia,serif;margin:0 0 2px}
+ .sub{color:var(--gold);font-size:12px;letter-spacing:.06em;text-transform:uppercase;margin-bottom:10px}
+ #status{color:var(--muted);font-size:13px;min-height:1.4em;margin-bottom:10px}
+ #status.ok{color:#9fd49a} #status.bad{color:#e48a7c}
+ label{display:block;margin:8px 0 2px;color:var(--muted);font-size:12px}
+ label span{float:right;color:var(--ink)}
+ input[type=range]{width:100%;accent-color:var(--gold)}
+ .row{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+ button{flex:1;background:#1d2531;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:7px 8px;font:inherit;font-size:12px;cursor:pointer}
+ button:hover{border-color:var(--gold)} button.on{border-color:var(--gold);color:var(--gold)}
+ #seen{position:fixed;right:16px;bottom:16px;width:300px;border-radius:8px;border:1px solid var(--line);background:#000}
+ #seen.flip{transform:scaleX(-1)}
+ video{position:fixed;left:-9999px;width:4px}
+ .hint{color:var(--muted);font-size:11px;margin-top:10px}
+</style>
+<script type="importmap">
+{"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="stage"></div>
+<div id="panel">
+ <h1 id="name">Live body</h1>
+ <div class="sub">Live body · webcam</div>
+ <div id="status">Loading…</div>
+ <div class="row" id="modes"><button data-mode="auto" class="on" title="Body when he can see it, otherwise face">Auto</button><button data-mode="face">Face</button><button data-mode="body">Body</button></div>
+ <label>Smoothing <span id="vsmooth">0.40</span></label><input id="smooth" type="range" min="0" max="0.95" step="0.05" value="0.4">
+ <label>Expressiveness <span id="vgain">1.20</span></label><input id="gain" type="range" min="0.5" max="2.5" step="0.05" value="1.2">
+ <div class="row"><button id="calib" title="Stand up straight with a relaxed face, then click">Calibrate</button><button id="mirror" class="on">Mirror</button><button id="view">Reset view</button></div>
+ <div class="row"><button id="tongue" title="Hold it, or hold T">Tongue (hold, or hold T)</button><button id="file" title="Use a video file instead of the webcam">Video file…</button></div>
+ <input id="pick" type="file" accept="video/*" hidden>
+ <div class="hint">Step back until your knees show for the whole body. Drag to orbit, wheel to zoom. Nothing leaves this computer.</div>
+</div>
+<canvas id="seen" class="flip" width="480" height="270"></canvas>
+<video id="cam" playsinline muted></video>
+<script type="module" src="./body.js"></script>
+</body>
+</html>
