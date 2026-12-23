@@ -123,6 +123,7 @@ def test_material_kinds(tmp_path):
     ({"bind": {"hole_cap_ratio": 2}}, "bind.hole_cap_ratio"),
     ({"bind": {"method": "rig", "hole_cap_ratio": 0.5}}, "use method voxel_heat"),
     ({"arm_joints": "guessed"}, "arm_joints must be one of"),
+    ({"body_fit": "yes"}, "body_fit must be true or false"),
     ({"unreal": {"glider_grip": "yes"}}, "glider_grip must be true or false"),
     ({"unreal": {"glider_reference": {"hands": "/Game/X"}}}, "glider_reference takes"),
     ({"unreal": {"glider_reference": {"flight_offset": [1, 2, 3]}}}, "flight_offset must be"),
@@ -252,6 +253,15 @@ def test_climb_reach_is_runtime_only(tmp_path):
     one = gr.resolve(recipe(tmp_path, unreal={"climb_reach": {"hang_distance": 78}}), tmp_path / "c", ROOT)
     assert one["unreal"]["climb_reach"] == {"hang_distance": 78.0}  # the settings left out keep the hero's
     assert gr.same_rig_inputs(fitted, job) == []                    # set on the component in game, no rebuild
+
+
+def test_the_body_fit_is_asked_for_and_needs_a_fresh_rig(tmp_path):
+    plain = gr.resolve(recipe(tmp_path), tmp_path / "a", ROOT)
+    assert plain["body_fit"] is False                               # off until the artist passes a build made with it
+    checked = gr.resolve(recipe(tmp_path, body_fit=True), tmp_path / "b", ROOT)
+    assert gr.same_rig_inputs(checked, plain) == ["body_fit"]
+    before_the_setting = {key: value for key, value in plain.items() if key != "body_fit"}
+    assert gr.same_rig_inputs(plain, before_the_setting) == []
 
 
 def test_measured_arm_joints_need_a_fresh_rig(tmp_path):

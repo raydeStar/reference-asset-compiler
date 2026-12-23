@@ -24,6 +24,11 @@
   The character's tier in profiles\triangle-budgets.json (hero, boss, elite, regular, npc): the rig
   gate holds the mesh to the top of that tier's range instead of the profile's flat tri_budget.
 
+.PARAMETER BodyFit
+  Humanoids on the landmark route, GLB input: check the derived joints against a human body fitted
+  inside the mesh (rac body-fit, docs/BODY_FIT.md; needs RAC_GNM_PYTHON and RAC_GNM_ROOT) and rig
+  from the corrected ones. Without a usable fit the derived joints are kept, and it says so.
+
 .PARAMETER Backbone
   auto (default) picks Auto-Rig Pro when available for humanoids; arp forces it
   (fails if unavailable); landmark forces the portable route.
@@ -49,6 +54,7 @@ param(
     [string] $RingProfile,
     [string] $BindingReport,
     [string] $Landmarks,
+    [switch] $BodyFit,
     [string] $CompilerPython,
     [string] $Blender = $env:RAC_BLENDER
 )
@@ -67,6 +73,9 @@ $blenderPath = (Resolve-Path -LiteralPath $Blender).Path
 $inputPath = (Resolve-Path -LiteralPath $InputMesh).Path
 $profilePath = $(if ($ProfileFile) { (Resolve-Path -LiteralPath $ProfileFile).Path } else { Join-Path $repoRoot "profiles\skeletons\$Profile.json" })
 if (-not (Test-Path -LiteralPath $profilePath)) { throw "Unknown skeleton profile: $profilePath" }
+if ($BodyFit -and ([System.IO.Path]::GetExtension($inputPath) -ne '.glb' -or $Landmarks -or $Backbone -eq 'arp')) {
+    throw '-BodyFit reads a GLB and corrects the landmark route''s own joints; export the mesh as GLB, and leave out -Landmarks and -Backbone arp.'
+}
 $outputPath = [System.IO.Path]::GetFullPath($OutputDirectory)
 if ((Test-Path -LiteralPath $outputPath) -and @(Get-ChildItem -LiteralPath $outputPath -Force).Count -gt 0) {
     throw "Refusing to overwrite non-empty rig candidate directory: $outputPath"
@@ -74,6 +83,10 @@ if ((Test-Path -LiteralPath $outputPath) -and @(Get-ChildItem -LiteralPath $outp
 New-Item -ItemType Directory -Force -Path $outputPath | Out-Null
 $assetStem = [System.IO.Path]::GetFileNameWithoutExtension($inputPath) -replace '_production$', ''
 $humanoid = $Profile -in @('ue5_manny', 'ue4_mannequin')
+if ($BodyFit) {
+    if (-not $humanoid) { throw '-BodyFit knows a human body only; this profile is not a humanoid.' }
+    $Backbone = 'landmark'
+}
 
 function Invoke-Blender {
     param([string[]] $Arguments, [string] $Label)
@@ -153,8 +166,19 @@ if ($route -eq 'arp') {
     } elseif ($Profile -eq 'quadruped_cat') {
         throw 'Quadruped rigging needs -Landmarks bound to this exact input mesh; biped guides cannot describe four paws.'
     } elseif ($humanoid) {
-        Invoke-Blender -Label 'derive humanoid landmarks' -Arguments @('--python', (Join-Path $repoRoot 'scripts\blender\derive_humanoid_landmarks.py'), '--', $inputPath, $landmarkDir, '--profile', $profilePath)
+        $armArgs = @(if ($BodyFit) { '--arm-joints', 'measured_shoulder' })
+        Invoke-Blender -Label 'derive humanoid landmarks' -Arguments (@('--python', (Join-Path $repoRoot 'scripts\blender\derive_humanoid_landmarks.py'), '--', $inputPath, $landmarkDir, '--profile', $profilePath) + $armArgs)
         $landmarksPath = Join-Path $landmarkDir 'humanoid-landmarks.json'
+        if ($BodyFit) {
+            $bodyDir = Join-Path $outputPath 'body-fit'
+            $env:PYTHONPATH = Join-Path $repoRoot 'src'
+            & $compilerPython -m reference_asset_compiler.cli body-fit $inputPath $bodyDir --landmarks $landmarksPath | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "body-fit failed; see $bodyDir" }
+            $checked = Get-Content -LiteralPath (Join-Path $bodyDir 'body-fit.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($flag in $checked.flags) { Write-Host "  $flag" -ForegroundColor Yellow }
+            if ($checked.usable) { $landmarksPath = $checked.landmarks.corrected }
+            Write-Host "[rig] look at $(Join-Path $bodyDir 'body-fit.png')"
+        }
     } else {
         if (-not $RingProfile -or -not $BindingReport) { throw 'Mascot landmarks need -RingProfile (fitted joint rings) and -BindingReport (texture payload binding).' }
         Invoke-Blender -Label 'derive mascot landmarks' -Arguments @('--python', (Join-Path $repoRoot 'scripts\blender\derive_mascot_landmarks.py'), '--', $inputPath, (Resolve-Path $RingProfile).Path, (Resolve-Path $BindingReport).Path, $landmarkDir)

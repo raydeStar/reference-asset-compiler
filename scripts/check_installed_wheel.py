@@ -47,6 +47,7 @@ def check_wheel(wheel: Path) -> dict:
         run([rac, 'polish', '--help'])
         run([rac, 'polish-init', '--help'])
         run([rac, 'gnm-fit', '--help'])
+        run([rac, 'body-fit', '--help'])
         run([rac, 'portrait-finish', '--help'])
         run([python, '-I', '-c', 'from reference_asset_compiler.gnm_worker import fit'])
         motion = run([python, '-I', '-c',

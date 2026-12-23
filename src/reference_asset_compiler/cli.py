@@ -10,7 +10,7 @@ from pathlib import Path
 from .cohort import audit_cohort
 from .cleanup import record_cleanup_receipt, validate_cleanup_input
 from .animation_export import select_animations
-from . import animation_workflow, artwork_match, body_live, face_rig, game_weight, gnm_fit, live_finish, paint_match
+from . import animation_workflow, artwork_match, body_fit, body_live, face_rig, game_weight, gnm_fit, live_finish, paint_match
 from . import polish_workflow, retention
 from .budgets import decide as decide_budget
 from .contracts import ARTICULATION_MODES, ASSET_KINDS
@@ -42,6 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
     subcommands = parser.add_subparsers(dest="command", required=True)
     animation_workflow.add_cli(subcommands)
     gnm_fit.add_cli(subcommands)
+    body_fit.add_cli(subcommands)
     face_rig.add_cli(subcommands)
     body_live.add_cli(subcommands)
     live_finish.add_cli(subcommands)
@@ -415,6 +416,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        if args.command == "body-fit":
+            print_payload(body_fit.run(args))
+            return 0
         if args.command == "gnm-fit":
             print_payload(gnm_fit.run(args))
             return 0

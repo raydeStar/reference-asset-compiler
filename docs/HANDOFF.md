@@ -11151,3 +11151,17 @@ The artist approved the Remora result on 2026-12-22.
 Open: the drawing's standing collar and longer back tail are not on her model. Her left side
 and back have no drawing, so they are recoloured only. The ring on her belt strap is still doubled. The build in the game is
 unchanged. No ledger approval changed.
+
+## 2026-12-23 · Body fit: a rig check from Google's GNM Body
+
+`rac body-fit` ([BODY_FIT.md](BODY_FIT.md)), `-BodyFit` on `run_rig_candidate.ps1` and `body_fit` in the game review recipe;
+off by default in both. Eight people judged and corrected, the fox mascot refused. Posed before/after pictures of the
+Raider, innkeeper, Ayric and the male Field Scout are in `work/body-fit-20261223` (`body-fit-before-after.jpg`), with the
+game road's bind on both sides. Everything ran on the CPU.
+
+The bind step also learned to close holes Blender's filler skips and to refuse dead limbs ([DECISIONS.md](DECISIONS.md)). The Raider's
+weights came out identical before and after that change.
+
+Open: no artist has passed a build made with it, and none has moved in a game. Remora's and Ennix's accepted builds are
+untouched. A deep nod now takes the chin into a high collar, where it used to slide forward off the neck. No ledger
+approval changed.
