@@ -12,6 +12,13 @@ from reference_asset_compiler.io import read_json, sha256_file
 from reference_asset_compiler.polish_glb import append_accessor, write_glb
 
 
+@pytest.fixture(autouse=True)
+def no_gnm_here(monkeypatch):
+    """These run without GNM, also on a machine that has it set up."""
+    for name in ("RAC_GNM_PYTHON", "RAC_GNM_ROOT", "GNM_CACHE_DIR"):
+        monkeypatch.delenv(name, raising=False)
+
+
 def ball(centre, radius, n=24, inside_out=False):
     u, v = np.meshgrid(np.linspace(0, np.pi, n + 1), np.linspace(0, 2 * np.pi, 2 * n + 1), indexing="ij")
     p = np.stack([np.sin(u) * np.sin(v), np.cos(u), np.sin(u) * np.cos(v)], -1) * radius + centre
@@ -208,8 +215,6 @@ def test_a_character_facing_away_is_named_before_the_long_fit(monkeypatch, tmp_p
 
 def test_it_says_what_is_missing_before_a_route_uses_it(monkeypatch, tmp_path, capsys):
     from reference_asset_compiler.cli import main
-    monkeypatch.delenv("RAC_GNM_PYTHON", raising=False)
-    monkeypatch.delenv("RAC_GNM_ROOT", raising=False)
     assert main(["body-fit", "--check"]) == 1 and "RAC_GNM_PYTHON" in capsys.readouterr().out
     monkeypatch.setenv("RAC_GNM_PYTHON", sys.executable)
     monkeypatch.setenv("RAC_GNM_ROOT", str(tmp_path))
