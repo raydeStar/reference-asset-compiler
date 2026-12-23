@@ -91,6 +91,8 @@ or overwrite an authority candidate.
 
 ## Non-negotiable rules
 
+- For realism or AAA work apply the [player-distance realism checks](docs/PIPELINE.md#realism-and-immersion-at-player-distance) at modeling, texture and runtime review. Keep visibly faceted, pixelated or provisional work at prototype status until corrected and reviewed.
+
 - The approved source image is the artistic contract.
 - Image reconstruction must begin with image-conditioned AI geometry or
   mapping. Never inspect a reference and manually or procedurally rebuild an

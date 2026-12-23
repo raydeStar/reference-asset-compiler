@@ -2,7 +2,7 @@
 
 *Type: reference*
 
-Last updated: 2026-12-20. This file holds the current state only and is
+Last updated: 2026-12-21. This file holds the current state only and is
 rewritten in place. History is in [HANDOFF.md](HANDOFF.md) (append-only,
 dated); failures and retained lessons are in [DECISIONS.md](DECISIONS.md);
 scoped open work is in [AGENT_TASKS.md](AGENT_TASKS.md). The stage names below
@@ -1215,6 +1215,8 @@ inference, render or export remains running. Framewright PID 12728 and the
 user's then-unrelated TheAetherWars editor PID 44552 were left running at the
 isolated asset checkpoint; the current prototype editor is PID 32932. The one-time
 midnight shutdown already ran at 01:00 Denver and has no next run.
+
+Realistic assets follow the [player-distance review](PIPELINE.md#realism-and-immersion-at-player-distance) at modeling, texture and runtime gates. Existing decisions and ledger states are unchanged.
 
 ## Character02: open-library animation, cleaned coat paint, measured skin (2026-10-14), not production-ready
 

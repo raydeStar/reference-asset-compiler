@@ -18,6 +18,8 @@ Before acting:
 4. Read the relevant profile in `profiles/` and only the stage guidance needed
    from `docs/PIPELINE.md`.
 
+For realistic assets apply the [player-distance checks](../../docs/PIPELINE.md#realism-and-immersion-at-player-distance). Include close, raking-light and moving consumer views. Hold any visible prototype, faceting or pixelation defects for repair.
+
 For a character in the game, run `scripts/run_game_review.ps1` and follow
 [docs/GAME_REVIEW_FIXES.md](../../docs/GAME_REVIEW_FIXES.md): it goes from what is on screen to the one recipe setting
 that fixes it, and says how to install and undo. Do not repair an installed asset by hand.

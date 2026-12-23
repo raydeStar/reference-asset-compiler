@@ -6,6 +6,8 @@ Attach neutral fixed front, three-quarter, side, and back renders plus any
 profile-specific closeups. Review identity, anatomy, construction, continuity,
 part count, and dimensions. Do not promote because a mesh merely imports.
 
+For realistic assets require the [player-distance checks](../../../docs/PIPELINE.md#realism-and-immersion-at-player-distance). Reject visible facets or blockout silhouettes in close shots. Inspect attachments, bevels, texture scale, filtering and material response again on the runtime derivative.
+
 ## Texture
 
 Attach the approved topology hash, base-color review, material-response review,
