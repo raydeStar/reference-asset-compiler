@@ -11105,3 +11105,20 @@ guess, and feet let go when yours move. Not yet tried on a real webcam.
 The character on the page is Ennix take L (the artwork match) with the game rig carried over: `rig_L.py` and `lids.py`
 in `work/body-live-20261222/`. The artist asked for the armpits, hair and eyelid lines to be fixed; the page's guide
 lists the causes. Take L is not installed in the game and no ledger approval changed.
+
+## 2026-12-22 · Live body page: arms, depth, tongue, and recording a take
+
+The artist tried the page on a webcam from the chest up: the face was good, the arms and hands were lost, the neck showed
+a colour step and stretched when looking down, and some expressions looked bad. Joints are now placed along their line of
+sight at bone length (`lift.js`), there is a chest-up mode, hands are matched to the wrist the body tracker saw, and the
+GNM tongue camera works here too. **Record** saves a side by side, the webcam clip and the motion; `rac body-take` puts
+that motion into the character's own GLB. The baked clip was opened and played in Blender. Error figures and causes are
+in [BODY_LIVE.md](BODY_LIVE.md).
+
+The artist then liked the result except for the body's rotation. Measured against filmed turns, he sat 9 degrees turned
+when facing the camera and followed about half of a turn; `Facing` in `lift.js` corrects both.
+
+The neck and expression repairs are scripts for this one character (`neck.py`, `expr.py` in `work/body-live-20261222/`),
+not `rac` stages yet; they wait for the artist's verdict. Weakest: forearms very close to the camera, where the hands leave
+the picture. Not run: a MiniMax H3 render from a take. Framewright's follow-motion route runs in the local ComfyUI and
+takes 2 to 15 seconds of guide video; its model files are present. No ledger approval changed.

@@ -24,3 +24,23 @@ export const GAZE=/^eyes_look_/;
 export const LIPS=/^(lip|lips_|mouth_|lower_lip|upper_lip)/;
 // MediaPipe reports no tongue. Out alone reads as an open mouth from the front (face_tongue.POSE).
 export const TONGUE={tongue_out:1.7,tongue_down:.6,jaw_drop:.5};
+// What the tracker gets wrong the same way for everyone, put right on the rig's shapes (changes `w` in place):
+// a resting mouth already scores as a slight smile; a webcam above the screen reads as always looking down, which
+// drops the lids; and eyes opened wide hardly score, though raised brows with open lids say so.
+export function makeSettle(){
+ const usual={};
+ return(w,dt)=>{
+  for(const n of ['lip_corner_puller_l','lip_corner_puller_r'])if(w[n])w[n]=Math.min(w[n],1)**1.5*Math.max(1,w[n]);
+  for(const dir of ['down','up']){
+   const k=`eyes_look_${dir}`,now=((w[k+'_l']||0)+(w[k+'_r']||0))/2;
+   usual[k]=usual[k]===undefined?now*.5:usual[k]+(now-usual[k])*(1-Math.exp(-dt/8));const rest=Math.min(usual[k],.45);
+   for(const s of 'lr')if(w[`${k}_${s}`])w[`${k}_${s}`]=Math.max(0,(w[`${k}_${s}`]-rest)/(1-rest));
+  }
+  for(const s of 'lr'){
+   const brow=((w['outer_brow_raiser_'+s]||0)+(w['inner_brow_raiser_'+s]||0))/2,open=1-Math.min(1,(w['eyes_closed_'+s]||0)*2.5);
+   const wide=Math.min(1,Math.max(0,brow-.35)*1.6)*open;if(wide>(w['upper_lid_raiser_'+s]||0))w['upper_lid_raiser_'+s]=wide;
+   if(w['lid_tightener_'+s])w['lid_tightener_'+s]*=1-wide*.8;
+  }
+  return w;
+ };
+}

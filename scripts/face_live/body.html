@@ -23,6 +23,8 @@
  #seen.flip{transform:scaleX(-1)}
  video{position:fixed;left:-9999px;width:4px}
  .hint{color:var(--muted);font-size:11px;margin-top:10px}
+ #record.rec{background:#5a1f1f;border-color:#e48a7c;color:#fff}
+ #count{position:fixed;inset:0;display:none;place-items:center;font:700 200px Georgia,serif;color:#fff;text-shadow:0 4px 40px #000;pointer-events:none} #count.on{display:grid}
 </style>
 <script type="importmap">
 {"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/"}}
@@ -39,9 +41,13 @@
  <label>Expressiveness <span id="vgain">1.20</span></label><input id="gain" type="range" min="0.5" max="2.5" step="0.05" value="1.2">
  <div class="row"><button id="calib" title="Stand up straight with a relaxed face, then click">Calibrate</button><button id="mirror" class="on">Mirror</button><button id="view">Reset view</button></div>
  <div class="row"><button id="tongue" title="Hold it, or hold T">Tongue (hold, or hold T)</button><button id="file" title="Use a video file instead of the webcam">Video file…</button></div>
+ <div class="row"><button id="record" title="Press R. Three seconds to get ready; press again to stop">● Record</button></div>
+ <div class="hint" id="take"></div>
  <input id="pick" type="file" accept="video/*" hidden>
- <div class="hint">Step back until your knees show for the whole body. Drag to orbit, wheel to zoom. Nothing leaves this computer.</div>
+ <div class="hint" id="tonguecam"></div>
+ <div class="hint">Step back until your knees show for the whole body. Drag to orbit, wheel to zoom. Nothing leaves this computer; only <b>Record</b> writes a file.</div>
 </div>
+<div id="count"></div>
 <canvas id="seen" class="flip" width="480" height="270"></canvas>
 <video id="cam" playsinline muted></video>
 <script type="module" src="./body.js"></script>

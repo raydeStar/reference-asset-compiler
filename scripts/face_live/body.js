@@ -5,7 +5,10 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {Body,Cloth,Steady,UP,place,pointOf,smoothstep,turn} from './solve.js';
-import {GAZE,LIPS,MAP,TONGUE,flip} from './face.js';
+import {GAZE,LIPS,MAP,TONGUE,flip,makeSettle} from './face.js';
+import {TongueCamera} from './tongue.js';
+import {Facing,Lift,focal} from './lift.js';
+import {Recorder} from './record.js';
 
 const $=id=>document.getElementById(id),V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z);
 const status=(t,c='')=>{const s=$('status');if(s.textContent!==t)s.textContent=t;s.className=c};
@@ -44,13 +47,15 @@ scene.add(gltf.scene);gltf.scene.updateMatrixWorld(true);
 const morphs=[];const have=new Set();
 gltf.scene.traverse(o=>{if(!o.isMesh)return;o.frustumCulled=false;const ink=o.material.type==='MeshBasicMaterial'||/ink|outline/i.test(o.material.name);o.castShadow=!ink;o.receiveShadow=!ink;
  // Teeth sit a hair behind the lips that press on them.
+ // The outline sits a hair behind the skin, or it comes through as scribble where the two run side by side.
+ if(ink){o.material=o.material.clone();Object.assign(o.material,{polygonOffset:true,polygonOffsetFactor:1.5,polygonOffsetUnits:100})}
  if(/teeth/i.test(o.material.name)){o.material=o.material.clone();Object.assign(o.material,{polygonOffset:true,polygonOffsetFactor:2,polygonOffsetUnits:200})}
  if(o.morphTargetDictionary){morphs.push(o);for(const k in o.morphTargetDictionary)have.add(k)}});
 const body=new Body(bones,gltf.scene),cloth=new Cloth(body),unit=body.unit;
 live.body=body;live.cloth=cloth.chains.map(c=>c.names.length);live.shapes=have.size;live.THREE=THREE;
 
 // ------------------------------------------------------------------------------------------------ the shot
-const SHOTS={face:{y:body.H.head.y+.03*unit,tall:.42*unit},half:{y:body.H.head.y-.04*unit,tall:1.62*unit},full:{y:.62*body.height,tall:1.5*body.height}};
+const SHOTS={face:{y:body.H.head.y+.03*unit,tall:.42*unit},bust:{y:body.H.head.y-.17*unit,tall:1*unit},half:{y:body.H.head.y-.04*unit,tall:1.62*unit},full:{y:.62*body.height,tall:1.5*body.height}};
 let shot='face',move=null;
 const reach=s=>SHOTS[s].tall/2/Math.tan(THREE.MathUtils.degToRad(camera.fov/2))/Math.min(1,camera.aspect*1.05);
 function aim(name,jump=false){shot=name;const to=V(0,SHOTS[name].y,name==='face'?body.H.head.z:0);
@@ -67,8 +72,9 @@ $('mirror').onclick=()=>{mirror=!mirror;$('mirror').classList.toggle('on',mirror
 $('view').onclick=()=>aim(shot,true);
 for(const b of $('modes').children)b.onclick=()=>{want=b.dataset.mode;for(const c of $('modes').children)c.classList.toggle('on',c===b)};
 for(const id of ['smooth','gain'])$(id).addEventListener('input',()=>{$('v'+id).textContent=(+$(id).value).toFixed(2)});
-$('calib').onclick=()=>{calib={...raw};if(lastUp)tilt.setFromUnitVectors(lastUp,UP);$('calib').classList.add('on')};
+$('calib').onclick=()=>{calib={...raw};facing.square();if(lastUp)tilt.setFromUnitVectors(lastUp,UP);$('calib').classList.add('on')};
 let tongueHeld=false,tongue=0;
+const tcam=live.tongue=new TongueCamera(()=>{$('tonguecam').textContent=tcam.state==='ready'?'Tongue follows the camera':tcam.state==='starting'?'Tongue camera starting…':'Tongue: hold T (no tongue camera)'});
 addEventListener('keydown',e=>{if(e.code==='KeyT')tongueHeld=true});addEventListener('keyup',e=>{if(e.code==='KeyT')tongueHeld=false});addEventListener('blur',()=>{tongueHeld=false});
 $('tongue').addEventListener('pointerdown',e=>{tongueHeld=true;$('tongue').setPointerCapture(e.pointerId)});
 for(const n of ['pointerup','pointercancel'])$('tongue').addEventListener(n,()=>{tongueHeld=false});
@@ -98,7 +104,7 @@ const [faceTile,fctx]=canvas(384,384),[handTile,hctx]=canvas(512,256),seen=$('se
 
 // ------------------------------------------------------------------------------------------------ one camera frame
 live.lead=.035;                                       // seconds ahead: about what reading the picture costs
-const steady=new Map();
+const steady=new Map(),lift=new Lift(),facing=live.facing=new Facing();
 function calm(name,p,t,quick=1){let f=steady.get(name);if(!f)steady.set(name,f=new Steady());
  const s=+$('smooth').value;f.cutoff=(5*(1-s)+.5)*quick;f.speed=(9*(1-s)+1.5)*quick;return f.next(p,t)}
 const trust={},fade=(n,to,dt,up=9,down=5)=>{const w=trust[n]??0;return trust[n]=w+(to-w)*(1-Math.exp(-dt*(to>w?up:down)))};
@@ -107,13 +113,14 @@ const owed={hands:0,face:0};
 let mode='face',since=0,floorLine=null,floorSince=0,weights={};
 const inside=p=>p.x>-.02&&p.x<1.02&&p.y>-.02&&p.y<1.02;
 
-function choose(marks,dt){
- // Shoulders alone are what a face shot shows. An elbow or the hips in the picture means there is a body to follow.
+function choose(marks,dt,W,H){
+ // Head and shoulders are a face shot. Once the chest shows too there are arms to follow, even when only a hand comes in.
  let see='face';
- if(marks){const ok=i=>inside(marks[i])&&marks[i].visibility>.6,shoulders=ok(11)||ok(12);
-  const arms=ok(13)||ok(14),hip=ok(23)&&ok(24),knees=ok(25)&&ok(26);
-  if(shoulders&&(arms||hip))see=knees&&hip?'full':'half'}
- if(want==='face')see='face';if(want==='body'&&see==='face'&&marks)see='half';
+ if(marks){const ok=i=>inside(marks[i])&&marks[i].visibility>.6,both=ok(11)&&ok(12);
+  const hip=ok(23)&&ok(24),knees=ok(25)&&ok(26),wide=Math.hypot(marks[11].x-marks[12].x,(marks[11].y-marks[12].y)*H/W);
+  const chest=(1-(marks[11].y+marks[12].y)/2)*H/W/Math.max(wide,.05);
+  if((ok(11)||ok(12))&&hip)see=knees?'full':'half';else if(both&&(chest>.6||ok(13)||ok(14)||live.hands>0))see='bust'}
+ if(want==='face')see='face';if(want==='body'&&see==='face'&&marks)see='bust';
  if(see===mode)since=0;else if((since+=dt)>(see==='face'?.8:.45)){mode=see;since=0;aim(mode)}
 }
 
@@ -127,32 +134,36 @@ function track(){
  const h=Math.round(480*H/W);if(seen.height!==h)seen.height=h;sctx.drawImage(video,0,0,480,h);
  let mark=now;const lap=n=>{const x=performance.now();live.ms[n]=(live.ms[n]??0)*.9+(x-mark)*.1;mark=x};
  const got=want==='face'?null:poses.detectForVideo(video,now);lap('body');
- const marks=got?.landmarks?.[0]||null,world=got?.worldLandmarks?.[0]||null;
- choose(marks,dt);live.mode=mode;live.marks=marks&&{at:video.currentTime,p:marks.map(m=>[m.x*W,m.y*H,m.visibility])};
- // Pixels a metre: how large your body is in the picture against its size in metres.
- let scale=0;if(world){let a=0,b=0;const ids=[11,12,23,24,...(mode==='full'?[25,26,27,28]:[])],m=[0,0,0,0];
-  for(const i of ids){m[0]+=marks[i].x*W;m[1]+=marks[i].y*H;m[2]+=world[i].x;m[3]+=world[i].y}for(let k=0;k<4;k++)m[k]/=ids.length;
-  for(const i of ids){a+=(marks[i].x*W-m[0])**2+(marks[i].y*H-m[1])**2;b+=(world[i].x-m[2])**2+(world[i].y-m[3])**2}scale=Math.sqrt(a/Math.max(b,1e-6))}
- bodyFrom(marks,world,scale,W,H,t,dt);
+ const marks=got?.landmarks?.[0]||null;
+ choose(marks,dt,W,H);const world=got?.worldLandmarks?.[0]?facing.solve(got.worldLandmarks[0],dt,mode!=='full'):null;live.mode=mode;live.marks=marks&&{at:video.currentTime,p:marks.map(m=>[m.x*W,m.y*H,m.visibility])};
+ // Every joint in space, and pixels a metre at your distance.
+ // The pose's own wrists are kept: a hand must be matched against those, or one wrong match would confirm itself.
+ poseWrist=marks&&{15:{...marks[15]},16:{...marks[16]}};
+ if(marks)for(const i of [15,16]){const h=wristSeen[i];if(h&&t-h.t<.15&&(marks[i].visibility<.5||Math.hypot((marks[i].x-h.x)*W,(marks[i].y-h.y)*H)>.12*h.scale))Object.assign(marks[i],{x:h.x,y:h.y})}
+ const joints=world?lift.solve(marks,world,W,H,dt):null,scale=joints?focal(W,H)/lift.z:0;live.scale=scale;live.joints=joints;
+ bodyFrom(marks,joints,scale,W,H,t,dt);
  // The body is read every camera frame; hands and face take turns, which halves the wait.
  owed.hands+=dt;owed.face+=dt;const face=mode==='face'||!hands||(live.frames&1);
  if(face){faceFrom(marks,scale,W,H,t,Math.min(.2,owed.face),now);owed.face=0;lap('face')}
  else{handsFrom(marks,scale,W,H,t,Math.min(.2,owed.hands),now);owed.hands=0;lap('hands')}
  look(marks,h);
- const spot=mode==='face'?'Following your face':mode==='half'?'Following your upper body':'Following your whole body';
+ const spot=mode==='face'?'Following your face':mode==='bust'||mode==='half'?'Following your upper body':'Following your whole body';
  status(live.face||marks?spot:'Looking for you…',live.face||marks?'ok':'');
 }
 
-function bodyFrom(marks,world,scale,W,H,t,dt){
- const on=mode!=='face'&&!!world,r=reading,vis=i=>marks?smoothstep(.35,.7,marks[i].visibility)*(inside(marks[i])?1:0):0;
+const wristSeen={};let poseWrist=null;
+function bodyFrom(marks,joints,scale,W,H,t,dt){
+ const on=mode!=='face'&&!!joints,r=reading,seen=(i,a,b)=>marks?smoothstep(a,b,marks[i].visibility):0,vis=i=>seen(i,.35,.7)*(inside(marks[i])?1:0);
+ // Elbows are placed well even a little outside the picture. A wrist is not: out of sight it gets parked on the lower
+ // edge, so without a hand found there it needs to be sure of itself.
+ const trust=(n,i)=>n==='elbow'?seen(i,.12,.3):n==='wrist'?(wristSeen[i]&&t-wristSeen[i].t<.25?1:mode==='full'?vis(i):seen(i,.75,.95)*(inside(marks[i])?1:0)*(1-smoothstep(.88,.96,marks[i].y))):n==='shoulder'?seen(i,.3,.6):vis(i);
  if(on){
-  // The picture says where a joint is across and up; the tracker's 3D guess can disagree with it by ten degrees, so
-  // that one only says how near or far.
-  const cx=(marks[23].x+marks[24].x)/2*W,cy=(marks[23].y+marks[24].y)/2*H;
-  const p=i=>place(scale>0?{x:(marks[i].x*W-cx)/scale,y:(marks[i].y*H-cy)/scale,z:world[i].z}:world[i],mirror).applyQuaternion(tilt);
+  const o=mode==='full'||mode==='half'?[23,24]:[11,12],c=['x','y','z'].map(k=>(joints[o[0]][k]+joints[o[1]][k])/2);
+  const p=i=>place({x:joints[i].x-c[0],y:joints[i].y-c[1],z:joints[i].z-c[2]},mirror).applyQuaternion(tilt);
   lastUp=p(11).add(p(12)).sub(p(23)).sub(p(24)).normalize().applyQuaternion(tilt.clone().invert());
   for(const s of 'lr')for(const n of ['shoulder','elbow','wrist','pinky','index','hip','knee','ankle','heel','toe']){
-   const i=pointOf(n,s,mirror);const q=calm(`${n}_${s}`,p(i),t);const go=steady.get(`${n}_${s}`).v;q.addScaledVector(go,live.lead*smoothstep(.3,1.2,go.length()));r.points[`${n}_${s}`]={p:q,v:steady.get(`${n}_${s}`).v.length(),c:fade(`${n}_${s}`,vis(i),dt)}}
+   const i=pointOf(n,s,mirror),q=calm(`${n}_${s}`,p(i),t),go=steady.get(`${n}_${s}`).v;q.addScaledVector(go,live.lead*smoothstep(.3,1.2,go.length()));
+   r.points[`${n}_${s}`]={p:q,v:go.length(),c:fade(`${n}_${s}`,trust(n,i),dt,16,6)}}
   r.body=true;
  }else for(const k in r.points)r.points[k].c=fade(k,0,dt);
  r.hips=fade('hips',on?Math.min(vis(23),vis(24)):0,dt);r.legs=fade('legs',on&&mode==='full'?1:0,dt);
@@ -172,32 +183,52 @@ function bodyFrom(marks,world,scale,W,H,t,dt){
  r.shift=calm('shift',V(shift),t,.6).x;r.rise=Math.max(0,calm('rise',V(rise),t,2.5).x);live.rise=r.rise;live.shift=r.shift;
 }
 
+let handsWide=false;
 function handsFrom(marks,scale,W,H,t,dt,now){
- const found={l:null,r:null},tiles=[];
+ const found={l:null,r:null},side=s=>pointOf('wrist',s,mirror);
  if(hands&&marks&&mode!=='face'&&scale>0){
-  hctx.fillStyle='#000';hctx.fillRect(0,0,512,256);
-  'lr'.split('').forEach((s,k)=>{const w=marks[pointOf('wrist',s,mirror)],a=marks[pointOf('index',s,mirror)],b=marks[pointOf('pinky',s,mirror)];
-   if(w.visibility<.5||!inside(w))return;const side=Math.max(48,.36*scale),x=((a.x+b.x)/2*1.3-w.x*.3)*W-side/2,y=((a.y+b.y)/2*1.3-w.y*.3)*H-side/2;
-   hctx.save();hctx.beginPath();hctx.rect(k*256,0,256,256);hctx.clip();hctx.drawImage(video,x,y,side,side,k*256,0,256,256);hctx.restore();tiles.push([s,k,x,y,side])});
-  if(tiles.length){const out=hands.detectForVideo(handTile,now);
-   out.landmarks.forEach((lm,i)=>{const k=lm.reduce((n,p)=>n+p.x,0)/lm.length<.5?0:1,tile=tiles.find(x=>x[1]===k);
-    if(tile&&!found[tile[0]])found[tile[0]]={world:out.worldLandmarks[i],lm,tile}})}
+  // Close to the camera hands are large and quick: look for them in the whole picture. Farther off, in two close-ups.
+  handsWide=scale>(handsWide?330:420)*H/720;const tiles=[];
+  if(handsWide){const out=hands.detectForVideo(video,now),pairs=[];
+   out.landmarks.forEach((lm,k)=>{const from=(i,q=marks[i])=>Math.hypot((lm[0].x-q.x)*W,(lm[0].y-q.y)*H)/scale;
+    // A rolled cuff can pass for a hand: nothing at an elbow counts unless the wrist is said to be there too.
+    if([13,14].some(i=>marks[i].visibility>.3&&from(i)<.13&&from(i+2,poseWrist[i+2])>.13))return;
+    for(const s of 'lr'){const w=poseWrist[side(s)],elbow=side(s)-2,label=out.handedness?.[k]?.[0]||out.handednesses?.[k]?.[0],same=(label?.categoryName==='Left')===(side(s)===15);
+    const far=from(0,w);
+     if(marks[elbow].visibility>.3&&from(elbow)>.42)continue;           // farther than a forearm
+     if(far<(w.visibility>.9?.16:.3)||same&&w.visibility<.4)pairs.push([Math.min(far,.5)+(same?0:.2),s,k])}});
+   pairs.sort((a,b)=>a[0]-b[0]);const used=new Set();
+   // One hand is sometimes found twice, almost in the same place.
+   const twin=k=>[...used].some(j=>Math.hypot((out.landmarks[j][0].x-out.landmarks[k][0].x)*W,(out.landmarks[j][0].y-out.landmarks[k][0].y)*H)<.09*scale);
+   for(const [,s,k] of pairs)if(!found[s]&&!used.has(k)&&!twin(k)){used.add(k);found[s]={world:out.worldLandmarks[k],lm:out.landmarks[k].map(p=>[p.x,p.y])}}
+  }else{
+   hctx.fillStyle='#000';hctx.fillRect(0,0,512,256);
+   'lr'.split('').forEach((s,k)=>{const w=marks[side(s)],a=marks[pointOf('index',s,mirror)],b=marks[pointOf('pinky',s,mirror)];
+    if(w.visibility<.5||!inside(w))return;const size=Math.max(48,.36*scale),x=((a.x+b.x)/2*1.3-w.x*.3)*W-size/2,y=((a.y+b.y)/2*1.3-w.y*.3)*H-size/2;
+    hctx.save();hctx.beginPath();hctx.rect(k*256,0,256,256);hctx.clip();hctx.drawImage(video,x,y,size,size,k*256,0,256,256);hctx.restore();tiles.push([s,k,x,y,size])});
+   if(tiles.length){const out=hands.detectForVideo(handTile,now);
+    out.landmarks.forEach((lm,i)=>{const k=lm.reduce((n,p)=>n+p.x,0)/lm.length<.5?0:1,tile=tiles.find(x=>x[1]===k);
+     if(tile&&!found[tile[0]])found[tile[0]]={world:out.worldLandmarks[i],lm:lm.map(p=>[(tile[2]+(p.x*2-k)*tile[4])/W,(tile[3]+p.y*tile[4])/H])}})}}
+  for(const s of 'lr')if(found[s])wristSeen[side(s)]={x:found[s].lm[0][0],y:found[s].lm[0][1],t,scale};
  }
  live.hands=0;live.handMarks=[];
- for(const s of 'lr'){const f=found[s],c=fade('hand_'+s,f?1:0,dt,8,4);
-  if(f){live.hands++;live.handMarks.push(f.lm.map(p=>[(f.tile[2]+(p.x*2-f.tile[1])*f.tile[4])/W,(f.tile[3]+p.y*f.tile[4])/H]));
+ for(const s of 'lr'){const f=found[s],c=fade('hand_'+s,f?1:0,dt,14,4);
+  if(f){live.hands++;live.handMarks.push(f.lm);
    reading.hands[s]={p:f.world.map((p,i)=>calm(`h${s}${i}`,place(p,mirror).applyQuaternion(tilt),t,1.3)),c}}
   else if(reading.hands[s])reading.hands[s].c=c<.02?0:c}
 }
 
 const M=new THREE.Matrix4(),E=new THREE.Euler();
+const settle=makeSettle();
 function faceFrom(marks,scale,W,H,t,dt,now){
  // Far away your face is a few dozen pixels, too small for the face tracker to find, so it gets a close-up.
- let input=video,size=H;
+ let input=video,size=H,boxX=0,boxY=0;
  if(marks&&mode!=='face'){const ears=[7,8].map(i=>marks[i]),cx=(marks[0].x+ears[0].x+ears[1].x)/3*W,cy=(marks[0].y+ears[0].y+ears[1].y)/3*H;
   size=Math.max(40,.36*scale,Math.hypot((ears[0].x-ears[1].x)*W,(ears[0].y-ears[1].y)*H)*2.3);
-  if(size<H*.8){fctx.fillStyle='#000';fctx.fillRect(0,0,384,384);fctx.imageSmoothingQuality='high';fctx.drawImage(video,cx-size/2,cy-size/2,size,size,0,0,384,384);input=faceTile}}
+  boxX=cx-size/2;boxY=cy-size/2;if(size<H*.8){fctx.fillStyle='#000';fctx.fillRect(0,0,384,384);fctx.imageSmoothingQuality='high';fctx.drawImage(video,cx-size/2,cy-size/2,size,size,0,0,384,384);input=faceTile}}
  const r=faces.detectForVideo(input,now),shapes=r.faceBlendshapes?.[0]?.categories;live.face=!!shapes;live.facePixels=Math.round(size);
+ // The tongue is a few pixels of a small face, so it is only read from about a metre and a half.
+ if(shapes&&size>=110){const [ox,oy,k]=input===video?[0,0,0]:[boxX,boxY,size];tcam.send(video,r.faceLandmarks[0].map(p=>k?[ox+p.x*k,oy+p.y*k]:[p.x*W,p.y*H]),mirror)}
  // Below about 90 pixels an expression is guesswork: keep the head turn, let the face relax.
  const sure=fade('face',shapes?(input===video?1:smoothstep(55,110,size)):0,dt);
  if(shapes){
@@ -208,6 +239,7 @@ function faceFrom(marks,scale,W,H,t,dt,now){
    if(have.has(k)){const n=mirror?k.replace(/Left|Right/,s=>s==='Left'?'Right':'Left'):k;target[n]=Math.min(w*gain,1);continue}
    for(let n of MAP[k]||[]){if(mirror)n=flip(n);const g=GAZE.test(n);target[n]=Math.max(target[n]||0,Math.min(w*(g?1:gain),g||LIPS.test(n)?1:1.25))}
   }
+  settle(target,dt);
   for(const n of new Set([...Object.keys(target),...Object.keys(weights)]))weights[n]=(weights[n]||0)*a+(target[n]||0)*sure*(1-a);
  }else for(const n in weights)weights[n]*=1-Math.min(1,dt*4);
  let head=null;
@@ -244,10 +276,19 @@ function shapes(){
  for(const m of morphs){const d=m.morphTargetDictionary,inf=m.morphTargetInfluences;
   for(const k in d)inf[d[k]]=0;for(const n in weights)if(n in d)inf[d[n]]=weights[n];
   if('rest_neutral' in d)inf[d.rest_neutral]=.75;
+  for(const n in tcam.w)if(n in d)inf[d[n]]=Math.max(inf[d[n]],tcam.w[n]);
   if(tongue>.01)for(const n in TONGUE)if(n in d)inf[d[n]]=Math.max(inf[d[n]],TONGUE[n]*tongue)}
 }
+// A take keeps what the character did, joint by joint, under the numbers the bones have in the character's own file.
+const joints=[...nodes].filter(([,o])=>o.isBone),round=(a,n)=>a.map(x=>+x.toFixed(n));
+const taker=live.taker=new Recorder({stage:renderer.domElement,video,mirror:()=>mirror,
+ read:()=>({bones:Object.fromEntries(joints.map(([i,o])=>[i,round(o.quaternion.toArray(),5)])),moves:{[rig.bones.pelvis]:round(bones.pelvis.position.toArray(),5)},
+  shapes:Object.fromEntries(morphs.flatMap(m=>Object.entries(m.morphTargetDictionary).map(([n,i])=>[n,+m.morphTargetInfluences[i].toFixed(4)])).filter(x=>x[1]))}),
+ say:(t,s=0,kept=false)=>{const rec=t==='rec';$('count').classList.toggle('on',/^\d$/.test(t));if(/^\d$/.test(t))$('count').textContent=t;$('record').classList.toggle('rec',rec);
+  $('record').textContent=rec?`■ Stop  ${s.toFixed(1)} s`:'● Record';if(!rec&&!/^\d$/.test(t))$('take').textContent=t}});
+$('record').onclick=()=>taker.toggle();addEventListener('keydown',e=>{if(e.code==='KeyR'&&!e.repeat&&!e.ctrlKey&&!e.metaKey)taker.toggle()});
 const clock=new THREE.Clock();
-function draw(dt){body.solve(reading,dt);cloth.step(dt);body.apply();shapes();dolly(dt);controls.update();renderer.render(scene,camera)}
+function draw(dt){tcam.ease(dt);body.solve(reading,dt);cloth.step(dt);body.apply();shapes();dolly(dt);controls.update();renderer.render(scene,camera);taker.frame()}
 // The trackers need the graphics card too: 72 pictures a second at most, and shadows on every third.
 let drawn=0,count=0;renderer.shadowMap.autoUpdate=false;
 renderer.setAnimationLoop(now=>{if(now-drawn<12.5)return;drawn=now;if(count++%3===0)renderer.shadowMap.needsUpdate=true;draw(Math.min(.05,clock.getDelta()))});

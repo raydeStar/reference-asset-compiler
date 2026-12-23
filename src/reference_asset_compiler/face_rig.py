@@ -17,6 +17,7 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from urllib.parse import unquote, urlsplit
@@ -77,12 +78,33 @@ def add_cli(commands) -> None:
     live.add_argument("--unreal", type=int, nargs="?", const=RELAY_PORT, metavar="PORT",
                       help="Also send the weights to a game review's play session over UDP on 127.0.0.1 "
                            "(default port %d; run_game_review.ps1 -FaceLive)" % RELAY_PORT)
+    add_tongue_args(live)
+
+
+def add_tongue_args(live) -> None:
     live.add_argument("--python", help="GNM prediction interpreter: the page then reads your tongue from the "
                                        "camera with GNM's landmark model (without it, hold T)")
     live.add_argument("--gnm-root", type=Path, help="Optional Google GNM checkout")
     live.add_argument("--cache-dir", type=Path, help="GNM weights cache")
     live.add_argument("--tongue-threads", type=int, default=4,
                       help="CPU threads for the tongue tracker (default 4)")
+
+
+def tongue_command(args):
+    """(command, environment, report) for the tongue camera, or (None, None, a line saying it is off)."""
+    if not getattr(args, "python", None):
+        return None, None, "held T key (no --python)"
+    if not 1 <= args.tongue_threads <= 64:
+        raise ValueError("--tongue-threads takes 1 to 64")
+    import shutil
+
+    python = str(Path(args.python).resolve()) if Path(args.python).is_file() else shutil.which(args.python)
+    if not python:
+        raise ValueError("--python: no interpreter at %s" % args.python)
+    worker = Path(__file__).with_name("face_tongue_worker.py").resolve()
+    return ([python, "-P", str(worker), "--threads", str(args.tongue_threads)], _gnm_env(args.gnm_root, args.cache_dir),
+            dict(tracker="GNM GLR edge_xxs landmarks", python=python, threads=args.tongue_threads,
+                 worker_sha256=sha256_file(worker), rules_sha256=sha256_file(worker.with_name("face_tongue.py"))))
 
 
 # ---------------------------------------------------------------- glTF helpers
@@ -971,7 +993,11 @@ def resolve(path, glb, model, page=None):
     return None
 
 
-def _handler(glb, model, page, relay=None, tongue=None, files=None):
+TAKE = re.compile(r"(\d{8}-\d{6})/((?:side-by-side|webcam)\.(?:mp4|webm)|motion\.json)")
+TAKE_MAX_BYTES = 1 << 30
+
+
+def _handler(glb, model, page, relay=None, tongue=None, files=None, takes=None):
     """`files` (URL path -> file or bytes) is another live page's own list; the two libraries are always served."""
     import socket
 
@@ -1018,6 +1044,7 @@ def _handler(glb, model, page, relay=None, tongue=None, files=None):
         def do_POST(self):
             """/live: the page's weights, passed on unchanged to the play session's UDP port on this machine.
             /tongue: a raw RGB face crop for the GNM tongue tracker, answered with tongue weights.
+            /take: one file of a recorded take, written to the `takes` folder.
 
             Only this page: a cross-site form cannot send application/json, application/octet-stream or a custom header
             without a CORS preflight, which this server never answers, and a browser's Origin must be this
@@ -1044,6 +1071,30 @@ def _handler(glb, model, page, relay=None, tongue=None, files=None):
                     self.wfile.write(self._json(tongue.status(), 503))
                     return
                 self.wfile.write(self._json(reply))
+                return
+            if urlsplit(self.path).path == "/take":
+                part = TAKE.fullmatch(self.headers.get("X-Take", ""))
+                if (not takes or not part or kind != "application/octet-stream"
+                        or self.headers.get("Origin", own) != own or not 0 < length <= TAKE_MAX_BYTES):
+                    refuse(403, "Not a take from this page")
+                    return
+                folder = Path(takes) / part[1]
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / "character.json").write_text(json.dumps({"glb": str(glb)}), encoding="utf-8")
+                partial_file, left = folder / (part[2] + ".part"), length
+                with partial_file.open("wb") as out:
+                    while left:
+                        block = self.rfile.read(min(left, 1 << 20))
+                        if not block:
+                            break
+                        out.write(block)
+                        left -= len(block)
+                if left:
+                    partial_file.unlink()
+                    self.close_connection = True
+                    return
+                partial_file.replace(folder / part[2])
+                self.wfile.write(self._json({"folder": str(folder), "file": part[2]}))
                 return
             if (urlsplit(self.path).path != "/live" or not relay or kind != "application/json"
                     or self.headers.get("Origin", own) != own or not 0 < length <= RELAY_MAX_BYTES):
@@ -1086,25 +1137,7 @@ def live(args: argparse.Namespace, serve=True) -> dict:
         if not 1024 <= relay <= 65535:
             raise ValueError("--unreal takes a UDP port from 1024 to 65535")
         report["unreal_udp"] = "127.0.0.1:%d" % relay
-    command = env = None
-    if getattr(args, "python", None):
-        threads = args.tongue_threads
-        if not 1 <= threads <= 64:
-            raise ValueError("--tongue-threads takes 1 to 64")
-        import shutil
-
-        python = (str(Path(args.python).resolve()) if Path(args.python).is_file()
-                  else shutil.which(args.python))
-        if not python:
-            raise ValueError("--python: no interpreter at %s" % args.python)
-        env = _gnm_env(args.gnm_root, args.cache_dir)
-        worker = Path(__file__).with_name("face_tongue_worker.py").resolve()
-        command = [python, "-P", str(worker), "--threads", str(threads)]
-        report["tongue"] = dict(tracker="GNM GLR edge_xxs landmarks", python=python, threads=threads,
-                                worker_sha256=sha256_file(worker),
-                                rules_sha256=sha256_file(worker.with_name("face_tongue.py")))
-    else:
-        report["tongue"] = "held T key (no --python)"
+    command, env, report["tongue"] = tongue_command(args)
     if not serve:
         return report
     tongue = TongueWorker(command, env) if command else None

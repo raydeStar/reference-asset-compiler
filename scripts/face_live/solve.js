@@ -70,7 +70,7 @@ export class Body{
    this.limb['leg_'+s].sole=[f.clone().addScaledVector(d,-.05*u),b.clone(),b.clone().addScaledVector(d,.09*u)].map(p=>sub(p.setY(0),f));
    this.limb['leg_'+s].ahead=d;
   }
-  this.spun={};this.lock={l:null,r:null};this.D={};this.pelvis=H.pelvis.clone();this.out={};
+  this.spun={};this.lock={l:null,r:null};this.held={l:{f:null,age:9},r:{f:null,age:9}};this.D={};this.pelvis=H.pelvis.clone();this.out={};
   for(const n of this.order)this.D[n]=Q();
  }
  _limb(a,b,c,bend){
@@ -103,8 +103,8 @@ export class Body{
    const up=unit(sub(mid(sl,sr),mid(hl,hr))),lean=UP.clone().lerp(up,hc).normalize();
    chest=turn(this.shoulders0,this.torso0,sub(sl,sr),lean);
    const real=turn(this.hips0,this.torso0,sub(hl,hr),UP.clone().lerp(lean,.55).normalize());
-   // With the hips out of sight, they follow half of the shoulders' turn.
-   pelvis=Q().slerp(chest,.35);const e=new THREE.Euler().setFromQuaternion(pelvis,'YXZ');pelvis.setFromEuler(new THREE.Euler(0,e.y,0));
+   // With the hips out of sight, the back takes some of the shoulders' turn, 20 degrees at most; the hips take the rest.
+   const y=new THREE.Euler().setFromQuaternion(chest,'YXZ').y;pelvis.setFromEuler(new THREE.Euler(0,y-THREE.MathUtils.clamp(y*.45,-.35,.35),0));
    pelvis.slerp(real,hc);
   }
   D.pelvis=pelvis;
@@ -118,7 +118,12 @@ export class Body{
    const out=s==='l'?1:-1,arm=this.limb['arm_'+s],c=seen?Math.min(get('shoulder',s).c,get('elbow',s).c):0,cw=seen?Math.min(c,get('wrist',s).c):0;
    const u0=V(out*.2,-1,.03).normalize().applyQuaternion(chest),f0=V(out*.08,-1,.2).normalize().applyQuaternion(chest);
    const u=seen?u0.clone().lerp(unit(sub(get('elbow',s).p,get('shoulder',s).p)),c).normalize():u0;
-   const f=seen?(c>.5?u.clone().lerp(f0,.4).normalize():f0).lerp(unit(sub(get('wrist',s).p,get('elbow',s).p)),cw).normalize():f0;
+   // A hand that leaves the picture: a raised arm keeps its last bend, a lowered one relaxes within a second.
+   const kept=this.held[s],read=seen?unit(sub(get('wrist',s).p,get('elbow',s).p)):f0;
+   if(cw>.6){kept.f=read.clone().applyQuaternion(chest.clone().invert());kept.age=0}else kept.age+=dt;
+   const loose=(c>.5?u.clone().lerp(f0,.4):f0.clone()).normalize(),raised=smoothstep(-.75,-.35,u.dot(UP.clone().applyQuaternion(chest)));
+   if(kept.f)loose.lerp(kept.f.clone().applyQuaternion(chest),Math.max(raised*(1-smoothstep(2.5,4,kept.age)),1-smoothstep(.3,1,kept.age))).normalize();
+   const f=seen?loose.lerp(read,cw).normalize():f0;
    // The collarbone lifts with a raised arm; without it the shoulder tears.
    const collar=`clavicle_${s}`,raise=smoothstep(0,1,u.dot(UP.clone().applyQuaternion(chest)))*.42;
    D[collar]=Q().setFromAxisAngle(V(0,0,out).applyQuaternion(chest),raise).multiply(chest);

@@ -425,6 +425,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "body-live":
             body_live.live(args)
             return 0
+        if args.command == "body-take":
+            print_payload(body_live.bake_take(args))
+            return 0
         if args.command == "game-weight":
             print_payload(game_weight.run(args))
             return 0

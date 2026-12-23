@@ -16,9 +16,11 @@ import os
 from pathlib import Path
 import re
 
-from .face_rig import PAGE, _handler, page_files
+import numpy as np
+
+from .face_rig import PAGE, TongueWorker, _handler, add_tongue_args, page_files, tongue_command
 from .io import sha256_file
-from .polish_glb import read_glb
+from .polish_glb import append_accessor, read_glb, write_glb
 
 MODELS = {
     "face": ("face_landmarker.task", "RAC_FACE_LANDMARKER"),
@@ -114,6 +116,92 @@ def add_cli(commands) -> None:
     live.add_argument("--name", help="Character name shown on the page (default: from the file name)")
     live.add_argument("--port", type=int, default=5289)
     live.add_argument("--no-browser", action="store_true")
+    live.add_argument("--takes", type=Path, help="Folder for recorded takes (default: takes, beside the character)")
+    add_tongue_args(live)
+    bake = commands.add_parser("body-take", help="Put a recorded take on its character: an animated GLB for any engine")
+    bake.add_argument("take", type=Path, help="A take folder, or its motion.json")
+    bake.add_argument("--glb", type=Path, help="Another file of the same character (default: the one it was recorded with)")
+    bake.add_argument("--out", type=Path, help="Default: character.glb in the take folder")
+    bake.add_argument("--fps", type=float, default=30)
+    bake.add_argument("--start", type=float, default=0, help="Seconds into the take")
+    bake.add_argument("--end", type=float, help="Seconds into the take")
+
+
+def _trs(node: dict) -> None:
+    """An animated node may not carry a matrix: split it into translation, rotation and scale."""
+    if "matrix" not in node:
+        return
+    m = np.array(node.pop("matrix"), float).reshape(4, 4).T
+    scale = np.linalg.norm(m[:3, :3], axis=0) * (-1 if np.linalg.det(m[:3, :3]) < 0 else 1)
+    r = m[:3, :3] / scale
+    k = np.array([[r[0, 0] - r[1, 1] - r[2, 2], 0, 0, 0], [r[1, 0] + r[0, 1], r[1, 1] - r[0, 0] - r[2, 2], 0, 0],
+                  [r[2, 0] + r[0, 2], r[2, 1] + r[1, 2], r[2, 2] - r[0, 0] - r[1, 1], 0],
+                  [r[2, 1] - r[1, 2], r[0, 2] - r[2, 0], r[1, 0] - r[0, 1], np.trace(r)]])
+    q = np.linalg.eigh(k)[1][:, -1]
+    node.update(translation=m[:3, 3].tolist(), rotation=(q / np.linalg.norm(q)).tolist(), scale=scale.tolist())
+
+
+def bake_take(args: argparse.Namespace) -> dict:
+    """The motion of a take as an animation inside the character's own file, at an even frame rate."""
+    motion = args.take / "motion.json" if args.take.is_dir() else args.take
+    take = json.loads(motion.read_text(encoding="utf-8"))
+    if take.get("format") != "rac-take" or len(take.get("frames", [])) < 2:
+        raise ValueError(f"{motion} is not a recorded take")
+    source = args.glb or Path(json.loads((motion.parent / "character.json").read_text(encoding="utf-8"))["glb"])
+    doc, binary = read_glb(source.read_bytes())
+    buffer, frames = bytearray(binary), take["frames"]
+    t = np.array([f["t"] for f in frames], float)
+    first, last = max(args.start, t[0]), min(args.end if args.end is not None else t[-1], t[-1])
+    if last - first < 1 / args.fps:
+        raise ValueError("Nothing to bake between %.2f and %.2f s; the take lasts %.2f s" % (first, last, t[-1]))
+    at = np.arange(first, last + 1e-6, 1 / args.fps)
+    if max(int(i) for f in frames[:1] for i in f["bones"]) >= len(doc["nodes"]):
+        raise ValueError(f"{source.name} is not the character this take was recorded with")
+    after = np.clip(np.searchsorted(t, at), 1, len(t) - 1)
+    u = ((at - t[after - 1]) / np.maximum(t[after] - t[after - 1], 1e-6))[:, None]
+
+    def even(v):
+        return v[after - 1] * (1 - u) + v[after] * u
+
+    times = append_accessor(doc, buffer, at - at[0], "SCALAR", target=None)
+    samplers, channels = [], []
+
+    def key(node, path, values, kind):
+        samplers.append({"input": times, "output": append_accessor(doc, buffer, values, kind, target=None), "interpolation": "LINEAR"})
+        channels.append({"sampler": len(samplers) - 1, "target": {"node": node, "path": path}})
+
+    for i in frames[0]["bones"]:
+        v = np.array([f["bones"][i] for f in frames], float)
+        for k in range(1, len(v)):                         # q and -q are the same turn: keep to one side
+            if v[k] @ v[k - 1] < 0:
+                v[k] = -v[k]
+        _trs(doc["nodes"][int(i)])
+        rest = np.array(doc["nodes"][int(i)].get("rotation", [0, 0, 0, 1]), float)
+        if (np.abs(v @ rest) < 1 - 1e-7).any():
+            v = even(v)
+            key(int(i), "rotation", v / np.linalg.norm(v, axis=1, keepdims=True), "VEC4")
+    for i in frames[0]["moves"]:
+        _trs(doc["nodes"][int(i)])
+        key(int(i), "translation", even(np.array([f["moves"][i] for f in frames], float)), "VEC3")
+    shaped = 0
+    for i, node in enumerate(doc["nodes"]):
+        names = doc["meshes"][node["mesh"]].get("extras", {}).get("targetNames") if "mesh" in node else None
+        if names:
+            key(i, "weights", even(np.array([[f["shapes"].get(n, 0) for n in names] for f in frames], float)).ravel(), "SCALAR")
+            shaped += 1
+    for view in doc["bufferViews"]:
+        if view.get("target", 0) is None:
+            del view["target"]
+    doc.setdefault("animations", []).append({"name": motion.parent.name or "take", "samplers": samplers, "channels": channels})
+    doc["buffers"][0]["byteLength"] = len(buffer)
+    out = args.out or motion.parent / "character.glb"
+    if out.resolve() == source.resolve():
+        raise ValueError("--out would overwrite the character")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(write_glb(doc, bytes(buffer)))
+    return {"out": str(out), "character": str(source), "seconds": round(float(at[-1] - at[0]), 3), "frames": len(at),
+            "fps": args.fps, "bones": len(channels) - shaped - len(frames[0]["moves"]), "meshes_with_a_face": shaped,
+            "sha256": sha256_file(out)}
 
 
 def live(args: argparse.Namespace, serve=True) -> dict:
@@ -133,14 +221,19 @@ def live(args: argparse.Namespace, serve=True) -> dict:
     info["hands"] = "hand" in models
     files = {"/": PAGE / "body.html", "/index.html": PAGE / "body.html", "/character.glb": glb,
              "/rig.json": json.dumps(info).encode(),
-             **{f"/{n}": PAGE / n for n in ("body.js", "solve.js", "face.js")},
+             **{f"/{n}": PAGE / n for n in ("body.js", "solve.js", "lift.js", "face.js", "tongue.js", "record.js")},
              **{f"/model/{MODELS[k][0]}": p for k, p in models.items()}}
     report = {"url": "http://127.0.0.1:%d/" % args.port, "glb": str(glb), "bones_found": len(info["bones"]),
               "face_shapes": info["face_shapes"],
               "models": {k: {"path": str(p), "sha256": sha256_file(p)} for k, p in models.items()}}
+    command, env, report["tongue"] = tongue_command(args)
+    takes = (args.takes or glb.parent / "takes").resolve()
+    report["takes"] = str(takes)
     if not serve:
         return {**report, "files": files}
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), partial(_handler(glb, models["face"], PAGE, files=files)))
+    tongue = TongueWorker(command, env) if command else None
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), partial(_handler(glb, models["face"], PAGE, tongue=tongue, files=files,
+                                                                              takes=takes)))
     print(json.dumps(report, indent=2), flush=True)
     if not args.no_browser:
         import webbrowser
@@ -152,4 +245,6 @@ def live(args: argparse.Namespace, serve=True) -> dict:
         pass
     finally:
         server.server_close()
+        if tongue:
+            tongue.close()
     return report

@@ -2,9 +2,10 @@
 
 `rac body-live` opens a local page where a webcam drives a rigged character: body, hands and face together. If the
 camera sees only a face, the page does just the face. Everything runs in the browser tab on your computer; the
-video is not recorded or sent anywhere. It does not need Unreal or any other engine.
+video is not sent anywhere, and is saved only when you press **Record**. It does not need Unreal or any other engine.
 
-Status: working on Ennix, tested with recorded video. Not yet reviewed by the artist on a real webcam.
+Status: working on Ennix. The artist tried it on a webcam on 2026-12-22 and liked the face; the arms, neck and
+expressions were reworked afterwards and wait for a second look.
 
 ## Start it
 
@@ -46,20 +47,62 @@ blender -b character_game.blend --python scripts/blender/body_live_export.py -- 
 | In the picture | Mode | What moves |
 |---|---|---|
 | Face, or face and shoulders | face | head, expression |
-| An elbow or the hips as well | half | arms, hands, back, head, expression |
+| You from the chest up, sitting or standing close | bust | arms, hands, shoulders, head, expression |
+| The hips as well | half | arms, hands, back, head, expression |
 | Knees as well | full | everything, including steps, crouches and jumps |
 
 **Auto** picks the mode and waits about half a second before it switches. **Face** and **Body** hold one. Stand far
 enough back that your feet show for the full body. Expressions fade out when the face is too small to read.
-**Video file…** plays a clip instead of the webcam. Hold **T** for the tongue; this page has no tongue camera.
+**Video file…** plays a clip instead of the webcam. Hold **T** for the tongue, or let the
+camera read it: the page takes the same `--gnm-root`, `--python` and `--cache-dir` as `rac face-live`
+([FACE_RIG.md](FACE_RIG.md)). Without them it says so and the key still works.
 
 Coat and skirt bones swing by themselves and are pushed out by the legs. Any chain of three or more extra bones that
 hangs from the pelvis counts, whatever it is called.
 
-Across and up come from the picture itself; the tracker's 3D guess only says how near or far a joint is. Taken whole,
-that guess tilted the shoulders 9 degrees and leaned the back 5. The body is read on every camera picture, hands and
-face on alternate ones, and the pose looks 35 ms ahead to make up for the reading. On the jumping-jacks clip, held
-still, most limbs are within 1 degree of the person; playing, upper arms average 8 degrees and thighs under 2.
+**Depth.** The picture says exactly along which line of sight a joint lies. How far along follows from the length of
+the bone it hangs on, which settles on your own proportions over a few seconds. The tracker's 3D guess only decides
+whether the limb comes nearer or goes away, and fills in when a limb lies flat to the picture (`lift.js`).
+
+**Turning.** The tracker reads everyone a little twisted (about 10 degrees at the chest, 15 at the hips) and shows only
+about half of a turn: its shoulders shrink instead. Shoulders do not shrink, so the missing width is taken as depth. The
+twist is learned whenever you seem to face the camera; **Calibrate** sets it at once. Average error over known turns,
+tilts and leans: chest up 14 to 5 degrees, from the hips up 15 to 5, whole body 12 to 3.
+
+**Hands.** Close up, hands are looked for in the whole picture; far away, in a close-up around each wrist. A hand is
+taken only if it sits where the body tracker saw that wrist, because a rolled cuff at the elbow can pass for one.
+When a raised hand leaves the picture the arm keeps its last bend for a moment; a lowered one relaxes.
+
+**Face.** Three habits of the tracker are corrected (`makeSettle` in `face.js`): a resting mouth scores as a slight
+smile, a webcam above the screen reads as always looking down, and eyes opened wide hardly score.
+
+Average error against clips of the character itself, where every joint is known (degrees off in 3D, left/right):
+
+| Clip | Upper arms | Forearms, before | Forearms, now |
+|---|---|---|---|
+| very close, hands often out of the picture | 12 / 12 | 66 / 103 | 30 / 50 |
+| from the chest up | 16 / 10 | 34 / 42 | 18 / 8 |
+| whole body | 17 / 16 | 26 / 14 | 20 / 12 |
+
+## Record a take
+
+Press **Record** or **R**. After a three-second count it records until you press again (60 s at most) into
+`takes/<date-time>/` beside the character, or the folder given with `--takes`:
+
+| File | What it is |
+|---|---|
+| `side-by-side` | you on the left, the character on the right, 1920 x 720 |
+| `webcam` | your camera alone |
+| `motion.json` | every joint and face shape of the character, about 25 to 30 times a second |
+
+`mp4` where the browser can write it, otherwise `webm`. There is no sound. Then:
+
+```powershell
+rac body-take takes\20261222-180000 --start 0.5 --end 3.5
+```
+
+writes `character.glb`: the character's own file with the take as an animation at an even 30 frames a second, coat and
+face included. Any program that reads glTF plays it. The character's file itself is never changed.
 
 ## When something looks wrong
 
@@ -70,16 +113,21 @@ still, most limbs are within 1 degree of the person; playing, upper arms average
 | A ragged dark smear on a closed eyelid | lash paint that was never seen with the eye shut | keep an even line at the lid's edge, fill the rest from the skin beside it |
 | Shirt showing through the coat at the armpit | hidden cloth moving differently from what covers it | leave out the part of the shirt the coat always covers |
 | Wrong arm moves | the **Mirror** button | switch it |
+| The neck stretches when the head looks down | the head bone alone carries the bend | spread it over the neck bones, from the collarbones to the jaw |
+| Smiles turn muddy | full light on top of cheeks that are already painted with shading | keep about a third of the light's change in the face shapes |
 | A finger or hand holds still | the hand is too small or blurred to read | come closer or add light; it follows the wrist until it is found |
 
-The first four are faults of the character, not the page, and show in any engine. Check raised arms from behind and
+Apart from the last two, these are faults of the character, not the page, and show in any engine. Check raised arms from behind and
 closed eyes before calling a character finished.
 
 ## Limits
 
 - One camera guesses depth. Arms pointing straight at the camera and turning your back are the weakest cases.
 - One person at a time.
-- It is a live preview. To record a take as animation, use a recorded video; that road is not a `rac` stage yet.
+- A hand outside the picture is a guess. Very close to the camera the forearms are the weakest part.
+- Past about 45 degrees he turns less than you: 60 degrees shows as 40 to 47.
+- From the chest up a forward lean is not seen. Turning only the chest also turns the hips somewhat.
+- A deep frown reads weaker than it looks; the tracker scores it low.
 
-Pages and code: `scripts/face_live/body.html`, `body.js` (tracking), `solve.js` (motion to bones, coat), `face.js`
-(expression names), and `src/reference_asset_compiler/body_live.py`.
+Pages and code: `scripts/face_live/body.html`, `body.js` (tracking), `lift.js` (picture to joints in space), `solve.js`
+(motion to bones, coat), `face.js` (expressions), `tongue.js`, `record.js`, and `src/reference_asset_compiler/body_live.py`.
