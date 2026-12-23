@@ -36,6 +36,7 @@ escalations are retained verbatim so nobody repeats them. Start with
 - [FACE_RIG.md](FACE_RIG.md) — facial expressions for GNM-built heads: `rac face-rig` bakes 68 OpenXR-named morphs, gaze, teeth fit and masks; `rac face-live` drives them from a webcam, locally.
 - [BODY_LIVE.md](BODY_LIVE.md) — `rac body-live`: a local page where a webcam drives a rigged character's body, hands and face, or just the face when that is all it sees; it can record a take as an animation. `rac live-finish` first repairs a neck, lips or eyes that only go wrong in motion.
 - [RAIDER_POLISH_REPLAY.md](RAIDER_POLISH_REPLAY.md) - exact Raider replay and the boundary between shared stages and artistic decisions.
+- [MATCH_ARTWORK.md](MATCH_ARTWORK.md) — `rac match-artwork` fits a finished character to its drawing, paints it from that drawing, and shows artwork / before / after with self-explaining checks; face shapes, rigs and animations carried through.
 - [PAINT_MATCH.md](PAINT_MATCH.md) — `rac paint-match` grades garment textures to colours measured on the authority artwork (or to another material as seen); geometry and other maps untouched.
 - [GAME_WEIGHT.md](GAME_WEIGHT.md) — `rac game-weight` reduces a finished many-part character to a game budget, part by part: morphs and seams kept on the face, garments re-baked, card hair's UVs held.
 - [GAME_REVIEW.md](GAME_REVIEW.md) — the paved road from a polished character GLB to a playable, closeup-checked review in the game: one recipe, one command, Remora's fixes as defaults.

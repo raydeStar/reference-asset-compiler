@@ -22,6 +22,10 @@ For a character in the game, run `scripts/run_game_review.ps1` and follow
 [docs/GAME_REVIEW_FIXES.md](../../docs/GAME_REVIEW_FIXES.md): it goes from what is on screen to the one recipe setting
 that fixes it, and says how to install and undo. Do not repair an installed asset by hand.
 
+When a finished character does not look like its drawing, run `rac match-artwork` and follow
+[docs/MATCH_ARTWORK.md](../../docs/MATCH_ARTWORK.md): guides, a plan of matching points, one command, then its flags and
+sheets. Do not repaint or push vertices by hand first.
+
 Preserve these invariants:
 
 - do not texture or rig before fixed-view modeling approval;

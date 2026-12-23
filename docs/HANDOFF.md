@@ -11128,3 +11128,26 @@ sound, and the first version blunted her chin, took her teeth for her face and l
 is left as it was. Her tongue came through her chin with the mouth wide open before this and still does. Weakest: forearms very close to the camera, where the hands leave
 the picture. Not run: a MiniMax H3 render from a take. Framewright's follow-motion route runs in the local ComfyUI and
 takes 2 to 15 seconds of guide video; its model files are present. No ledger approval changed.
+
+## 2026-12-22 · Match the artwork: a character fitted to and painted from its drawing
+
+`rac match-artwork` ([MATCH_ARTWORK.md](MATCH_ARTWORK.md)) moves a finished character onto its drawing by matching points,
+paints it from that drawing where the drawing shows it, recolours the rest stroke by stroke, and writes artwork / before /
+after sheets with flags. CPU only, on the GLB, no engine.
+
+First run: Remora, from `work/remora-airship-20261106/face89/skin/Remora_Skin.glb` (`4ed905fb263d`, untouched) and her
+front and right drawings. Plan, sheets and result are in `work/match-artwork-20261222` (`remora.json`, `run08`). Her 34 face
+shapes, hair, eyes and skin paint came through unchanged. One flag stayed: 3% of the side drawing's paint is stretched.
+
+What failed on the way and is now handled: rim light baked into cloth; one colour change for a whole material turning
+trims and skin wrong; softening the paint edge across texture gaps, which brought old buckles back; a region cut through a
+hanging strap, which folded 27 square cm.
+
+Remora wears a laced bracer on her right forearm and no glove (the artist, 2026-12-22). Both drawings show a glove there: do not
+copy it. The plan already keeps that hand bare.
+
+The artist approved the Remora result on 2026-12-22.
+
+Open: the drawing's standing collar and longer back tail are not on her model. Her left side
+and back have no drawing, so they are recoloured only. The ring on her belt strap is still doubled. The build in the game is
+unchanged. No ledger approval changed.
