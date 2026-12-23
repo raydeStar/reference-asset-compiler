@@ -11063,6 +11063,11 @@ all prior source dependencies. V24 in `work/ennix-terrain-20261220` failed
 the expanded contact checks. V23 remains the rollback. Visual acceptance
 and manual gameplay review remain open.
 
+
+## 2026-12-21 · Realistic assets at player distance
+
+Added close inspection of construction, surface response, texture filtering and motion to the operator instructions, pipeline and RAC skill. Retain matched full-size evidence at the closest usable camera. This changes review guidance only. No candidates, approvals, recipes or ledger stages changed.
+
 ## 2026-12-21 · Game review road fits hands, hips, climb and glider itself
 
 The hand fit no longer takes an ink outline for the hand and traces each finger

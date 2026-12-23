@@ -19,6 +19,8 @@ the operational notes it does not carry.
 
 ## Operating notes
 
+- For realism or AAA work apply the [player-distance realism checks](docs/PIPELINE.md#realism-and-immersion-at-player-distance) at modeling, texture and runtime review. Keep visibly faceted, pixelated or provisional work at prototype status until corrected and reviewed.
+
 - Follow [retention and cleanup](docs/CLEANUP.md) at the end of each iteration.
   Keep current and rollback scratch, pin pending work and external dependencies,
   and preserve approved assets, sources, ledgers and review evidence.

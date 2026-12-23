@@ -119,6 +119,18 @@ Preserve distinguishing parts and deformation loops. Compare every reduction
 against the authority in the same cameras. A lower triangle count that damages
 the approved read is a rejection.
 
+## Realism and immersion at player distance
+
+Apply this standard to realistic game assets, including procedural geometry, kit pieces, set dressing and Blender exports. A blockout is useful for testing scale and access. Mark it **prototype** until it passes visual review. Match the project's art direction. Preserve intentional stylization and any locked reference.
+
+1. **Set the viewing distance.** Record the closest reachable camera and the closest planned shot. Use whichever reveals more. Treat anything that can fill the frame as a hero asset there, even a railing, floor, small fitting or underside. Spend detail where it changes the image. Check the far silhouette and transitions too.
+2. **Inspect construction.** Follow the load, attachment and use of each part. Show thickness, correct human scale, believable joints and contact. Round or bevel visible edges to catch light, keep intended creases sharp, and give curves enough segments for their projected size. Reject visible faceting, open backs, floating or clipping parts, coplanar flicker and crude primitive silhouettes.
+3. **Inspect materials.** Review unlit base colour and lit response under diffuse and grazing light. Use physical scale, consistent UV density and grain or weave aligned to construction. Separate colour, surface relief, roughness and metal response. Distinguish exposed metal from paint, oxide and dirt. Place wear where hands, weather, cargo and runoff reach. Inspect UV precision, tangents, colour space, seams, mips, streaming, filtering and compression in the consumer. Reject visible pixel blocks, swimming, repeated stamps, stretched grain, baked highlights, plastic gloss and uniform noise. Increasing output resolution alone cannot fix these.
+4. **Prove the result.** Inspect the actual imported or generated asset at 100% in its target renderer. Retain matched before/after views with camera, lighting and build or asset revision, a context view, a close view, an oblique view and a moving check through use or LOD changes. Inspect native resolution and the intended playback settings. Verify collision and performance where relevant. A contact sheet is an index. Open the full frames.
+5. **Decide honestly.** Record visible failures and fix their source, then repeat those views. Keep the last good version. Label anything untested or still visibly rough as pending or prototype. Report technical checks, visual findings and user approval separately. A clean import, triangle count, 4K map, offline beauty render or successful script cannot confer visual acceptance.
+
+For realistic assets apply these checks within the existing modeling, texture and runtime gates as each becomes available. Before runtime, use the declared camera distances in the review renderer. Verify the selected derivative again in the target consumer before claiming readiness. Keep evidence linked to the exact candidate. Preserve the existing acquisition, budget, approval and cooked proof requirements.
+
 ## 5. Texture approval
 
 Texture only an approved topology. Existing-mesh texturing systems must restore
