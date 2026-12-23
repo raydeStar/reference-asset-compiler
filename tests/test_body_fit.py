@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -203,3 +204,16 @@ def test_a_character_facing_away_is_named_before_the_long_fit(monkeypatch, tmp_p
     monkeypatch.setattr(body_fit.subprocess, "run", lambda *a, **k: pytest.fail("the fit must not start"))
     assert cli.main(["body-fit", str(character(tmp_path / "back.glb", facing=-1)), str(tmp_path / "check")]) != 0
     assert "faces -Z" in capsys.readouterr().err
+
+
+def test_it_says_what_is_missing_before_a_route_uses_it(monkeypatch, tmp_path, capsys):
+    from reference_asset_compiler.cli import main
+    monkeypatch.delenv("RAC_GNM_PYTHON", raising=False)
+    monkeypatch.delenv("RAC_GNM_ROOT", raising=False)
+    assert main(["body-fit", "--check"]) == 1 and "RAC_GNM_PYTHON" in capsys.readouterr().out
+    monkeypatch.setenv("RAC_GNM_PYTHON", sys.executable)
+    monkeypatch.setenv("RAC_GNM_ROOT", str(tmp_path))
+    assert main(["body-fit", "--check"]) == 1 and "GNM Body" in capsys.readouterr().out
+    (tmp_path / "gnm/shape").mkdir(parents=True)
+    (tmp_path / "gnm/shape/README_BODY.md").write_text("body", encoding="utf-8")
+    assert main(["body-fit", "--check"]) == 0

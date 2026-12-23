@@ -32,14 +32,28 @@ GNM_CHAIN = {"hips": .5253, "spine_1": .5822, "spine_2": .6472, "spine_3": .7029
 GAME_CHAIN = {"pelvis": .5312, "spine_01": .5515, "spine_02": .5885, "spine_03": .6282, "spine_04": .6753,
               "spine_05": .7816, "neck_01": .8464, "neck_02": .8739, "head": .9005}
 GAME_HIP = .5181
+BODY_README = "gnm/shape/README_BODY.md"
 LOOSE_HAND = 9.            # mm between the fitted hand and the surface, at 1.75 m
 CHECK, WRONG, WRONG_CENTRE = .025, .04, .03     # of the character's height
 
 
+def not_ready() -> str | None:
+    """Why the default cannot run here, or None. The routes ask this before they use the fit by themselves."""
+    python, root = os.environ.get("RAC_GNM_PYTHON"), os.environ.get("RAC_GNM_ROOT")
+    if not python or not root:
+        return "RAC_GNM_PYTHON and RAC_GNM_ROOT are not both set (docs/BODY_FIT.md)"
+    if not Path(python).is_file():
+        return f"RAC_GNM_PYTHON is not a file: {python}"
+    if not (Path(root) / BODY_README).is_file():
+        return f"RAC_GNM_ROOT is not a GNM checkout with GNM Body, 2026-12-21 or later: {root}"
+    return None
+
+
 def add_cli(commands) -> None:
     p = commands.add_parser("body-fit", help="Check a rig's joints against a human body fitted inside the mesh (CPU)")
-    p.add_argument("character", type=Path, help="GLB, rigged or not, standing with its arms anywhere from down to a T")
-    p.add_argument("output", type=Path, help="New review directory")
+    p.add_argument("character", type=Path, nargs="?", help="GLB, rigged or not, standing with its arms anywhere from down to a T")
+    p.add_argument("output", type=Path, nargs="?", help="New review directory")
+    p.add_argument("--check", action="store_true", help="Only say whether GNM is set up here; exit 1 if it is not")
     p.add_argument("--landmarks", type=Path,
                    help="humanoid-landmarks.json made from this mesh: check these joints and write a corrected copy")
     p.add_argument("--seeds", type=int, default=2, help="Independent fits; where they disagree a joint is not judged")
@@ -364,7 +378,7 @@ def _environment(args):
     env.pop("PYTHONPATH", None)
     if args.gnm_root:
         root = Path(args.gnm_root).resolve(strict=True)
-        if not (root / "gnm" / "shape" / "README_BODY.md").is_file():
+        if not (root / BODY_README).is_file():
             raise ValueError("This GNM checkout has no GNM Body; use one from 2026-12-21 or later")
         env["PYTHONPATH"] = str(root)
     if args.cache_dir:
@@ -385,6 +399,8 @@ def assess(fit: Path, height: float) -> tuple[dict, dict, dict, list[str]]:
 
 
 def run(args: argparse.Namespace) -> dict:
+    if not args.character or not args.output:
+        raise ValueError("Give a character GLB and a new output directory")
     source, out = args.character.resolve(strict=True), args.output.resolve()
     if not 1 <= args.seeds <= 5:
         raise ValueError("--seeds is 1 to 5")
@@ -419,7 +435,7 @@ def run(args: argparse.Namespace) -> dict:
             np.savez(out / "surface.npz", **points)
             with (out / "fit.log").open("xb") as log:
                 subprocess.run([args.python, "-P", str(worker), str(out / "surface.npz"), str(out), str(args.seeds)],
-                               env=_environment(args), stdout=log, stderr=subprocess.STDOUT, check=True)
+                               env=_environment(args), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, check=True)
         fitted, spread, chosen, why_not = assess(fit, height)
     except Exception as exc:
         report.update(status="failed", error=str(exc))

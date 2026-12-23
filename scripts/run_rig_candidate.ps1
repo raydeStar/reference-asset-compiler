@@ -25,9 +25,14 @@
   gate holds the mesh to the top of that tier's range instead of the profile's flat tri_budget.
 
 .PARAMETER BodyFit
-  Humanoids on the landmark route, GLB input: check the derived joints against a human body fitted
-  inside the mesh (rac body-fit, docs/BODY_FIT.md; needs RAC_GNM_PYTHON and RAC_GNM_ROOT) and rig
-  from the corrected ones. Without a usable fit the derived joints are kept, and it says so.
+  Humanoids on the landmark route: check the derived joints against a human body fitted inside the
+  mesh and rig from the corrected ones (docs/BODY_FIT.md; two to six minutes on the CPU).
+  auto (default) does it when GNM is set up here and says so when it is not; a fit that fails or does
+  not suit the character leaves the derived joints. on stops instead when it cannot run. off skips it.
+
+.PARAMETER ArmJoints
+  How the derived elbow, wrist and shoulder are placed: measured_shoulder (default) finds them on the
+  arm, measured leaves the shoulder at its template place, template places all three.
 
 .PARAMETER Backbone
   auto (default) picks Auto-Rig Pro when available for humanoids; arp forces it
@@ -54,7 +59,8 @@ param(
     [string] $RingProfile,
     [string] $BindingReport,
     [string] $Landmarks,
-    [switch] $BodyFit,
+    [ValidateSet('auto', 'on', 'off')][string] $BodyFit = 'auto',
+    [ValidateSet('measured_shoulder', 'measured', 'template')][string] $ArmJoints = 'measured_shoulder',
     [string] $CompilerPython,
     [string] $Blender = $env:RAC_BLENDER
 )
@@ -73,8 +79,13 @@ $blenderPath = (Resolve-Path -LiteralPath $Blender).Path
 $inputPath = (Resolve-Path -LiteralPath $InputMesh).Path
 $profilePath = $(if ($ProfileFile) { (Resolve-Path -LiteralPath $ProfileFile).Path } else { Join-Path $repoRoot "profiles\skeletons\$Profile.json" })
 if (-not (Test-Path -LiteralPath $profilePath)) { throw "Unknown skeleton profile: $profilePath" }
-if ($BodyFit -and ([System.IO.Path]::GetExtension($inputPath) -ne '.glb' -or $Landmarks -or $Backbone -eq 'arp')) {
-    throw '-BodyFit reads a GLB and corrects the landmark route''s own joints; export the mesh as GLB, and leave out -Landmarks and -Backbone arp.'
+$humanoid = $Profile -in @('ue5_manny', 'ue4_mannequin')
+if ($BodyFit -eq 'on') {
+    if (-not $humanoid) { throw '-BodyFit on: it knows a human body only, and this profile is not a humanoid.' }
+    if ($Landmarks -or $Backbone -eq 'arp') {
+        throw '-BodyFit on corrects the landmark route''s own joints; leave out -Landmarks and -Backbone arp.'
+    }
+    $Backbone = 'landmark'
 }
 $outputPath = [System.IO.Path]::GetFullPath($OutputDirectory)
 if ((Test-Path -LiteralPath $outputPath) -and @(Get-ChildItem -LiteralPath $outputPath -Force).Count -gt 0) {
@@ -82,11 +93,6 @@ if ((Test-Path -LiteralPath $outputPath) -and @(Get-ChildItem -LiteralPath $outp
 }
 New-Item -ItemType Directory -Force -Path $outputPath | Out-Null
 $assetStem = [System.IO.Path]::GetFileNameWithoutExtension($inputPath) -replace '_production$', ''
-$humanoid = $Profile -in @('ue5_manny', 'ue4_mannequin')
-if ($BodyFit) {
-    if (-not $humanoid) { throw '-BodyFit knows a human body only; this profile is not a humanoid.' }
-    $Backbone = 'landmark'
-}
 
 function Invoke-Blender {
     param([string[]] $Arguments, [string] $Label)
@@ -102,6 +108,44 @@ function Invoke-Blender {
         $output | Select-Object -Last 15 | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow }
         throw "$Label failed with exit code $code"
     }
+}
+
+function Invoke-BodyFit([string] $Derived) {
+    # The joints checked against a body inside the mesh; .landmarks is null when the derived ones stand.
+    $result = [ordered]@{ requested = $BodyFit; used = $false; note = $null; flags = @(); picture = $null; landmarks = $null }
+    $bodyDir = Join-Path $outputPath 'body-fit'
+    $env:PYTHONPATH = Join-Path $repoRoot 'src'
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $said = @(& $compilerPython -m reference_asset_compiler.cli body-fit --check 2>&1)
+        if ($LASTEXITCODE -ne 0) {
+            $result.note = "not run: $($said | Select-Object -Last 1)"
+        } else {
+            Write-Host '[rig] body fit (two to six minutes on the CPU)' -ForegroundColor Cyan
+            $mesh = $inputPath
+            if ([System.IO.Path]::GetExtension($inputPath) -ne '.glb') {
+                $mesh = Join-Path $landmarkDir 'mesh-for-body-fit.glb'
+                Invoke-Blender -Label 'copy the mesh to GLB' -Arguments @('--python', (Join-Path $repoRoot 'scripts\blender\mesh_to_glb.py'), '--', $inputPath, $mesh)
+            }
+            $said = @(& $compilerPython -m reference_asset_compiler.cli body-fit $mesh $bodyDir --landmarks $Derived 2>&1)
+            if ($LASTEXITCODE -ne 0) { $result.note = "failed: $($said | Select-Object -Last 1)" }
+        }
+    } catch { $result.note = "failed: $($_.Exception.Message)" }
+    finally { $ErrorActionPreference = $previous }
+    if ($result.note) {
+        if ($BodyFit -eq 'on') { throw "body fit $($result.note)" }
+        Write-Host "[rig] body fit $($result.note). The derived joints are used unchecked." -ForegroundColor Yellow
+        return $result
+    }
+    $checked = Get-Content -LiteralPath (Join-Path $bodyDir 'body-fit.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $result.flags = @($checked.flags)
+    $result.picture = Join-Path $bodyDir 'body-fit.png'
+    foreach ($flag in $checked.flags) { Write-Host "  $flag" -ForegroundColor Yellow }
+    if ($checked.usable) { $result.used = $true; $result.landmarks = $checked.landmarks.corrected }
+    else { $result.note = 'the body did not fit this character; the derived joints stand' }
+    Write-Host "[rig] look at $($result.picture)"
+    return $result
 }
 
 # --- Route decision -----------------------------------------------------------
@@ -146,6 +190,7 @@ $gateReport = Join-Path $outputPath 'gate-rig.json'
 $deformDir = Join-Path $outputPath 'deform'
 $deformReport = Join-Path $outputPath 'deform-report.json'
 $landmarksPath = $null
+$bodyFitResult = [ordered]@{ requested = $BodyFit; used = $false; note = 'not part of this route'; flags = @(); picture = $null; landmarks = $null }
 
 if ($route -eq 'arp') {
     $arpDir = Join-Path $outputPath 'arp'
@@ -166,19 +211,10 @@ if ($route -eq 'arp') {
     } elseif ($Profile -eq 'quadruped_cat') {
         throw 'Quadruped rigging needs -Landmarks bound to this exact input mesh; biped guides cannot describe four paws.'
     } elseif ($humanoid) {
-        $armArgs = @(if ($BodyFit) { '--arm-joints', 'measured_shoulder' })
-        Invoke-Blender -Label 'derive humanoid landmarks' -Arguments (@('--python', (Join-Path $repoRoot 'scripts\blender\derive_humanoid_landmarks.py'), '--', $inputPath, $landmarkDir, '--profile', $profilePath) + $armArgs)
+        Invoke-Blender -Label 'derive humanoid landmarks' -Arguments @('--python', (Join-Path $repoRoot 'scripts\blender\derive_humanoid_landmarks.py'), '--', $inputPath, $landmarkDir, '--profile', $profilePath, '--arm-joints', $ArmJoints)
         $landmarksPath = Join-Path $landmarkDir 'humanoid-landmarks.json'
-        if ($BodyFit) {
-            $bodyDir = Join-Path $outputPath 'body-fit'
-            $env:PYTHONPATH = Join-Path $repoRoot 'src'
-            & $compilerPython -m reference_asset_compiler.cli body-fit $inputPath $bodyDir --landmarks $landmarksPath | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "body-fit failed; see $bodyDir" }
-            $checked = Get-Content -LiteralPath (Join-Path $bodyDir 'body-fit.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-            foreach ($flag in $checked.flags) { Write-Host "  $flag" -ForegroundColor Yellow }
-            if ($checked.usable) { $landmarksPath = $checked.landmarks.corrected }
-            Write-Host "[rig] look at $(Join-Path $bodyDir 'body-fit.png')"
-        }
+        if ($BodyFit -ne 'off') { $bodyFitResult = Invoke-BodyFit $landmarksPath }
+        if ($bodyFitResult.landmarks) { $landmarksPath = $bodyFitResult.landmarks }
     } else {
         if (-not $RingProfile -or -not $BindingReport) { throw 'Mascot landmarks need -RingProfile (fitted joint rings) and -BindingReport (texture payload binding).' }
         Invoke-Blender -Label 'derive mascot landmarks' -Arguments @('--python', (Join-Path $repoRoot 'scripts\blender\derive_mascot_landmarks.py'), '--', $inputPath, (Resolve-Path $RingProfile).Path, (Resolve-Path $BindingReport).Path, $landmarkDir)
@@ -200,6 +236,7 @@ $receipt = [ordered]@{
     reason = $reason
     auto_rig_pro = [ordered]@{ available = $arpAvailable; detail = $arpDetail }
     landmarks = $landmarksPath
+    body_fit = $bodyFitResult
     rigged_fbx = $riggedFbx
     gate_report = $(if (Test-Path -LiteralPath $gateReport) { $gateReport } else { $null })
     deform_report = $(if (Test-Path -LiteralPath $deformReport) { $deformReport } else { $null })

@@ -790,9 +790,13 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
     hand_fit = recipe.get("hand_fit", True)
     if not isinstance(hand_fit, bool):
         raise GameReviewError("hand_fit must be true or false")
-    body_fit = recipe.get("body_fit", False)
-    if not isinstance(body_fit, bool):
-        raise GameReviewError("body_fit must be true or false")
+    body_fit = recipe.get("body_fit", "auto")
+    if body_fit != "auto" and not isinstance(body_fit, bool):
+        raise GameReviewError("body_fit must be true, false or auto")
+    from .body_fit import not_ready        # here: Blender's own Python reads this module without scipy or Pillow
+    why_not = not_ready()
+    if body_fit is True and why_not:
+        raise GameReviewError(f"body_fit is true, but {why_not}")
     arm_joints = recipe.get("arm_joints", ARM_JOINTS_DEFAULT)
     if arm_joints not in ARM_JOINTS:
         raise GameReviewError(f"arm_joints must be one of {', '.join(ARM_JOINTS)}")
@@ -879,7 +883,9 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
             reshape, {"midline_x": 0., "head_y": 0., "neck_y": 0.}) if reshape else None,
         "hand_fit": hand_fit,
         "arm_joints": arm_joints,
-        "body_fit": body_fit,
+        "body_fit": body_fit is True or (body_fit == "auto" and not why_not),
+        "body_fit_required": body_fit is True,
+        "body_fit_skipped": why_not if body_fit == "auto" else None,
         "hair_motion": motion,
         "face": face,
         "face_rig": ({**rig, "aliases_missing": (

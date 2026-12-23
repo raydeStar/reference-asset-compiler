@@ -15,12 +15,19 @@ rac body-fit .\work\hero\hero.glb .\work\hero\body-fit
 Open `body-fit.png`: orange is the rig, blue is the body. Then read the flags in `body-fit.json`. Exit code 0 means it
 ran, not that the rig is good.
 
-To correct a new rig, turn it on in the route you already use. Both are off by default.
+New rigs use it by default once GNM is set up (below). Without GNM the route says so and rigs from the joints it
+derived itself.
 
-| Route | Turn on with |
-|---|---|
-| Any engine: `run_rig_candidate.ps1`, GLB input | `-BodyFit` |
-| The game review road | `"body_fit": true` in the recipe |
+| Route | Default | Insist (stop if it cannot run) | Turn off |
+|---|---|---|---|
+| Any engine: `run_rig_candidate.ps1`, FBX or GLB, and `rac run-stage rig` | `-BodyFit auto` | `-BodyFit on` | `-BodyFit off` |
+| The game review road | `"body_fit": "auto"` | `"body_fit": true` | `"body_fit": false` |
+
+A fit that crashes or does not suit the character never stops a default build: the derived joints stand, and
+`rig-route.json` or `game-review.json` says why. The default covers humanoids on the landmark route, not your own
+`-Landmarks` file, Auto-Rig Pro or mascots. `rac run-stage rig` has no switch; it follows the setup.
+
+To repeat a character approved before 2026-12-23, put `"body_fit": false` in the recipe, or the joints will move.
 
 By hand: give `body-fit` the landmark step's file with `--landmarks`, then rig from the
 `humanoid-landmarks-body.json` it writes. The original file is never changed.
@@ -37,7 +44,7 @@ $env:RAC_GNM_ROOT   = "C:\path\to\GNM"
 $env:GNM_CACHE_DIR  = "C:\path\to\cache"
 ```
 
-`scripts\workflow_doctor.ps1` says whether they are set.
+`rac body-fit --check` says whether they are right.
 
 ## What it moves, and what it leaves alone
 

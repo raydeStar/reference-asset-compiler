@@ -416,6 +416,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        if args.command == "body-fit" and args.check:
+            why = body_fit.not_ready()
+            print(why or "ready")
+            return 1 if why else 0
         if args.command == "body-fit":
             print_payload(body_fit.run(args))
             return 0

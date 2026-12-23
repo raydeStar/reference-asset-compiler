@@ -247,7 +247,9 @@ approved image
   weights; the wrapper hash-verifies the studio copy of the runner and never
   auto-retries a crash. `workflows/texture/hunyuan3d21/` holds provenance copies.
 - **Rigging** is either-or per run (`scripts/run_rig_candidate.ps1`): Auto-Rig
-  Pro when your Blender has it, otherwise the free landmark rig.
+  Pro when your Blender has it, otherwise the free landmark rig. With Google's
+  GNM set up, the free rig's joints are checked against a human body fitted
+  inside the mesh and corrected ([docs/BODY_FIT.md](docs/BODY_FIT.md)).
 - **Texture upscaling** is not a separate stage: 512- or 768-square views,
   RealESRGAN enhancement, a 4096 bake, 2048-square export. View resolution is
   not atlas resolution; large furniture still has to pass the texel-density gate.

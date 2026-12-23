@@ -55,6 +55,7 @@ if ((Test-Path -LiteralPath $outputPath) -and @(Get-ChildItem -LiteralPath $outp
 # with the reason, rather than let a landmark write fail inside Blender.
 $deepest = @(
     (Join-Path $outputPath 'candidate\landmarks\overlay-three-quarter.png'),
+    (Join-Path $outputPath 'candidate\body-fit\humanoid-landmarks-body.json'),
     (Join-Path $outputPath 'candidate\source_rigged.blend1'),
     (Join-Path $outputPath 'candidate\deform\deform-left_arm_only-front.png')
 ) | Sort-Object Length -Descending | Select-Object -First 1
@@ -136,6 +137,12 @@ foreach ($overlay in @(Get-ChildItem -LiteralPath (Join-Path $candidateDir 'land
     Copy-Item -LiteralPath $overlay.FullName -Destination (Join-Path $evidenceDir $name)
     $views.Add([ordered]@{ view = ($overlay.BaseName -replace '^overlay-', ''); pass = 'landmarks'; file = $name; sha256 = Get-Sha256 (Join-Path $evidenceDir $name) })
 }
+$bodyFit = (Get-Content -LiteralPath (Join-Path $candidateDir 'rig-route.json') -Raw -Encoding UTF8 | ConvertFrom-Json).body_fit
+if ($bodyFit.picture) {
+    # the overlays above show the joints as derived; this one shows them against the body that corrected them
+    Copy-Item -LiteralPath $bodyFit.picture -Destination (Join-Path $evidenceDir 'landmarks-body-fit.png')
+    $views.Add([ordered]@{ view = 'body-fit'; pass = 'landmarks'; file = 'landmarks-body-fit.png'; sha256 = Get-Sha256 (Join-Path $evidenceDir 'landmarks-body-fit.png') })
+}
 if (@($views | Where-Object { $_.pass -ne 'landmarks' }).Count -eq 0) { Fail 'The deformation suite wrote no pose renders to review.' }
 $sourceSha = Get-Sha256 $inputPath
 $viewsManifest = [ordered]@{
@@ -167,6 +174,7 @@ $receipt = [ordered]@{
     deformation = [ordered]@{ passed = [bool]$deform.ok; warnings = @($deform.warnings); poses = $poses }
     unweighted_bones = $unweighted
     landmarks = [ordered]@{ status = $landmarkReview; notes = $landmarkNotes }
+    body_fit = [ordered]@{ used = [bool]$bodyFit.used; note = $bodyFit.note; flags = @($bodyFit.flags) }
     evidence_directory = $evidenceDir
     evidence_manifest = Join-Path $evidenceDir 'views.json'
     production_grade = $false

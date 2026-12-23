@@ -46,6 +46,8 @@ the bundle. The summary:
   default; IntrinsicAnything is stopped.
 - Humanoid rigging is `scripts/run_rig_candidate.ps1`: Auto-Rig Pro when the
   user's Blender has it, otherwise the free landmark rig in this repository.
+  The landmark rig's joints are checked against a human body by default once GNM
+  is set up ([docs/BODY_FIT.md](docs/BODY_FIT.md)); look at its picture.
 - Blender performs topology/UV preservation, review, rigging, deformation,
   and export.
 - The core compiler normalizes, gates, packages, imports, and verifies existing

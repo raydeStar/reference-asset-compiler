@@ -11154,8 +11154,9 @@ unchanged. No ledger approval changed.
 
 ## 2026-12-23 · Body fit: a rig check from Google's GNM Body
 
-`rac body-fit` ([BODY_FIT.md](BODY_FIT.md)), `-BodyFit` on `run_rig_candidate.ps1` and `body_fit` in the game review recipe;
-off by default in both. Eight people judged and corrected, the fox mascot refused. Posed before/after pictures of the
+`rac body-fit` ([BODY_FIT.md](BODY_FIT.md)), `-BodyFit` on `run_rig_candidate.ps1` and `body_fit` in the game review recipe.
+On the artist's word it is the default in both wherever GNM is set up. The plain rig route also places elbows, wrists and
+shoulders with `measured_shoulder` now, as the game road already did; `-ArmJoints template` repeats an older rig. Eight people judged and corrected, the fox mascot refused. Posed before/after pictures of the
 Raider, innkeeper, Ayric and the male Field Scout are in `work/body-fit-20261223` (`body-fit-before-after.jpg`), with the
 game road's bind on both sides. Everything ran on the CPU.
 

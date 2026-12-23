@@ -39,7 +39,7 @@ reuse an attempt it says which setting differs; build in full then.
 | Skirt kicks up or flares on a climbing wall | The spring skirt does not know the wall | An Aether Coat review with `RAC_COAT_WALL_FLARE` 0 ([V11 coat and speed review](GAME_REVIEW.md#v11-coat-and-speed-review)) |
 | Under layer comes through the outer one | Layers follow different bones | `bind.layer_follow_mm`: 20 is the default; check it is not 0 |
 | Palms face the wrong way on the glider, or the bar misses the fists | The glide was fitted to another body | Leave `unreal.glider_grip` on; check `bar_measured` is true on both sides in `06-unreal/import.json` |
-| Head sinks into the collar looking up, legs bend at mid-thigh, elbow bends in the forearm | The joint is not where a body has it | `body_fit`: true, then look at `02-landmarks/body/body-fit.png` ([BODY_FIT.md](BODY_FIT.md)) |
+| Head sinks into the collar looking up, legs bend at mid-thigh, elbow bends in the forearm | The joint is not where a body has it | Set GNM up so `body_fit` runs, then look at `02-landmarks/body/body-fit.png` ([BODY_FIT.md](BODY_FIT.md)) |
 | Hands miss the wall or ledge | Another body's reach | `unreal.climb_reach`: `"auto"` |
 | Cloth is the wrong colour, trims are right | | `material_look` with `cloth_tint` (below) |
 | The outfit or build is not the drawing's: belt, hem, folds, trims, proportions | The generated model drifted from its concept | Not a recipe setting. `rac match-artwork` on the character GLB, before rigging ([MATCH_ARTWORK.md](MATCH_ARTWORK.md)) |

@@ -22,6 +22,7 @@ the parts that produce new characters.
 | **Hunyuan3D checkouts + weights** | AI geometry and texturing | A separate studio tree named by `RAC_LEGACY_ROOT`: Hunyuan3D-2/2mv for shape and Hunyuan3D-Paint 2.1 for the existing mesh. Exact sizes and layout are in `docs/AI_STAGES_SETUP.md`. |
 | **ComfyUI + wrapper nodes** (optional) | historical geometry graph or future guidance-view generation | Not required by the one-image operator. The preserved graph is `workflows/geometry/comfyui/hy3d_final_cut.json`. |
 | **Auto-Rig Pro** (optional, paid) | better humanoid binding | Not required. `run_rig_candidate.ps1` uses it when present and falls back to the free landmark rig otherwise; see *Rigging with or without Auto-Rig Pro*. |
+| **Google GNM** (optional, free) | joints where a body has them | Not required. The free landmark rig uses it by default once `RAC_GNM_PYTHON` and `RAC_GNM_ROOT` are set; CPU only, 76 MB of weights. See [BODY_FIT.md](BODY_FIT.md). |
 | **Time** | | A clone to a walkable gallery of your own prop: about an hour. A new character from an image: a working day, most of it review. |
 
 Nothing in this repository redistributes model weights, licensed add-ons,
