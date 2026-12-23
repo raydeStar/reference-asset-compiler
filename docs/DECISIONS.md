@@ -4708,3 +4708,20 @@ each one skips before touching the mesh.
 
 The mouth was the outline: the shell hangs across the lips and shows when they part. The trim that `clear_face_ink`
 did for `face_bones` characters now runs for every face rig, measured from the teeth.
+
+## 2026-12-23 · Joints come from a body inside the clothes, not from slices through them
+
+The landmark step puts pelvis, spine and head at Manny's share of the total height, hair included, and takes their
+depth from a slice through the torso. On eight characters that left the head's pivot up to 16 cm too far forward (in the
+face), the innkeeper's hips 12 cm low under his apron, and one of Ayric's elbows 17 cm down his gauntlet. `rac body-fit`
+fits Google's GNM Body to the mesh and corrects them.
+
+What failed first: one starting pose, which put Ennix's arms in his coat (now seven arm angles, the
+rig's own and each side mirrored, scored by arm surface left without a body); trusting the mesh's own normals, which are inside out on 43% of the ninja (now turned to the open air);
+judging hands and fingers, which slide along the arm; giving the neck Manny's forward lean; moving the pelvis without
+the hips, which put Ennix's hip joints above it.
+
+The same test found the game road's bind failing in silence. The Field Scout is one surface, and Blender's hole filler
+skipped his open neck, a clean ring, without saying so (cut out on its own, the same ring is filled). The
+voxel stand-in lost 90% of him, the report said so, and the build went on with no weights on his arms, legs or spine. Skipped holes are now closed with a fan, only when most of the body went missing, so
+builds that worked repeat exactly. A rig whose limbs move nothing is refused.

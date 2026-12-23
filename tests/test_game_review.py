@@ -123,6 +123,7 @@ def test_material_kinds(tmp_path):
     ({"bind": {"hole_cap_ratio": 2}}, "bind.hole_cap_ratio"),
     ({"bind": {"method": "rig", "hole_cap_ratio": 0.5}}, "use method voxel_heat"),
     ({"arm_joints": "guessed"}, "arm_joints must be one of"),
+    ({"body_fit": "yes"}, "body_fit must be true, false or auto"),
     ({"unreal": {"glider_grip": "yes"}}, "glider_grip must be true or false"),
     ({"unreal": {"glider_reference": {"hands": "/Game/X"}}}, "glider_reference takes"),
     ({"unreal": {"glider_reference": {"flight_offset": [1, 2, 3]}}}, "flight_offset must be"),
@@ -252,6 +253,34 @@ def test_climb_reach_is_runtime_only(tmp_path):
     one = gr.resolve(recipe(tmp_path, unreal={"climb_reach": {"hang_distance": 78}}), tmp_path / "c", ROOT)
     assert one["unreal"]["climb_reach"] == {"hang_distance": 78.0}  # the settings left out keep the hero's
     assert gr.same_rig_inputs(fitted, job) == []                    # set on the component in game, no rebuild
+
+
+def gnm(monkeypatch, tmp_path):
+    root = tmp_path / "GNM"
+    (root / "gnm/shape").mkdir(parents=True)
+    (root / "gnm/shape/README_BODY.md").write_text("body", encoding="utf-8")
+    python = tmp_path / "python.exe"
+    python.write_text("", encoding="utf-8")
+    monkeypatch.setenv("RAC_GNM_PYTHON", str(python))
+    monkeypatch.setenv("RAC_GNM_ROOT", str(root))
+
+
+def test_the_body_fit_runs_by_default_where_gnm_is_set_up(tmp_path, monkeypatch):
+    monkeypatch.delenv("RAC_GNM_PYTHON", raising=False)
+    monkeypatch.delenv("RAC_GNM_ROOT", raising=False)
+    without = gr.resolve(recipe(tmp_path), tmp_path / "a", ROOT)
+    assert without["body_fit"] is False and "RAC_GNM_PYTHON" in without["body_fit_skipped"]      # and it says so
+    with pytest.raises(gr.GameReviewError, match="body_fit is true, but RAC_GNM_PYTHON"):
+        gr.resolve(recipe(tmp_path, body_fit=True), tmp_path / "b", ROOT)
+    gnm(monkeypatch, tmp_path)
+    fitted = gr.resolve(recipe(tmp_path), tmp_path / "c", ROOT)
+    assert fitted["body_fit"] is True and fitted["body_fit_required"] is False
+    assert gr.resolve(recipe(tmp_path, body_fit=True), tmp_path / "d", ROOT)["body_fit_required"] is True
+    turned_off = gr.resolve(recipe(tmp_path, body_fit=False), tmp_path / "e", ROOT)
+    assert turned_off["body_fit"] is False and turned_off["body_fit_skipped"] is None
+    assert gr.same_rig_inputs(fitted, turned_off) == ["body_fit"]                                # the joints move
+    before_the_setting = {key: value for key, value in turned_off.items() if not key.startswith("body_fit")}
+    assert gr.same_rig_inputs(turned_off, before_the_setting) == []
 
 
 def test_measured_arm_joints_need_a_fresh_rig(tmp_path):

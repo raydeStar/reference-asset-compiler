@@ -220,12 +220,12 @@ function Fresh([string] $dir) {
     }
 }
 # landmarks: a first landmark-backbone run derives the humanoid landmarks from the production mesh
-Step 'landmarks' { Fresh (Join-Path $out 'rig-landmarks'); & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'scripts\run_rig_candidate.ps1') `
+Step 'landmarks' { Fresh (Join-Path $out 'rig-landmarks'); & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'scripts\run_rig_candidate.ps1') -BodyFit off -ArmJoints template `
     -InputMesh $prod -Profile ue5_manny -ProfileFile $profileFile -Backbone landmark `
     -OutputDirectory (Join-Path $out 'rig-landmarks') -Blender $Blender }
 Step 'fingers' { BF @('--python', (Join-Path $repo 'scripts\blender\measure_finger_landmarks.py'), '--', $prod,
     (Join-Path $out 'rig-landmarks\landmarks\humanoid-landmarks.json'), $fingers) }
-Step 'rig' { Fresh $rigDir; & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'scripts\run_rig_candidate.ps1') `
+Step 'rig' { Fresh $rigDir; & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'scripts\run_rig_candidate.ps1') -BodyFit off -ArmJoints template `
     -InputMesh $prod -Profile ue5_manny -ProfileFile $profileFile -Backbone landmark -Landmarks $fingers `
     -OutputDirectory $rigDir -Blender $Blender }
 Step 'skin' { B @((Join-Path $rigDir 'raider_hero_rigged.blend'), '--python', (Join-Path $repo 'scripts\blender\skin_from_makehuman.py'), '--',

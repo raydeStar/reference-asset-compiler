@@ -101,6 +101,10 @@ def collect(profile="all", legacy_root=None, comfy_root=None, blender=None,
     model = os.environ.get("RAC_FACE_LANDMARKER")
     add("face_live.model", model and Path(model).is_file(), (),
         model or "Set RAC_FACE_LANDMARKER to MediaPipe's face_landmarker.task (docs/FACE_RIG.md)")
+    gnm_python, gnm_root = os.environ.get("RAC_GNM_PYTHON"), os.environ.get("RAC_GNM_ROOT")
+    add("body_fit.gnm", bool(gnm_python and gnm_root and Path(gnm_python).is_file()
+                             and (Path(gnm_root) / "gnm/shape/README_BODY.md").is_file()), (),
+        gnm_root or "Rigs use it by default once RAC_GNM_PYTHON and RAC_GNM_ROOT are set (docs/BODY_FIT.md)")
     add("nvidia-smi", shutil.which("nvidia-smi"), ("geometry", "texture"),
         "Required by inference launch guards; GPU ownership is checked at launch")
     for identifier, script, prefix in (

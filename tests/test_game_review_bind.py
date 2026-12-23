@@ -518,3 +518,93 @@ def test_the_sleeve_hold_runs_last_and_leaves_sleeves_hands_and_legs_alone(rigge
         assert after[part]['lowerarm_mean'] == pytest.approx(before[part]['lowerarm_mean'], abs=0.02)
     assert after['Hand skin']['hand_mean'] == pytest.approx(before['Hand skin']['hand_mean'], abs=0.01)
     assert after['Body skin']['thigh_max'] == pytest.approx(before['Body skin']['thigh_max'], abs=0.01)
+
+
+PILLAR = r'''
+import bpy, bmesh, sys
+from mathutils import Vector
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bm = bmesh.new()
+bmesh.ops.create_cube(bm, size=1.0)
+bmesh.ops.subdivide_edges(bm, edges=list(bm.edges), cuts=9, use_grid_fill=True)
+for v in bm.verts:
+    v.co = Vector((v.co.x * 0.3, v.co.y * 0.3, (v.co.z + 0.5) * 1.6))
+mesh = bpy.data.meshes.new('body')
+bm.to_mesh(mesh)
+body = bpy.data.objects.new('body', mesh)
+bpy.context.scene.collection.objects.link(body)
+arm = bpy.data.armatures.new('rig')
+rig = bpy.data.objects.new('rig', arm)
+bpy.context.scene.collection.objects.link(rig)
+bpy.context.view_layer.objects.active = rig
+bpy.ops.object.mode_set(mode='EDIT')
+for name, a, b in (('pelvis', 0.8, 1.1), ('head', 1.1, 1.5), ('thigh_l', 0.75, 0.4), ('calf_l', 0.4, 0.1)):
+    bone = arm.edit_bones.new(name)
+    bone.head, bone.tail = (0, 0, a), (0, 0, b)
+if sys.argv[-1] == 'dead':                         # a limb far outside the mesh moves none of it
+    bone = arm.edit_bones.new('upperarm_l')
+    bone.head, bone.tail = (3, 0, 1.2), (3.3, 0, 1.2)
+bpy.ops.object.mode_set(mode='OBJECT')
+body.parent = rig
+body.modifiers.new('Armature', 'ARMATURE').object = rig
+bpy.ops.wm.save_as_mainfile(filepath=sys.argv[-2])
+'''
+
+
+def pillar(folder, kind):
+    (folder / 'pillar.py').write_text(PILLAR, encoding='utf-8')
+    subprocess.run([BLENDER, '--background', '--factory-startup', '--python-exit-code', '1', '--python',
+                    str(folder / 'pillar.py'), '--', str(folder / 'rigged.blend'), kind], check=True, capture_output=True)
+    (folder / 'job.json').write_text(json.dumps({'repo_root': str(ROOT), 'skin_materials': [], 'rigid_head_materials': [],
+                                                    'bind': {'voxel_m': 0.01}}), encoding='utf-8')
+    done = subprocess.run([BLENDER, '--background', '--python-exit-code', '1', str(folder / 'rigged.blend'), '--python',
+                           str(ROOT / 'scripts/blender/game_review_bind.py'), '--', str(folder / 'job.json'),
+                           str(folder / 'bound.blend')], capture_output=True, text=True, errors='replace')
+    return done, json.loads((folder / 'bound.blend.json').read_text(encoding='utf-8'))
+
+
+def test_a_figure_whose_limbs_all_move_something_passes(tmp_path):
+    done, report = pillar(tmp_path, 'alive')
+    assert done.returncode == 0, done.stdout[-2000:]
+    assert report['deform_bones_without_vertices'] == [] and 'missed_closed' not in report['proxy_holes']
+
+
+def test_a_limb_that_moves_nothing_is_refused(tmp_path):
+    done, _ = pillar(tmp_path, 'dead')
+    assert done.returncode != 0 and 'upperarm_l' in done.stdout + done.stderr
+
+
+CLOSE = r'''
+import ast, math, sys
+import bmesh
+from mathutils import Vector
+path = sys.argv[-1]
+tree = ast.parse(open(path, encoding='utf-8').read())
+exec(compile(ast.Module([n for n in tree.body if getattr(n, 'name', '') == 'close_missed_holes'], []), path, 'exec'))
+bm = bmesh.new()
+n = 124
+low, high = ([bm.verts.new((r * math.cos(2 * math.pi * k / n), r * math.sin(2 * math.pi * k / n), z)) for k in range(n)]
+             for r, z in ((0.3, 0.0), (0.1, 1.0)))
+for k in range(n):
+    bm.faces.new((low[k], low[(k + 1) % n], high[(k + 1) % n], high[k]))
+owner = {e: 'body' for e in bm.edges}
+area = {'body': sum(f.calc_area() for f in bm.faces)}
+hem = {e for e in bm.edges if e.is_boundary and e.verts[0].co.z == 0}
+assert close_missed_holes(bm, hem, owner, area, 0.5) == 1                    # the neck, not the hem kept open
+assert {e for e in bm.edges if e.is_boundary} == hem
+assert close_missed_holes(bm, set(), owner, area, 0.01) == 0                 # too wide for a hole: an outline
+assert close_missed_holes(bm, set(), owner, area, 0.5) == 1
+bm.normal_update()
+assert all(e.is_contiguous for e in bm.edges)                                # one closed skin, wound one way
+print('CLOSED')
+'''
+
+
+def test_a_hole_the_filler_skips_is_closed(tmp_path):
+    """The Field Scout, 2026-12-23: Blender's hole filler skipped his open neck (124 edges), the remesh lost him and no
+    limb had weights. What makes it skip that ring is not known, so the function that closes it is tested by itself."""
+    (tmp_path / 'close.py').write_text(CLOSE, encoding='utf-8')
+    done = subprocess.run([BLENDER, '--background', '--factory-startup', '--python-exit-code', '1', '--python',
+                           str(tmp_path / 'close.py'), '--', str(ROOT / 'scripts/blender/game_review_bind.py')],
+                          capture_output=True, text=True, errors='replace')
+    assert 'CLOSED' in done.stdout, done.stdout[-2000:] + done.stderr[-2000:]

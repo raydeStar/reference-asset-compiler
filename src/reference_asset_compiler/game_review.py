@@ -576,7 +576,7 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
     if recipe.get("schema") != RECIPE_SCHEMA:
         raise GameReviewError(f"recipe schema must be {RECIPE_SCHEMA}")
     known = {"schema", "name", "version", "source", "source_sha256", "skin_materials", "hair_materials", "bind",
-             "hand_fit", "arm_joints", "hair_motion", "face", "teeth_look", "closed_lids", "mouth",
+             "hand_fit", "arm_joints", "body_fit", "hair_motion", "face", "teeth_look", "closed_lids", "mouth",
              "rigid_head_materials", "bake_morphs", "head_weights", "scatter_mask_m", "skin_look", "hair_look",
              "looks", "height_cm", "manny_refpose", "unreal", "character_tier", "coat", "reshape", "notes",
              "face_bones", "vertex_skin_materials", "portrait_fit", "clear_face_ink",
@@ -790,6 +790,13 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
     hand_fit = recipe.get("hand_fit", True)
     if not isinstance(hand_fit, bool):
         raise GameReviewError("hand_fit must be true or false")
+    body_fit = recipe.get("body_fit", "auto")
+    if body_fit != "auto" and not isinstance(body_fit, bool):
+        raise GameReviewError("body_fit must be true, false or auto")
+    from .body_fit import not_ready        # here: Blender's own Python reads this module without scipy or Pillow
+    why_not = not_ready()
+    if body_fit is True and why_not:
+        raise GameReviewError(f"body_fit is true, but {why_not}")
     arm_joints = recipe.get("arm_joints", ARM_JOINTS_DEFAULT)
     if arm_joints not in ARM_JOINTS:
         raise GameReviewError(f"arm_joints must be one of {', '.join(ARM_JOINTS)}")
@@ -876,6 +883,9 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
             reshape, {"midline_x": 0., "head_y": 0., "neck_y": 0.}) if reshape else None,
         "hand_fit": hand_fit,
         "arm_joints": arm_joints,
+        "body_fit": body_fit is True or (body_fit == "auto" and not why_not),
+        "body_fit_required": body_fit is True,
+        "body_fit_skipped": why_not if body_fit == "auto" else None,
         "hair_motion": motion,
         "face": face,
         "face_rig": ({**rig, "aliases_missing": (
@@ -961,6 +971,8 @@ def same_rig_inputs(job: dict[str, Any], earlier: dict[str, Any]) -> list[str]:
     # a job from before the setting existed was rigged with the template elbow and wrist
     if job.get("arm_joints", ARM_JOINTS[0]) != earlier.get("arm_joints", ARM_JOINTS[0]):
         differs.append("arm_joints")
+    if job.get("body_fit", False) != earlier.get("body_fit", False):
+        differs.append("body_fit")
     # a finish from before the setting still has the ink across the mouth
     if job.get("clear_mouth_ink", False) != earlier.get("clear_mouth_ink", False):
         differs.append("clear_mouth_ink")

@@ -11,6 +11,8 @@
     02a-landmarks derive_humanoid_landmarks.py  the joints from the mesh; recipe arm_joints measured finds the elbow
                                              and wrist on the arm instead of placing them by template, and
                                              measured_shoulder the shoulder joint as well
+    02a-body    rac body-fit                 the joints checked against a human body fitted inside the mesh, and
+                                             corrected, when GNM is set up here (docs/BODY_FIT.md; recipe body_fit)
     02a-hands   fit_hand_landmarks.py        finger joints fitted to the hands of the mesh before rigging
                                              (recipe hand_fit false keeps Manny's template hand)
     02b-bind    game_review_bind.py          heat weights on a watertight voxel stand-in, copied to the real mesh
@@ -146,13 +148,35 @@ if ($ReuseFrom) {
 
     $rigLandmarks = @()
     $armJoints = if ($job.PSObject.Properties['arm_joints']) { [string]$job.arm_joints } else { 'template' }
-    if ($job.hand_fit -or $armJoints -ne 'template') {
+    $bodyFit = $job.PSObject.Properties['body_fit'] -and $job.body_fit
+    if ($job.hand_fit -or $bodyFit -or $armJoints -ne 'template') {
         $landDir = $paths.landmarks
         Invoke-Blender '02a-landmarks' @('--python', (Join-Path $repoRoot 'scripts\blender\derive_humanoid_landmarks.py'), '--',
             $paths.single, $landDir, '--profile', (Join-Path $repoRoot 'profiles\skeletons\ue5_manny.json'), '--arm-joints', $armJoints)
         $landmarksFile = Join-Path $landDir 'humanoid-landmarks.json'
         $derived = Read-Json $landmarksFile
         if ($derived.PSObject.Properties['arm_joints']) { $receipt.arm_joints = $derived.arm_joints; Save-Receipt }
+        if ($bodyFit) {
+            # before the hands, which are fitted from the wrist
+            $bodyDir = Join-Path $landDir 'body'
+            try {
+                Invoke-Logged -Step '02a-body' -Exe $python -Arguments @('-m', 'reference_asset_compiler.cli', 'body-fit',
+                    $paths.single, $bodyDir, '--landmarks', $landmarksFile)
+                $checked = Read-Json (Join-Path $bodyDir 'body-fit.json')
+                $receipt.body_fit = [ordered]@{ usable = $checked.usable; flags = $checked.flags; picture = (Join-Path $bodyDir 'body-fit.png') }
+                if ($checked.usable) { $landmarksFile = $checked.landmarks.corrected }
+                foreach ($flag in $checked.flags) { Write-Host "  LOOK AT $(Join-Path $bodyDir 'body-fit.png'): $flag" -ForegroundColor Yellow }
+            } catch {
+                if ($job.body_fit_required) { throw }
+                $receipt.body_fit = [ordered]@{ usable = $false; failed = $_.Exception.Message }
+                Write-Host '  the body fit failed; the derived joints are used unchecked (recipe body_fit true would stop here)' -ForegroundColor Yellow
+            }
+            Save-Receipt
+        } elseif ($job.PSObject.Properties['body_fit_skipped'] -and $job.body_fit_skipped) {
+            $receipt.body_fit = [ordered]@{ usable = $false; skipped = $job.body_fit_skipped }
+            Save-Receipt
+            Write-Host "  body fit not run: $($job.body_fit_skipped)" -ForegroundColor Yellow
+        }
         if ($job.hand_fit) {
             $fittedLandmarks = Join-Path $landDir 'humanoid-landmarks-hands.json'
             Invoke-Blender '02a-hands' @('--python', (Join-Path $repoRoot 'scripts\blender\fit_hand_landmarks.py'), '--',
@@ -170,7 +194,7 @@ if ($ReuseFrom) {
     $started = Get-Date
     try {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'run_rig_candidate.ps1') `
-            -InputMesh $paths.single -OutputDirectory $rigDir -Profile ue5_manny -Backbone landmark -Blender $blenderPath `
+            -InputMesh $paths.single -OutputDirectory $rigDir -Profile ue5_manny -Backbone landmark -BodyFit off -ArmJoints $armJoints -Blender $blenderPath `
             -CompilerPython $python @rigLandmarks @rigTier *> (Join-Path $out 'logs\02-rig.log')
         $rigCode = $LASTEXITCODE
     } finally { $ErrorActionPreference = $previous }

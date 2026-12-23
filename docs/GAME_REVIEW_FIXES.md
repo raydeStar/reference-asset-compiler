@@ -25,9 +25,10 @@ reuse an attempt it says which setting differs; build in full then.
 
 ## Faults the road finds by itself
 
-| Step `04c-surface-check` says | On screen | Do |
+| The road says | On screen | Do |
 |---|---|---|
 | `holes` | Dark flecks or gaps in cloth, in the game and not in Blender | Add the named material to `two_sided_materials`. Do not delete what shows through. |
+| `These limbs moved no part of the mesh` (step `02b-bind` stops) | Nothing is built | The source mesh has holes the step could not close. Close them there; last resort `bind.method`: `rig`. |
 | `mouth_ink` | Black spikes instead of teeth when the character talks | Remove `"clear_face_ink": false`, or rebuild without `-ReuseFrom`. |
 
 ## Faults to look for
@@ -38,6 +39,7 @@ reuse an attempt it says which setting differs; build in full then.
 | Skirt kicks up or flares on a climbing wall | The spring skirt does not know the wall | An Aether Coat review with `RAC_COAT_WALL_FLARE` 0 ([V11 coat and speed review](GAME_REVIEW.md#v11-coat-and-speed-review)) |
 | Under layer comes through the outer one | Layers follow different bones | `bind.layer_follow_mm`: 20 is the default; check it is not 0 |
 | Palms face the wrong way on the glider, or the bar misses the fists | The glide was fitted to another body | Leave `unreal.glider_grip` on; check `bar_measured` is true on both sides in `06-unreal/import.json` |
+| Head sinks into the collar looking up, legs bend at mid-thigh, elbow bends in the forearm | The joint is not where a body has it | Set GNM up so `body_fit` runs, then look at `02-landmarks/body/body-fit.png` ([BODY_FIT.md](BODY_FIT.md)) |
 | Hands miss the wall or ledge | Another body's reach | `unreal.climb_reach`: `"auto"` |
 | Cloth is the wrong colour, trims are right | | `material_look` with `cloth_tint` (below) |
 | The outfit or build is not the drawing's: belt, hem, folds, trims, proportions | The generated model drifted from its concept | Not a recipe setting. `rac match-artwork` on the character GLB, before rigging ([MATCH_ARTWORK.md](MATCH_ARTWORK.md)) |

@@ -22,6 +22,7 @@ from pathlib import Path
 import bmesh
 import bpy
 import numpy as np
+from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 args = sys.argv[sys.argv.index('--') + 1:]
@@ -90,91 +91,138 @@ proxy.modifiers.clear()
 proxy.vertex_groups.clear()
 if proxy.data.shape_keys:
     proxy.shape_key_clear()
-mats = [m.name for m in proxy.data.materials]
+mats = [m.name if m else '(empty slot)' for m in proxy.data.materials] or ['(no material)']
 rigid = {i for i, name in enumerate(mats) if material_kind(name, job) == 'rigid'}
-bm = bmesh.new()
-bm.from_mesh(proxy.data)
-doomed = [f for f in bm.faces if f.material_index in rigid]
-dropped = len(doomed)
-bmesh.ops.delete(bm, geom=doomed, context='FACES')
-bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
-# Close the holes first. The remesh keeps only what a surface encloses, and an open piece encloses nothing: Ennix's
-# hand-and-forearm skin is one tube, split at its UV seams and open at the elbow inside his rolled cuff, so the remesh
-# lost the forearm and left the hand a loose piece that the outer-surface step below threw away. The skin then copied
-# the weights of whatever lay nearest, the coat sleeve and skirt: half the upper arm's all down the forearm, the wrist
-# on the thumb tip and none on the hand bone, and every bent elbow squeezed the forearm into a string (2026-12-19).
-# Seams are welded, then each open loop is capped where it is a hole (its cap at most hole_cap_ratio of its piece's
-# area: the open end of a limb, a sleeve or a neck) and not a piece's outline (a patch, a cape), whose cap would
-# span the body.
-bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-4)       # an export splits the mesh at its UV seams
-cap_ratio = settings.get('hole_cap_ratio', 0.5)
-piece_of, piece_area = {}, {}
-for first in bm.faces:
-    if first in piece_of:
-        continue
-    piece_of[first], stack, area = first, [first], 0.0
-    while stack:
-        f = stack.pop()
-        area += f.calc_area()
-        for e in f.edges:
-            for g in e.link_faces:
-                if g not in piece_of:
-                    piece_of[g] = first
-                    stack.append(g)
-    piece_area[first] = area
-open_edges = [e for e in bm.edges if e.is_boundary]
-owner = {e: piece_of[e.link_faces[0]] for e in open_edges}
-caps = bmesh.ops.holes_fill(bm, edges=open_edges, sides=0)['faces'] if cap_ratio > 0 else []
-outlines = [f for f in caps if f.calc_area() > cap_ratio * piece_area[next(owner[e] for e in f.edges if e in owner)]]
-bmesh.ops.delete(bm, geom=outlines, context='FACES_ONLY')
-holes = {'open_edges': len(open_edges), 'capped': len(caps) - len(outlines), 'outlines_left_open': len(outlines)}
-bm.to_mesh(proxy.data)
-bm.free()
-bpy.ops.object.select_all(action='DESELECT')
-bpy.context.view_layer.objects.active = proxy
-proxy.select_set(True)
-remesh = proxy.modifiers.new('Remesh', 'REMESH')
-remesh.mode = 'VOXEL'
-remesh.voxel_size = settings['voxel_m']
-remesh.adaptivity = 0.0
-bpy.ops.object.modifier_apply(modifier=remesh.name)
-faces_after_remesh = len(proxy.data.polygons)      # no decimation: its slivers make the heat solve singular
-# Keep the outer surface only. The remesh of an outfit over a body also closes hollow pockets between the layers;
-# their walls see no bone, which leaves the heat equations without a solution for every bone at once.
-bm = bmesh.new()
-bm.from_mesh(proxy.data)
-bm.verts.ensure_lookup_table()
-seen, parts = set(), []
-for start in bm.verts:
-    if start.index in seen:
-        continue
-    stack, part = [start], []
-    seen.add(start.index)
-    while stack:
-        v = stack.pop()
-        part.append(v)
-        for e in v.link_edges:
-            w = e.other_vert(v)
-            if w.index not in seen:
-                seen.add(w.index)
-                stack.append(w)
-    parts.append(part)
-parts.sort(key=len, reverse=True)
-inner = [v for part in parts[1:] for v in part]
-bmesh.ops.delete(bm, geom=inner, context='VERTS')
-bm.to_mesh(proxy.data)
-bm.free()
-components = {'kept_vertices': len(parts[0]), 'dropped_parts': len(parts) - 1, 'dropped_vertices': len(inner)}
+def close_missed_holes(bm, kept_open, owner, piece_area, cap_ratio):
+    """Close the openings Blender's own filler skipped, each with a fan to its middle; the same size limit as a cap. One
+    left open empties the whole body: the Field Scout is a single surface, the filler closed two holes and skipped his
+    open neck, a clean ring of 124 edges, without a word, and the remesh kept a tenth of him (2026-12-23)."""
+    rim = {e for e in bm.edges if e.is_boundary and e not in kept_open}
+    closed = 0
+    while rim:
+        first = rim.pop()
+        loop, stack = [first], [first]
+        while stack:
+            for v in stack.pop().verts:
+                for e in v.link_edges:
+                    if e in rim:
+                        rim.discard(e)
+                        loop.append(e)
+                        stack.append(e)
+        points = {v for e in loop for v in e.verts}
+        middle = sum((v.co for v in points), Vector()) / len(points)
+        area = sum((e.verts[0].co - middle).cross(e.verts[1].co - middle).length / 2 for e in loop)
+        if area > cap_ratio * piece_area.get(owner.get(first), 0.0):
+            continue
+        centre = bm.verts.new(middle)
+        for e in loop:
+            a, b = e.link_loops[0].vert, e.link_loops[0].link_loop_next.vert
+            bm.faces.new((b, a, centre))
+        closed += 1
+    return closed
+
+
+def build_stand_in(fan_caps):
+    """One closed surface round body and outfit, in place of the proxy's mesh."""
+    bm = bmesh.new()
+    bm.from_mesh(proxy.data)
+    doomed = [f for f in bm.faces if f.material_index in rigid]
+    dropped = len(doomed)
+    bmesh.ops.delete(bm, geom=doomed, context='FACES')
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
+    # Close the holes first. The remesh keeps only what a surface encloses, and an open piece encloses nothing: Ennix's
+    # hand-and-forearm skin is one tube, split at its UV seams and open at the elbow inside his rolled cuff, so the remesh
+    # lost the forearm and left the hand a loose piece that the outer-surface step below threw away. The skin then copied
+    # the weights of whatever lay nearest, the coat sleeve and skirt: half the upper arm's all down the forearm, the wrist
+    # on the thumb tip and none on the hand bone, and every bent elbow squeezed the forearm into a string (2026-12-19).
+    # Seams are welded, then each open loop is capped where it is a hole (its cap at most hole_cap_ratio of its piece's
+    # area: the open end of a limb, a sleeve or a neck) and not a piece's outline (a patch, a cape), whose cap would
+    # span the body.
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-4)       # an export splits the mesh at its UV seams
+    cap_ratio = settings.get('hole_cap_ratio', 0.5)
+    piece_of, piece_area = {}, {}
+    for first in bm.faces:
+        if first in piece_of:
+            continue
+        piece_of[first], stack, area = first, [first], 0.0
+        while stack:
+            f = stack.pop()
+            area += f.calc_area()
+            for e in f.edges:
+                for g in e.link_faces:
+                    if g not in piece_of:
+                        piece_of[g] = first
+                        stack.append(g)
+        piece_area[first] = area
+    open_edges = [e for e in bm.edges if e.is_boundary]
+    owner = {e: piece_of[e.link_faces[0]] for e in open_edges}
+    caps = bmesh.ops.holes_fill(bm, edges=open_edges, sides=0)['faces'] if cap_ratio > 0 else []
+    outlines = [f for f in caps if f.calc_area() > cap_ratio * piece_area[next(owner[e] for e in f.edges if e in owner)]]
+    kept_open = {e for f in outlines for e in f.edges}
+    bmesh.ops.delete(bm, geom=outlines, context='FACES_ONLY')
+    fans = 0
+    if fan_caps:
+        fans = close_missed_holes(bm, kept_open, owner, piece_area, cap_ratio)
+    holes = {'open_edges': len(open_edges), 'capped': len(caps) - len(outlines), 'outlines_left_open': len(outlines)}
+    if fan_caps:
+        holes['missed_closed'] = fans
+    bm.to_mesh(proxy.data)
+    bm.free()
+    bpy.ops.object.select_all(action='DESELECT')
+    bpy.context.view_layer.objects.active = proxy
+    proxy.select_set(True)
+    remesh = proxy.modifiers.new('Remesh', 'REMESH')
+    remesh.mode = 'VOXEL'
+    remesh.voxel_size = settings['voxel_m']
+    remesh.adaptivity = 0.0
+    bpy.ops.object.modifier_apply(modifier=remesh.name)
+    faces_after_remesh = len(proxy.data.polygons)      # no decimation: its slivers make the heat solve singular
+    # Keep the outer surface only. The remesh of an outfit over a body also closes hollow pockets between the layers;
+    # their walls see no bone, which leaves the heat equations without a solution for every bone at once.
+    bm = bmesh.new()
+    bm.from_mesh(proxy.data)
+    bm.verts.ensure_lookup_table()
+    seen, parts = set(), []
+    for start in bm.verts:
+        if start.index in seen:
+            continue
+        stack, part = [start], []
+        seen.add(start.index)
+        while stack:
+            v = stack.pop()
+            part.append(v)
+            for e in v.link_edges:
+                w = e.other_vert(v)
+                if w.index not in seen:
+                    seen.add(w.index)
+                    stack.append(w)
+        parts.append(part)
+    parts.sort(key=len, reverse=True)
+    inner = [v for part in parts[1:] for v in part]
+    bmesh.ops.delete(bm, geom=inner, context='VERTS')
+    bm.to_mesh(proxy.data)
+    bm.free()
+    components = {'kept_vertices': len(parts[0]), 'dropped_parts': len(parts) - 1, 'dropped_vertices': len(inner)}
+    return dropped, holes, faces_after_remesh, components
+
+
+raw_mesh = proxy.data.copy()
+dropped, holes, faces_after_remesh, components = build_stand_in(False)
 # the stand-in's surface, the outside of body and outfit, kept for the passes below (the stand-in shares the body's
 # local space: same matrix, and the remesh works in local coordinates)
-envelope = BVHTree.FromPolygons([v.co.copy() for v in proxy.data.vertices],
+def surface_of_stand_in():
+    return BVHTree.FromPolygons([v.co.copy() for v in proxy.data.vertices],
                                 [tuple(f.vertices) for f in proxy.data.polygons])
+
+
+envelope = surface_of_stand_in()
 
 
 def stand_in_gaps():
     """Materials with over a quarter of their vertices more than two voxels from the stand-in, and that share. A piece
     the stand-in lost copies the weights of whatever lies nearest; the heat coverage below cannot see it, since it
-    measures the stand-in against itself (Ennix's hand skin: 90% of it, median 8.9 cm away, at 100% coverage)."""
+    measures the stand-in against itself (Ennix's hand skin: 90% of it, median 8.9 cm away, at 100% coverage).
+    Second, the share of all the vertices."""
     unit = body.matrix_world.to_scale().x or 1.0
     of = {}
     for f in body.data.polygons:
@@ -188,10 +236,21 @@ def stand_in_gaps():
         count[m] = count.get(m, 0) + 1
         if envelope.find_nearest(v.co, limit)[0] is None:
             far[m] = far.get(m, 0) + 1
-    return {mats[m]: round(n / count[m], 3) for m, n in sorted(far.items()) if n / count[m] > 0.25}
+    return ({mats[m]: round(n / count[m], 3) for m, n in sorted(far.items()) if n / count[m] > 0.25},
+            sum(far.values()) / max(1, sum(count.values())))
 
 
-gaps = stand_in_gaps()
+gaps, lost = stand_in_gaps()
+if lost > 0.5 and holes['open_edges'] and settings.get('hole_cap_ratio', 0.5) > 0:
+    # Only a build that lost most of the body is tried again, so the accepted ones repeat exactly: Remora's stand-in
+    # has always missed her neck, and the finish weights that by itself.
+    first_try = (proxy.data, dropped, holes, faces_after_remesh, components, envelope, gaps, lost)
+    proxy.data = raw_mesh
+    dropped, holes, faces_after_remesh, components = build_stand_in(True)
+    envelope = surface_of_stand_in()
+    gaps, lost = stand_in_gaps()
+    if lost >= first_try[-1]:
+        proxy.data, dropped, holes, faces_after_remesh, components, envelope, gaps, lost = first_try
 
 # heat weights on the stand-in, solved at 10x as Remora's accepted run was (weights do not depend on scale; the
 # scale alone did not cure the 0% failure, dropping the inner pockets above did)
@@ -1079,3 +1138,9 @@ out.parent.mkdir(parents=True, exist_ok=True)
 bpy.ops.wm.save_as_mainfile(filepath=str(out.resolve()))
 Path(str(out) + '.json').write_text(json.dumps(report, indent=1), encoding='utf-8')
 print('GAME_REVIEW_BIND', json.dumps(report))
+dead = sorted(b for b in deform if re.fullmatch(r'(upperarm|lowerarm|thigh|calf|foot)_[lr]', b)
+              and not any(n for name, n in per_bone.items()
+                          if name == b or re.fullmatch(b[:-2] + r'_twist_\d+' + b[-2:], name)))
+if dead:
+    raise SystemExit(f"These limbs moved no part of the mesh: {', '.join(dead)}. The stand-in lost {lost:.0%} of the body "
+                     f"(holes: {holes}). Close the holes in the source mesh, or set bind.method to rig in the recipe.")
