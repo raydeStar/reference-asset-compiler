@@ -42,6 +42,30 @@ To make a light GLB from a rigged `.blend` (the source is only read):
 blender -b character_game.blend --python scripts/blender/body_live_export.py -- character-live.glb
 ```
 
+### Finish the neck and the expressions
+
+A character that looks right standing still can show faults once somebody moves it. One command looks for them:
+
+```powershell
+rac live-finish character-live.glb --out character-finished.glb
+```
+
+It writes a new file and never changes the one you give it. Nothing has to be named: the face is the part with the most
+face shapes, the neck is the skin joined to it under the chin. Each neck fault is measured first, and a sound neck is
+left exactly as it was, because spreading a good neck evenly makes it worse.
+
+| It looks at | Fixed when | What it does |
+|---|---|---|
+| The join between head and chest | it bends over twice as much as the neck beside it (`join_reshaped`) | runs the surface smoothly across |
+| How the neck follows the head | it changes over 15% per centimetre (`bend_spread`) | spreads the bend over every neck bone |
+| Skin colour from jaw to chest | it changes over 15% per centimetre (`tone_evened`) | evens it out, keeps the brushwork |
+| Lips | they part in a shape that should keep them closed (`lips_parted_mm`, before and after) | closes them; rounds the open mouth |
+| Eyeballs | they poke through a lid by up to 2 mm (`eyes`) | tucks them behind it; an eye built further out is left alone |
+
+Add `--painted` for a face with shading painted in: it softens smudges at the mouth corners, chin and lids that turn
+grey when they move. `--no-neck`, `--no-face`, `--no-tone` and `--eyes tuck` or `keep` switch parts off or force them.
+The character must stand in metres and face +z. Look at the result looking down, turned and smiling before keeping it.
+
 ## What it does with the camera
 
 | In the picture | Mode | What moves |
@@ -113,8 +137,8 @@ face included. Any program that reads glTF plays it. The character's file itself
 | A ragged dark smear on a closed eyelid | lash paint that was never seen with the eye shut | keep an even line at the lid's edge, fill the rest from the skin beside it |
 | Shirt showing through the coat at the armpit | hidden cloth moving differently from what covers it | leave out the part of the shirt the coat always covers |
 | Wrong arm moves | the **Mirror** button | switch it |
-| The neck stretches when the head looks down | the head bone alone carries the bend | spread it over the neck bones, from the collarbones to the jaw |
-| Smiles turn muddy | full light on top of cheeks that are already painted with shading | keep about a third of the light's change in the face shapes |
+| The neck stretches when the head looks down | the head bone alone carries the bend | `rac live-finish` |
+| Smiles turn muddy | full light on top of cheeks that are already painted with shading | `rac live-finish` keeps about a third of the light's change |
 | A finger or hand holds still | the hand is too small or blurred to read | come closer or add light; it follows the wrist until it is found |
 
 Apart from the last two, these are faults of the character, not the page, and show in any engine. Check raised arms from behind and
@@ -130,4 +154,4 @@ closed eyes before calling a character finished.
 - A deep frown reads weaker than it looks; the tracker scores it low.
 
 Pages and code: `scripts/face_live/body.html`, `body.js` (tracking), `lift.js` (picture to joints in space), `solve.js`
-(motion to bones, coat), `face.js` (expressions), `tongue.js`, `record.js`, and `src/reference_asset_compiler/body_live.py`.
+(motion to bones, coat), `face.js` (expressions), `tongue.js`, `record.js`, and `body_live.py` and `live_finish.py` in `src/reference_asset_compiler/`.

@@ -11118,7 +11118,10 @@ in [BODY_LIVE.md](BODY_LIVE.md).
 The artist then liked the result except for the body's rotation. Measured against filmed turns, he sat 9 degrees turned
 when facing the camera and followed about half of a turn; `Facing` in `lift.js` corrects both.
 
-The neck and expression repairs are scripts for this one character (`neck.py`, `expr.py` in `work/body-live-20261222/`),
-not `rac` stages yet; they wait for the artist's verdict. Weakest: forearms very close to the camera, where the hands leave
+After the artist approved the look, the neck and expression repairs became `rac live-finish`, tried on three characters.
+On the showcase Ennix it gives the approved look (about 1 to 2 percent of the picture differs). The game's Ennix got an
+even neck and closed lips; a faint edge above his chest stays. Remora showed why it measures first: her neck was already
+sound, and the first version blunted her chin, took her teeth for her face and left a pinch under the jaw. Now her neck
+is left as it was. Her tongue came through her chin with the mouth wide open before this and still does. Weakest: forearms very close to the camera, where the hands leave
 the picture. Not run: a MiniMax H3 render from a take. Framewright's follow-motion route runs in the local ComfyUI and
 takes 2 to 15 seconds of guide video; its model files are present. No ledger approval changed.

@@ -100,7 +100,8 @@ rac face-rig work/ennix-planes-20261218/Ennix-K.glb work/ennix-face-20261218/rac
 
 ## Try it on the webcam
 
-For the whole body as well as the face, see [BODY_LIVE.md](BODY_LIVE.md).
+For the whole body as well as the face, see [BODY_LIVE.md](BODY_LIVE.md). Its `rac live-finish` closes lips that part
+when they should touch and tucks eyeballs that poke through a lid.
 
 Once per checkout, install the page's two pinned libraries: three.js (MIT) and
 MediaPipe Tasks Vision (Apache 2.0).
