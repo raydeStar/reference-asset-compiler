@@ -179,3 +179,36 @@ was not promoted. Its evidence is retained at
   deformation.
 - `ayric-v051/`: the earlier black-background studio captures, superseded by
   the in-workshop set in `ayric-workshop-v051/` after the user's correction.
+
+## README front page until 2026-12-23
+
+![Ayric in the finished night workshop, an Unreal Engine capture](images/ayric-workshop-v051/hero.png)
+
+### In the workshop — actual UE 5.8 captures
+
+<p align="center">
+  <img src="images/ayric-workshop-v051/portrait.png" width="49%" alt="Window-side character portrait with the moon and desert behind him" />
+  <img src="images/ayric-workshop-v051/opposite.png" width="49%" alt="Ayric beside the workshop's furnished workbench and sofa" />
+</p>
+
+*Staged captures inside the actual v051 night workshop; a disclosed temporary
+portrait fill makes the face readable, saved lighting and assets are unchanged.*
+
+<p align="center">
+  <img src="images/ayric-workshop-v051/walk.gif" width="800" alt="An in-place walking cycle inside the workshop: hips, knees, feet and arms animate while the separate head and sword stay attached" />
+</p>
+
+*One 1.5-second walk cycle, 24 actual UE animation poses, no generated or
+interpolated frames; an editor animation capture, not gameplay footage.*
+
+The detailed head was acquired separately with image-conditioned AI, fitted to
+the existing body and attached to its head bone; a bounded neck transition
+reconciles colour and normals. The packaged-game audit passes 18 checks; body,
+head and sword total 36,437 vertices / 54,027 triangles at LOD0. The head is
+rigidly attached, a small collar edge remains visible close up, the body texture
+ships under a provisional waiver, and the neck awaits human approval; these
+shots do not grant production-ledger approval.
+[Reproduce the head/neck method](CHARACTER_HEAD_AND_NECK.md) ·
+[Recapture these images and GIF](CHARACTER_SHOWCASE.md) ·
+[Media provenance](images/ayric-workshop-v051/provenance.json) ·
+[Earlier showcase notes and status](#showcase-and-status-history-moved-out-of-the-readme)

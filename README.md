@@ -1,111 +1,135 @@
 # Reference Asset Compiler
 
-![Ayric in the finished night workshop — actual Unreal Engine capture](docs/images/ayric-workshop-v051/hero.png)
+![A shop street in Frastown at sunset, with a red awning, stone fronts and a balcony full of toy boats](docs/images/showcase-2026-12/frastown-shops.jpg)
 
 [![tests](https://github.com/raydeStar/reference-asset-compiler/actions/workflows/tests.yml/badge.svg)](https://github.com/raydeStar/reference-asset-compiler/actions/workflows/tests.yml)
 ![license](https://img.shields.io/badge/license-MIT-blue.svg)
 ![engine](https://img.shields.io/badge/Unreal%20Engine-5.8-black.svg)
 ![blender](https://img.shields.io/badge/Blender-5.2%20LTS-orange.svg)
 
-**[Walk through Stillwater in your browser](https://markbhall.dev/stillwater/)** · **[Build the sample crate in Blender](examples/crate/README.md)** · **[Set up the full Windows workstation](docs/GETTING_STARTED.md)**
+**Turn concept art into game assets you can check and repeat.** RAC is an
+open-source pipeline that takes a drawing to a textured prop or a rigged
+character. AI models propose the shape and the paint. Blender, measured checks
+and your own eyes decide what is kept, and every stage records exactly what went
+in and what came out.
 
-The browser showcase opens without an install. The crate exercises the mesh, bake and packaging steps with no AI model. The full workstation path adds image generation and engine import. [v0.5.0 release and wheel](https://github.com/raydeStar/reference-asset-compiler/releases/tag/v0.5.0) · [Changes on main since v0.5.0](https://github.com/raydeStar/reference-asset-compiler/compare/v0.5.0...main)
+It runs on your own Windows PC, and the code is MIT licensed. Finished assets are
+ordinary GLB, FBX and PNG files, with an import and check route for Unreal Engine 5.
 
-[See the new automatic masks, metal wear and continuous coverage](docs/releases/material-coverage.md)
+**[Walk through Stillwater in your browser](https://markbhall.dev/stillwater/)** ·
+**[Build the sample crate, no GPU needed](examples/crate/README.md)** ·
+**[Set up a workstation](docs/GETTING_STARTED.md)** ·
+**[Changelog](CHANGELOG.md)**
 
-**[See six material comparisons in Framewright](docs/releases/material-studies.md)** ·
-[Bake skin, leather, fabric and metal in one sweep](docs/GLSL_STUDIES.md)
+*Above: Frastown, a floating harbour town in Unreal Engine. It uses shop fronts,
+roofs, lift parts and market goods made with RAC, together with scripted buildings
+and some scenery from a separate asset pack.*
 
-## At a glance
+## New in December 2026
 
-- **What it does:** turns one concept image into a rigged, textured, animation-ready Unreal Engine 5 character. AI proposes candidates (Hunyuan3D for geometry and PBR), and numeric gates, deformation tests and engine checks decide what gets promoted.
-- **Headline result:** the cat below went from one reference image to a playable UE 5.8 gallery **in one working day with two human approvals**.
-- **See it:** the [walk-cycle capture](docs/images/ayric-workshop-v051/walk.gif) shows 24 actual UE animation poses, with [media provenance](docs/images/ayric-workshop-v051/provenance.json).
-- **Run it (Windows only):** after the [Quick start](#quick-start) install, `.\scripts\workflow_doctor.ps1 -Profile ledger` checks the compiler with no AI or DCC tools, and the [CC0 crate example](examples/crate/README.md) runs from a fresh clone without a GPU.
-- **Reproducible:** every stage writes a receipt with the SHA-256 of what it consumed and produced.
+These are on `main`, after the [v0.5.0 release](https://github.com/raydeStar/reference-asset-compiler/releases/tag/v0.5.0).
 
-## Overview
+### Bring a character back to its drawing
 
-**Open-source, evidence-gated pipeline from one concept image to a rigged,
-textured, animation-ready Unreal Engine 5 character.** AI image-to-3D
-(Hunyuan3D) for geometry and PBR textures, Blender for retopology, UV, rigging
-and deformation tests, UE 5.8 for import verification and a playable review
-gallery, and a hash-bound ledger so every approval is reproducible. Rigging works
-with or without Auto-Rig Pro. MIT licensed.
+![Remora's drawing, her model before, and her model after match-artwork](docs/images/showcase-2026-12/remora-match-artwork.jpg)
 
-*Keywords: AI 3D character generation, image to 3D, Hunyuan3D 2.1, Blender
-auto-rig, UE5 Manny skeleton, IK Retargeter, game-ready character pipeline,
-indie game dev tools.*
+`rac match-artwork` fits a finished character to the drawing it came from, then
+paints it from that drawing. You mark matching points, and it draws the artwork,
+before and after side by side for you to judge. It needs no GPU and no engine. It
+cannot add what the model lacks: her collar and hair still differ from the drawing.
+[Guide](docs/MATCH_ARTWORK.md)
+
+### Drive a character from your webcam
+
+![A test clip on the left, and the character following it on the right](docs/images/showcase-2026-12/body-live.gif)
+
+`rac body-live` opens a local page where your camera moves a rigged character's
+body, hands and face. You can record a take and save it as an animation in the
+character's own GLB. The video stays on your computer. *The left side here is a
+rendered test clip standing in for the webcam.* [Guide](docs/BODY_LIVE.md)
+
+### Give it a face that moves
+
+![Nine expressions on one character, from a smile to a pucker](docs/images/showcase-2026-12/face-expressions.jpg)
+
+`rac face-rig` adds 68 expression controls to a head built on Google's open GNM
+model, and `rac live-finish` repairs necks, lips and eyes that only look wrong once
+they move. [Face guide](docs/FACE_RIG.md)
+
+### Put the joints where a body has them
+
+![The Raider looking up and the innkeeper sitting, before and after the body fit](docs/images/showcase-2026-12/body-fit.jpg)
+
+`rac body-fit` places a human body inside the character and compares the joints, so
+a head no longer turns about its nose and a skirt no longer hides the hips. It
+runs on the CPU and refuses shapes that are not close to a person.
+[Guide](docs/BODY_FIT.md)
+
+### Play it
+
+![Ennix standing in a torch-lit tomb in The Aether Wars](docs/images/showcase-2026-12/ennix-in-game.jpg)
+
+*Ennix as the playable hero of The Aether Wars, a game in development.* The game
+review road takes a character from GLB to playable, fits the hands, hips, climbing
+and gliding from the character itself, and takes closeups in the game's own light.
+It is wired to this one game today. [How it works](docs/GAME_REVIEW.md) ·
+[What you see and how to fix it](docs/GAME_REVIEW_FIXES.md)
+
+![Frastown at night, its windows lit in rows up the cliff](docs/images/showcase-2026-12/frastown-night.jpg)
+
+*Frastown after dark.* It is a free Windows download, where you ride the lift and
+glide off the porch: **[play it on itch.io](https://itchymeowmeow.itch.io/frastown)**
+or [watch the film](https://www.youtube.com/watch?v=RLrk6WDoXiI).
+
+**Also new:** [long coats that move](docs/GAME_REVIEW.md#coat-motion) ·
+[characters reduced to a game budget](docs/GAME_WEIGHT.md) ·
+[colours matched to the artwork](docs/PAINT_MATCH.md) ·
+[animation packages for an engine](docs/MOTION_PACKAGE.md) ·
+[sharper stone and wood up close](docs/DETAIL_LAYER.md) ·
+[material wear and masks](docs/releases/material-coverage.md) ·
+[optional Meshy geometry](docs/WORKFLOW_PLAYBOOK.md#optional-meshy-single-image-geometry)
+
+## How it works
 
 ![From a single reference image to a skinned skeleton in UE5](docs/images/hero-cat-image-to-ue5.jpg)
 
-*Left: the approved reference. Middle: the compiled payload, lit in Blender.
-Right: the 26-bone mascot skeleton derived from the same evidence. The cat went
-from image to a playable UE 5.8 gallery in one working day with two human
-approvals.* Not "one model call produces a finished character": AI systems
-propose isolated candidates; fixed-view reviews, numeric gates, deformation
-tests and engine evidence decide what gets promoted, and every stage writes a
-receipt with the SHA-256 of what it consumed and produced.
+*Left: the approved picture. Middle: the finished model in Blender. Right: its
+26-bone skeleton. This cat went from one image to a playable Unreal gallery in one
+working day, with two human approvals.*
 
-## In the workshop — actual UE 5.8 captures
-
-<p align="center">
-  <img src="docs/images/ayric-workshop-v051/portrait.png" width="49%" alt="Window-side character portrait with the moon and desert behind him" />
-  <img src="docs/images/ayric-workshop-v051/opposite.png" width="49%" alt="Ayric beside the workshop's furnished workbench and sofa" />
-</p>
-
-*Staged captures inside the actual v051 night workshop; a disclosed temporary
-portrait fill makes the face readable, saved lighting and assets are unchanged.*
-
-<p align="center">
-  <img src="docs/images/ayric-workshop-v051/walk.gif" width="800" alt="An in-place walking cycle inside the workshop: hips, knees, feet and arms animate while the separate head and sword stay attached" />
-</p>
-
-*One 1.5-second walk cycle, 24 actual UE animation poses, no generated or
-interpolated frames; an editor animation capture, not gameplay footage.*
-
-The detailed head was acquired separately with image-conditioned AI, fitted to
-the existing body and attached to its head bone; a bounded neck transition
-reconciles colour and normals. The packaged-game audit passes 18 checks; body,
-head and sword total 36,437 vertices / 54,027 triangles at LOD0. The head is
-rigidly attached, a small collar edge remains visible close up, the body texture
-ships under a provisional waiver, and the neck awaits human approval; these
-shots do not grant production-ledger approval.
-[Reproduce the head/neck method](docs/CHARACTER_HEAD_AND_NECK.md) ·
-[Recapture these images and GIF](docs/CHARACTER_SHOWCASE.md) ·
-[Media provenance](docs/images/ayric-workshop-v051/provenance.json) ·
-[Earlier showcase notes and status](docs/SHOWCASE_HISTORY.md)
-
-## What you get
-
-For finishing acquired characters, use the
-[canonical surface workflow](docs/CHARACTER_SURFACE_WORKFLOW.md): registered
-concept-conditioned paint repair, semantic PBR materials, consumer-lighting
-review and retained replay recipes from Raider and Remora.
-For static portraits with existing sculpted hair, [directional hair detail](docs/HAIR_DETAIL.md)
-adds grain, highlights and tapered flyaways locally.
-For illustrated faces, [portrait studies](docs/releases/portrait-studies.md)
-cover optional Google GNM fitting, measured comparisons, jaw shaping
-and comic outlines on static characters.
+No single model call produces a finished character. AI makes separate candidates,
+and fixed views, measurements, posed tests and engine checks decide which one moves
+on. Every stage writes a receipt with the SHA-256 of its inputs and outputs, so a
+result can be traced and repeated.
 
 | Stage | What runs | What you look at |
 |---|---|---|
-| Geometry | Direct Hunyuan3D single-view or multiview from the reference (historical ComfyUI graph preserved) | Clay front / three-quarter / side / back |
-| Modeling approval | You, in the ledger | Same four views, your name on the receipt |
-| Cleanup and retopology | Reviewed AutoRemesher or reduction candidates within 20k triangles; optional source-conforming detail refinement (QEM alone does not produce quad deformation loops) | Matcaps, wireframes, deviation numbers |
-| Texturing | Hunyuan3D-Paint 2.1 on the exact UV-locked mesh, region-bounded fixes when landmarks drift | Unlit albedo and calibrated lit views |
-| Rig | One command, either route: Auto-Rig Pro if installed, otherwise the free landmark rig (Manny-compatible humanoid or 26-bone mascot), 4 influences | Skeleton overlay, five-pose deformation suite |
-| Engine | Compile to FBX + PNG + import manifest, headless UE5 import and payload verification | Playable gallery with Manny's idle retargeted onto every character |
+| Geometry | Hunyuan3D from one or several views; Pixal3D or Meshy if you choose them | Clay front, three-quarter, side and back |
+| Modeling approval | You | The same four views, with your name on the receipt |
+| Cleanup and retopology | Reviewed AutoRemesher or reduction candidates | Wireframes and measured difference from the source |
+| Texturing | Hunyuan3D-Paint 2.1 on the exact mesh, then [by part and by section](docs/releases/v0.5.0.md) for large props | Flat colour and calibrated lit views |
+| Finishing | [Surface repair](docs/CHARACTER_SURFACE_WORKFLOW.md), [materials](docs/MATERIAL_SWEEP.md), [hair detail](docs/HAIR_DETAIL.md), [artwork match](docs/MATCH_ARTWORK.md) | Before and after from fixed cameras |
+| Rig | Auto-Rig Pro if installed, otherwise the free landmark rig, checked by the [body fit](docs/BODY_FIT.md) when it is set up | Skeleton overlay and a five-pose test |
+| Engine | FBX, PNG maps and a manifest, then a headless Unreal import check | A gallery you can walk through |
 
-Visual review is human-led by default; a user-delegated demo can record agent
-judgments with hash-bound consent receipts, labeled as such. Stages, human
-gates and receipt schemas: [docs/PIPELINE.md](docs/PIPELINE.md#ledger-stages).
+Reviews are made by a person by default. A demo can delegate them to an agent, and
+the receipt then says so. Realistic assets are judged from
+[the closest a player can get](docs/PIPELINE.md#realism-and-immersion-at-player-distance).
+The full stage list is in
+[docs/PIPELINE.md](docs/PIPELINE.md#ledger-stages).
 
 ## Quick start
 
 **New here? Read [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) first.**
-Windows, Python 3.11+, Blender 5.2 LTS, Unreal Engine 5.8, about 5 GB of disk;
-the AI stages add an NVIDIA GPU with 24 GB of VRAM and roughly 60 GiB.
+
+| To do this | You need |
+|---|---|
+| Try the crate example | Windows, Python 3.11 or 3.12, Blender 5.2 LTS |
+| Import and walk the gallery | The above plus Unreal Engine 5.8 |
+| Generate geometry and textures | The above plus an NVIDIA GPU and about 60 GB of disk |
+
+The AI stages were measured to fit a 12 GB card by capping memory on an RTX 4090.
+They have not been run on a physical 12 GB card. The older painter still needs 24 GB.
 
 ```powershell
 git clone https://github.com/raydeStar/reference-asset-compiler.git
@@ -142,7 +166,7 @@ rerun with `--approve-modeling-by`, `--approve-retopology-by` or
 GPU-to-UE run); humanoids and mascots stop after modeling review because generic
 retopology, hand landmarks, rig export and motion proof are not yet safe to automate.
 
-To try Meshy instead of local Hunyuan3D for geometry, set `MESHY_API_KEY` in
+Meshy is optional and nothing depends on it. To try it instead of local Hunyuan3D for geometry, set `MESHY_API_KEY` in
 your environment and add `--geometry-adapter meshy` to the command above.
 This sends the approved reference image to the Meshy API and uses API credits.
 Under the [Meshy terms](https://www.meshy.ai/terms-of-use), paid plans generally
@@ -236,6 +260,11 @@ approved image
 
 ## AI stages: what you need and what is honest about them
 
+- **Check the model licences first.** RAC's code is MIT, but the models are not.
+  The [Hunyuan3D 2.1 licence](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1/blob/main/LICENSE)
+  excludes the European Union, the United Kingdom and South Korea, and that covers
+  its output as well. Read each model's own terms before you ship anything made with it.
+
 - **Geometry** defaults to the hash-pinned Hunyuan3D-2/2mv Python runners, run
   straight from `workflows/geometry/hunyuan3d/` (`mode` omitted means multiview,
   `single_view` when only the picture exists). No ComfyUI graph is executed; the
@@ -311,6 +340,8 @@ must pass. `rig-route.json` records which route ran; `-Backbone` forces one.
 Recorded in `docs/DECISIONS.md` and the per-asset evidence; the honest edge of
 "99% of the way there":
 
+- **Nothing here is certified production-ready.** The last full audit reports 0 of 7
+  assets ready. The pictures above are real results still under review.
 - **Skeleton root scale.** Blender's FBX export leaves a 100x scale on the root
   bone with bone offsets in metres. UE imports it correctly; tools that write
   component-space centimetres into that local space will not. The gallery
