@@ -45,7 +45,7 @@ escalations are retained verbatim so nobody repeats them. Start with
 - [CLOSE_INSPECTION.md](CLOSE_INSPECTION.md) — close material checks, distance renders, class relief and protected repairs.
 - [REFERENCE_PATCH.md](REFERENCE_PATCH.md) — registered concept-conditioned surface repairs, UV coverage, payload cleanup and the Raider quality checkpoint.
 - [DETAIL_LAYER.md](DETAIL_LAYER.md) — detail tiles for what a sheet cannot hold, the Unreal material that repeats them, and the guards around the engine runs.
-- [CHARACTER_SHOWCASE.md](CHARACTER_SHOWCASE.md) — how the README captures and GIF are reproduced with provenance.
+- [CHARACTER_SHOWCASE.md](CHARACTER_SHOWCASE.md) — how the workshop captures and GIF (the README's until 2026-12-23) are reproduced with provenance.
 - [ADAPTERS.md](ADAPTERS.md) — adapter registry policy: capabilities, not quality rankings.
 - [SKELETON-COMPATIBILITY.md](SKELETON-COMPATIBILITY.md) — measured compatibility of compiled skeletons with Epic's Manny.
 - [BROWSER_STUDIO_CONTRACT.md](BROWSER_STUDIO_CONTRACT.md) — what a browser studio consumes: profiles, payload, receipts, clips, and the skeleton fingerprint.
@@ -54,6 +54,34 @@ escalations are retained verbatim so nobody repeats them. Start with
 - [PRODUCTION-READINESS.md](PRODUCTION-READINESS.md) — the end-to-end readiness measurement of 2026-08-31 and what it does not prove.
 - [FROM-IMAGE.md](FROM-IMAGE.md) — the one-image-to-compiled-prop route and its recorded corrections.
 - [CLAUDE_RESUME_TEXTURES.md](CLAUDE_RESUME_TEXTURES.md) — the exact agent instruction for the texture stage.
+
+### Materials, props and scenes
+
+- [MATERIAL_SWEEP.md](MATERIAL_SWEEP.md) — the optional finish for a painted GLB: name the real materials, then change how each answers light.
+- [GLSL_STUDIES.md](GLSL_STUDIES.md) — skin, leather, cloth and metal baked together in one sweep.
+- [HYBRID_FINISH.md](HYBRID_FINISH.md) — a material variation on an existing prop, reusing its paint, normal and occlusion.
+- [MODULAR_SCENE_ASSETS.md](MODULAR_SCENE_ASSETS.md) — editable architecture from separately acquired pieces.
+
+### Character parts
+
+- [CHARACTER_HEAD_FINISH.md](CHARACTER_HEAD_FINISH.md) — a template head and its hair shell to a painted, reviewable head.
+- [CHARACTER_MESH_HAIR.md](CHARACTER_MESH_HAIR.md) — hair as sculpted locks cut from a generated head.
+- [CHARACTER_GARMENT_PAINT_CLEAN.md](CHARACTER_GARMENT_PAINT_CLEAN.md) — cleaning up spotty garment paint on the body surface.
+
+### Motion
+
+- [CHARACTER_LIBRARY_ANIMATION.md](CHARACTER_LIBRARY_ANIMATION.md) — open-library animation on a character with its own proportions and a long coat.
+- [ANIMATION_RECIPE.md](ANIMATION_RECIPE.md) — one licensed clip library, bound to a character and inspected.
+- [ANIMATION_INTERACTION.md](ANIMATION_INTERACTION.md) — hold one hand contact on a clip.
+- [ANIMATION_SEQUENCE.md](ANIMATION_SEQUENCE.md) — one continuous clip from a planned performance.
+- [MOTION_PACKAGE.md](MOTION_PACKAGE.md) — hand a set of clips to an engine with its rig, events and licence.
+- [ANIMATION_CONTACT_TOOLS.md](ANIMATION_CONTACT_TOOLS.md) — idle and handoff relaxation, and measured sole contact.
+
+These cover Ennix's locomotion. They depend on files on the review workstation, so a
+clean checkout cannot rebuild him:
+[SPRINT_TAKES.md](SPRINT_TAKES.md), [GROUND_MOTION.md](GROUND_MOTION.md),
+[RUNNING_TURNS.md](RUNNING_TURNS.md), [UPPER_BODY.md](UPPER_BODY.md),
+[RECOVERY.md](RECOVERY.md), [TERRAIN.md](TERRAIN.md).
 
 ## Logs (dated, append-only)
 
@@ -65,6 +93,10 @@ escalations are retained verbatim so nobody repeats them. Start with
 - [SUNSET_NIGHT.md](SUNSET_NIGHT.md) — the night lighting variant v026 and its evidence.
 - [SUNSET_DEMO_COMPLETION.md](SUNSET_DEMO_COMPLETION.md) — the demo completion contract and its dated closure.
 - [SHOWCASE_HISTORY.md](SHOWCASE_HISTORY.md) — status paragraphs and showcase notes moved out of the README.
+- [ENNIX_ANIMATION_POLISH.md](ENNIX_ANIMATION_POLISH.md) — Ennix's idle and walk polish, October 2026.
+- [CHARACTER_SLEEVE_REPAIR.md](CHARACTER_SLEEVE_REPAIR.md) — Character02's sleeve repair, 2026-10-12.
+- [CHARACTER_POSTURE_REPAIR.md](CHARACTER_POSTURE_REPAIR.md) — Character02's baked posture pass, 2026-10-12; later retired.
+- [RAIDER_SEAM_REPAIR.md](RAIDER_SEAM_REPAIR.md) — the Raider's seam repair, and when to recut equipment.
 
 ## Experiments and escalations (retained verbatim)
 
@@ -81,6 +113,7 @@ escalations are retained verbatim so nobody repeats them. Start with
 
 ## Releases
 
+- [releases/portrait-studies.md](releases/portrait-studies.md), [releases/material-coverage.md](releases/material-coverage.md) and [releases/material-studies.md](releases/material-studies.md) — notes for work on `main` since v0.5.0.
 - [releases/v0.1.1.md](releases/v0.1.1.md) — reliability maintenance release notes, 2026-09-11. Root `CHANGELOG.md` lists every tag.
 - [releases/v0.1.2.md](releases/v0.1.2.md) — stronger evidence, safer reruns and the first compile example.
 - [releases/v0.2.0.md](releases/v0.2.0.md) — the full pipeline on a 12 GB GPU.

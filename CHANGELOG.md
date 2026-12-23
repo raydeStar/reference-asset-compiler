@@ -5,6 +5,42 @@ and any attached wheel.
 
 ## Unreleased
 
+### Characters, December 2026
+
+- `rac match-artwork` fits a finished character to its drawing, paints it from that
+  drawing and draws artwork, before and after side by side.
+  [Guide](docs/MATCH_ARTWORK.md) (#67)
+- `rac body-live` drives a rigged character's body, hands and face from a webcam in a
+  local page. `rac body-take` saves a recorded take into the character's GLB, and
+  `rac live-finish` repairs necks, lips and eyes that go wrong in motion.
+  [Guide](docs/BODY_LIVE.md) (#66)
+- `rac face-rig` adds 68 expression controls to a GNM-built head and `rac face-live`
+  drives them from a webcam. [Guide](docs/FACE_RIG.md) (#58, #59)
+- `rac body-fit` checks a rig's joints against a human body fitted inside the mesh.
+  Both rig routes use it by default where GNM is set up, so set `"body_fit": false` to
+  repeat a character approved before 2026-12-23. [Guide](docs/BODY_FIT.md) (#68)
+- The game review road now fits hands, hips, climb reach and the glider grip from the
+  character, moves long coats on their own bones, looks for holes in cloth, and can
+  install and undo a build. [Guide](docs/GAME_REVIEW_FIXES.md) (#61 to #65)
+- `rac game-weight` reduces a finished character to a game budget part by part, and
+  `rac paint-match` brings garment colours to the artwork's.
+  [Game weight](docs/GAME_WEIGHT.md), [paint match](docs/PAINT_MATCH.md) (#59)
+- Library clips can be assembled into one performance and exported as a versioned
+  package for an engine. [Motion package](docs/MOTION_PACKAGE.md) (#60)
+- A local directional finish adds grain and flyaways to sculpted hair.
+  [Guide](docs/HAIR_DETAIL.md) (#57)
+
+### Props and materials
+
+`hybrid-finish` tries a material variation on an existing painted prop, reusing its
+geometry and occlusion, on the CPU. [Guide](docs/HYBRID_FINISH.md) (#56)
+
+Close-surface review renders a model at stated distances and keeps relief and repairs
+inside one material. [Guide](docs/CLOSE_INSPECTION.md) (#53 to #55)
+
+Meshy can be chosen for single-image geometry. It is optional, needs your own key and
+uploads the reference picture. Local Hunyuan3D stays the default. (#52)
+
 RAC can fit a single portrait with optional Google GNM, measure feature
 drift in matched views and replay fitted proportions, a traced jaw or
 comic outlines on a static GLB. Private surface layers stay separate.

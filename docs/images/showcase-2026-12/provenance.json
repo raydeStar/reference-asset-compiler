@@ -1,0 +1,48 @@
+{
+  "schema": "reference-asset-compiler.readme-media.v1",
+  "status": "Real results, still under review. No production-ready claim.",
+  "files": {
+    "frastown-shops.jpg": {
+      "source": "Frastown flythrough, Unreal Engine, 2026-12-22, 59.5 s",
+      "edits": "Cropped to remove a lamp post, and resized. The town mixes RAC-made pieces with scripted structures and scenery from the SkyTown asset pack.",
+      "bytes": 469963,
+      "sha256": "d227e046b70668a02343632dc263f56e4d3f8e0fbd4552eef8e1b039f5aceeb8"
+    },
+    "frastown-night.jpg": {
+      "source": "Frastown flythrough, Unreal Engine, 2026-12-22, 152 s",
+      "edits": "Resized. The town mixes RAC-made pieces with scripted structures and scenery from the SkyTown asset pack.",
+      "bytes": 375155,
+      "sha256": "a69f0ea926c18834529b9ee9cc21d99f2c4f8b8cbf9e9f1e2b3753df96337654"
+    },
+    "remora-match-artwork.jpg": {
+      "source": "rac match-artwork run08, likeness-front, 2026-12-22",
+      "edits": "Panels cropped, relabelled and resized. The first panel is the character's drawing.",
+      "bytes": 209074,
+      "sha256": "bc1874df8050153b472400538f5a7444f7bbdfff9cf8859a1e776fbcc9af31f8"
+    },
+    "body-live.gif": {
+      "source": "rac body-live recorded take, 2026-12-22",
+      "edits": "Left: a rendered test clip in place of a webcam. Right: the character on the page. 15 frames a second, resized.",
+      "bytes": 1896960,
+      "sha256": "71e4d8dadde04175c8dbe51107040233a34b2b04e2e39e6c84842e39bd7de144"
+    },
+    "face-expressions.jpg": {
+      "source": "rac live-finish expression sheet, 2026-12-22",
+      "edits": "The finished row only, resized.",
+      "bytes": 70161,
+      "sha256": "74bc5ad7a68472b0ddc3fa096168cc64c4f341213571fafd305ba461c91f7094"
+    },
+    "body-fit.jpg": {
+      "source": "rac body-fit posed comparison, 2026-12-23",
+      "edits": "The top two of four comparisons, resized. 'Today' means before the body fit.",
+      "bytes": 72507,
+      "sha256": "99f99fa521fa89a55d35ea9caaacca8e8c2412d28a926ee97ad9ab1155da4924"
+    },
+    "ennix-in-game.jpg": {
+      "source": "The Aether Wars, Unreal Engine 5.8, 2026-12-22",
+      "edits": "Cropped from a before and after sheet.",
+      "bytes": 103471,
+      "sha256": "1bcf67072b83f51ea291233c74c189313f4b60b705010a1d68cd725bee372d4b"
+    }
+  }
+}

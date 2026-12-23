@@ -2,7 +2,8 @@
 
 *Type: reference*
 
-The README media stages the v051 character inside the finished night workshop,
+The workshop media, on the README's front page until 2026-12-23 and now in
+[SHOWCASE_HISTORY.md](SHOWCASE_HISTORY.md), stages the v051 character inside the finished night workshop,
 not an AI-generated advertisement or a black-background studio. Still images
 are copied byte-for-byte from Unreal screenshots. The saved room and original
 materials remain intact. A temporary 3-lumen, 120 cm rectangular portrait fill

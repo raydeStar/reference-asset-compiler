@@ -18,7 +18,7 @@ the parts that produce new characters.
 | **Blender 5.2 LTS** | retopology, UVs, rigging, deformation tests, renders | Free. Found automatically in Steam or Program Files; else set `RAC_BLENDER`. |
 | **Unreal Engine 5.8** | import verification, gallery, cook | Free (Epic launcher). Needs the Third Person template that ships with it. |
 | **Disk** | see the tiers below | About 32 GiB for a fresh one-image AI stack, 37 GiB with both shape modes; keep 45 to 50 GiB free, or 60 GiB for working room. The no-AI route is about 5 GB. Exact byte counts are in `docs/AI_STAGES_SETUP.md`. |
-| **NVIDIA GPU, 24 GB card** | AI geometry and AI texturing only | Verified on an RTX 4090. The studio painter (any `--atlas`, every section and part pass) needs 10.5 GiB free, so a 12 GB card, at every sheet up to 8192; the legacy painter refuses to start under 21 GiB (21,504 MiB) free; geometry needs 8 GiB in either mode (measured; 10 GiB with stage release off). |
+| **NVIDIA GPU, 12 GB or more** | AI geometry and AI texturing only | Verified on an RTX 4090 (24 GB), with memory capped to stand in for a 12 GB card; not yet run on a physical one. The studio painter (any `--atlas`, every section and part pass) needs 10.5 GiB free, so a 12 GB card, at every sheet up to 8192; the legacy painter refuses to start under 21 GiB (21,504 MiB) free; geometry needs 8 GiB in either mode (measured; 10 GiB with stage release off). |
 | **Hunyuan3D checkouts + weights** | AI geometry and texturing | A separate studio tree named by `RAC_LEGACY_ROOT`: Hunyuan3D-2/2mv for shape and Hunyuan3D-Paint 2.1 for the existing mesh. Exact sizes and layout are in `docs/AI_STAGES_SETUP.md`. |
 | **ComfyUI + wrapper nodes** (optional) | historical geometry graph or future guidance-view generation | Not required by the one-image operator. The preserved graph is `workflows/geometry/comfyui/hy3d_final_cut.json`. |
 | **Auto-Rig Pro** (optional, paid) | better humanoid binding | Not required. `run_rig_candidate.ps1` uses it when present and falls back to the free landmark rig otherwise; see *Rigging with or without Auto-Rig Pro*. |
@@ -27,6 +27,16 @@ the parts that produce new characters.
 
 Nothing in this repository redistributes model weights, licensed add-ons,
 Unreal Engine, or the reference artwork the cat was built from.
+
+### Optional, for characters
+
+None of these is needed for the first asset, and all of them run on this computer.
+
+| Need | For what | Set up |
+|---|---|---|
+| **Google GNM** and a Python 3.12 environment | Checking a rig's joints, facial expressions, the tongue camera | [BODY_FIT.md](BODY_FIT.md#set-it-up-once), [FACE_RIG.md](FACE_RIG.md) |
+| **Node.js** and MediaPipe's model files | The live webcam pages | [BODY_LIVE.md](BODY_LIVE.md#start-it) |
+| **A webcam** | Driving a face or body live | Any; the video stays in the browser tab unless you press Record |
 
 ### Disk, in tiers
 
@@ -107,7 +117,7 @@ still require the source checkout; installed `rac geometry-preflight` requires
 live somewhere other than `<checkout>/work` (the same root you gave `rac new`).
 A wheel does not bundle Blender, Unreal or models.
 
-`.\scriptsootstrap.ps1` performs the venv creation and editable install
+`.\scripts\bootstrap.ps1` performs the venv creation and editable install
 above in one step; `-PythonVersion 3.11` selects another interpreter.
 
 ## 2. Create the UE5 validation project
