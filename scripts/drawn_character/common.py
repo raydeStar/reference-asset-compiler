@@ -1,0 +1,250 @@
+"""Shared by the drawn-character steps: the character's own frame, pictures, meshes and labels.
+
+Everything is in metres in the front drawing's frame: feet at z = 0, facing -y, x = 0 at the figure's middle.
+Head sizes scale by the eyes-to-chin distance (`r`, 1.0 for the character the numbers were set on), so a child's or a
+broad man's head gets its own limits instead of hers.
+"""
+import json
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+from numba import njit
+from scipy import sparse
+from scipy.sparse import csgraph
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / 'src'), str(ROOT / 'scripts')]
+from reference_asset_compiler import view_projection as vp  # noqa: E402
+
+SKIN, HAIR, CLOTH = 1, 2, 3          # labels on the head and in its pictures
+EYES_TO_CHIN_M, CHIN_Z_M = .1065, 1.432   # the head the limits below were set on
+
+
+class Character:
+    def __init__(self, path):
+        self.path = Path(path).resolve()
+        self.work = self.path.parent
+        self.spec = json.loads(self.path.read_text(encoding='utf-8'))
+        p = self.points = json.loads((self.work / 'points.json').read_text())
+        self.S, self.cx, self.floor = p['px_per_m'], p['centre_x'], p['floor_y']
+        self.face = np.array(p['face'])
+        self.chin_z = (self.floor - self.face[8, 1]) / self.S
+        self.r = (self.face[8, 1] - self.face[36:48, 1].mean()) / self.S / EYES_TO_CHIN_M
+        self.k = self.spec['height_m'] / 1.657
+        self.head_box = p['head_box']
+        for d in ('head', 'body', 'tex', 'scratch'):
+            (self.work / d).mkdir(exist_ok=True)
+
+    def f(self, name):
+        return str(self.work / name)
+
+    def opt(self, name, default):
+        return (self.spec.get('settings') or {}).get(name, default)
+
+    def hz(self, z):
+        """A height on the reference head -> on this one."""
+        return self.chin_z + (z - CHIN_Z_M) * self.r
+
+    def metres(self, px):
+        """Drawing pixels -> (x, z)."""
+        px = np.asarray(px, float)
+        return np.stack([(px[..., 0] - self.cx) / self.S, (self.floor - px[..., 1]) / self.S], -1)
+
+    def head_metres(self, px):
+        """Head close-up pixels -> (x, z)."""
+        x0, y0, side = self.head_box
+        return self.metres(np.asarray(px, float) * side / 1024 + [x0, y0])
+
+    def joint(self, name):
+        return self.metres(self.points['body'][name])
+
+    def front_view(self, img, k=1.):
+        return vp.View('front', img, self.S * k, np.eye(2), np.array([self.cx * k, self.floor * k]))
+
+    def head_view(self, img, k=1.):
+        x0, y0, side = self.head_box
+        z = 1024 / side * k
+        return vp.View('front', img, self.S * z, np.eye(2), np.array([(self.cx - x0) * z, (self.floor - y0) * z]))
+
+    def save(self, name, **arrays):
+        np.savez(self.f(name), **arrays)
+
+
+@njit(cache=True)
+def zbuf(px, d, T, h, w):
+    """Nearest depth at each pixel."""
+    Z = np.full((h, w), 1e9)
+    for t in range(len(T)):
+        a, b, c = T[t]
+        ax, ay, bx, by, cx, cy = px[a, 0], px[a, 1], px[b, 0], px[b, 1], px[c, 0], px[c, 1]
+        x0, x1 = max(int(np.floor(min(ax, bx, cx))), 0), min(int(np.ceil(max(ax, bx, cx))), w - 1)
+        y0, y1 = max(int(np.floor(min(ay, by, cy))), 0), min(int(np.ceil(max(ay, by, cy))), h - 1)
+        D = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+        if abs(D) < 1e-12:
+            continue
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                u = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / D
+                v = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / D
+                if u >= -.02 and v >= -.02 and u + v <= 1.02:
+                    z = u * d[a] + v * d[b] + (1 - u - v) * d[c]
+                    if z < Z[y, x]:
+                        Z[y, x] = z
+    return Z
+
+
+@njit(cache=True)
+def texels(q, TL, n):
+    """Texel -> (triangle, barycentric) for one UV layout."""
+    tri = np.full((n, n), -1, np.int32)
+    bc = np.zeros((n, n, 3), np.float32)
+    for t in range(len(TL)):
+        a, b, c = TL[t]
+        ax, ay, bx, by, cx, cy = q[a, 0], q[a, 1], q[b, 0], q[b, 1], q[c, 0], q[c, 1]
+        x0, x1 = max(int(np.floor(min(ax, bx, cx))), 0), min(int(np.ceil(max(ax, bx, cx))), n - 1)
+        y0, y1 = max(int(np.floor(min(ay, by, cy))), 0), min(int(np.ceil(max(ay, by, cy))), n - 1)
+        D = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+        if abs(D) < 1e-12:
+            continue
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                u = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / D
+                v = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / D
+                w = 1 - u - v
+                if u >= -.02 and v >= -.02 and w >= -.02:
+                    tri[y, x] = t
+                    bc[y, x, 0], bc[y, x, 1], bc[y, x, 2] = u, v, w
+    return tri, bc
+
+
+def normals(P, T):
+    f = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
+    N = np.stack([sum(np.bincount(T[:, i], f[:, k], len(P)) for i in range(3)) for k in range(3)], 1)
+    return N / (np.linalg.norm(N, axis=1, keepdims=True) + 1e-15)
+
+
+def graph(T, n):
+    g = sparse.coo_matrix((np.ones(len(T) * 3, np.float32), (T.ravel(), T[:, [1, 2, 0]].ravel())), (n, n))
+    return ((g + g.T) > 0).astype(np.float32).tocsr()
+
+
+def averaging(g):
+    return sparse.diags(1 / np.maximum(np.asarray(g.sum(1)).ravel(), 1)) @ g
+
+
+def compact(P, T):
+    u, i = np.unique(T, return_inverse=True)
+    return P[u], i.reshape(-1, 3).astype(np.int32), u
+
+
+def big_pieces(P, T, least):
+    _, c = csgraph.connected_components(graph(T, len(P)), directed=False)
+    P, T, _ = compact(P, T[(np.bincount(c)[c] > least)[T].all(1)])
+    return P, T
+
+
+def coarse(P, T, cell):
+    """A rougher copy for outline work."""
+    v, i = np.unique(np.round(P / cell), axis=0, return_inverse=True)
+    t = i.reshape(-1)[T]
+    return v * cell, t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])]
+
+
+def vote(P, N, T, views, k, tol):
+    """What each picture's labels say about every vertex it can see: (vertices, k) weights."""
+    A = np.zeros((len(P), k))
+    for v, seg, weight in views:
+        px, d = v.pixels(P), v.depth(P)
+        h, w = seg.shape
+        Z = zbuf(px - .5, d, T, h, w)
+        x, y = px[:, 0].astype(int), px[:, 1].astype(int)
+        cos = np.clip(-(N @ vp.VIEW_AXES[v.name][2]), 0, 1)
+        ok = (x >= 0) & (x < w) & (y >= 0) & (y < h)
+        ok[ok] &= d[ok] < Z[y[ok], x[ok]] + tol
+        ok &= cos > .15
+        lab = seg[y[ok], x[ok]]
+        A[np.flatnonzero(ok)[lab > 0], lab[lab > 0]] += weight * cos[ok][lab > 0]
+    return A
+
+
+def settle(A, g, rounds, keep=.35):
+    """Votes -> labels, smoothed over the surface; unseen vertices follow their neighbours."""
+    c = np.minimum(A.sum(1), 1.)
+    A = A / np.maximum(A.sum(1, keepdims=True), 1e-9)
+    M, X = averaging(g), A * c[:, None] + 1e-9
+    for _ in range(rounds):
+        X = (1 - keep * c)[:, None] * (M @ X) + keep * c[:, None] * A
+    return X.argmax(1)
+
+
+def islands(lab, g, small):
+    """Label patches under `small` vertices take the label round them."""
+    small = np.asarray(small)
+    e = g.tocoo()
+    for _ in range(3):
+        s = lab[e.row] == lab[e.col]
+        n, c = csgraph.connected_components(sparse.coo_matrix((np.ones(s.sum()), (e.row[s], e.col[s])), g.shape), directed=False)
+        least = small if small.ndim == 0 else small[np.minimum(lab, len(small) - 1)]
+        bad = np.bincount(c)[c] < least
+        if not bad.any():
+            break
+        b = bad[e.row] & ~bad[e.col]
+        H = np.zeros((n, int(lab.max()) + 1))
+        np.add.at(H, (c[e.row[b]], lab[e.col[b]]), 1)
+        m = bad & (H.sum(1) > 0)[c]
+        lab = lab.copy()
+        lab[m] = H.argmax(1)[c[m]]
+    return lab
+
+
+def backdrop_mask(rgb, tol=22, fill=True):
+    """The figure on a plain backdrop."""
+    a = rgb.astype(float)
+    bg = np.median(np.r_[a[:20].reshape(-1, 3), a[:, :10].reshape(-1, 3), a[:, -10:].reshape(-1, 3)], 0)
+    m = cv2.medianBlur((np.linalg.norm(a - bg, axis=2) > tol).astype(np.uint8), 5)
+    _, lab, st, _ = cv2.connectedComponentsWithStats(m)
+    m = (lab == 1 + st[1:, 4].argmax()).astype(np.uint8)
+    if fill:   # holes the drawing closes round (between an arm and the hip) stay open when they are backdrop and large
+        inv = 1 - m
+        _, lab, st, _ = cv2.connectedComponentsWithStats(inv)
+        for i in range(1, len(st)):
+            if st[i, 4] < 1500 and not (st[i, 0] == 0 or st[i, 1] == 0):
+                m[lab == i] = 1
+    return m > 0
+
+
+def clay(P, T, view, shape):
+    """A plain grey picture of a mesh in a view, for the landmark detector."""
+    h, w = shape
+    px, d = view.pixels(P), view.depth(P)
+    Z = zbuf(px - .5, d, T, h, w)
+    hit = Z < 1e8
+    z = np.where(hit, Z, np.nan) * view.scale
+    gy, gx = np.gradient(z)
+    n = np.stack([gx, gy, -np.ones_like(gx)], -1)
+    n /= np.linalg.norm(n, axis=2, keepdims=True)
+    light = np.array([-.35, -.55, -.75])
+    s = np.nan_to_num(np.clip(n @ (light / np.linalg.norm(light)), 0, 1))
+    img = np.full((h, w, 3), 190, np.uint8)
+    img[hit] = (55 + 175 * s[hit])[:, None]
+    return img
+
+
+def look(P, N, colours, path, box):
+    """Front, left and back of coloured points."""
+    x0, x1, z0, z1 = box
+    H = 900
+    W = int(H * (x1 - x0) / (z1 - z0))
+    out = []
+    for v in ('front', 'left', 'back'):
+        ax, _, dr = vp.VIEW_AXES[v]
+        X, Y = ((P @ ax - x0) / (x1 - x0) * W).astype(int), ((z1 - P[:, 2]) / (z1 - z0) * H).astype(int)
+        ok = (X >= 0) & (X < W) & (Y >= 0) & (Y < H) & ((N @ dr) < 0)
+        o = np.argsort(-(P @ dr))
+        o = o[ok[o]]
+        im = np.zeros((H, W, 3), np.uint8)
+        im[Y[o], X[o]] = colours[o] * (.35 + .65 * np.abs(N[o] @ dr))[:, None]
+        out.append(cv2.dilate(im, np.ones((2, 2)))[..., ::-1])
+    cv2.imwrite(path, np.hstack(out))

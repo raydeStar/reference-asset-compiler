@@ -110,6 +110,7 @@ def test_material_kinds(tmp_path):
     ({"bind": {"waist_hold_cm": 40}}, "bind.waist_hold_cm"),
     ({"bind": {"hip_release_take": 2}}, "bind.hip_release_take"),
     ({"bind": {"layer_follow_mm": 80}}, "bind.layer_follow_mm"),
+    ({"bind": {"leg_split_cm": 40}}, "bind.leg_split_cm"),
     ({"bind": {"method": "rig", "hip_release_cm": 20}}, "use method voxel_heat"),
     ({"bind": {"method": "rig", "shoulder_release_cm": 4}}, "use method voxel_heat"),
     ({"bind": {"armhole_hold_cm": 20}}, "bind.armhole_hold_cm"),
