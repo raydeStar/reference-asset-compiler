@@ -113,6 +113,8 @@ for s in (1, -1):
         tube((s * 0.28, 0, 0.91), (s * 0.28, 0, 0.78), 0.03, 1)      # hands, touching the skirt (0.28 - 0.03 = 0.25)
     if variant == 'open':                                         # a loose rolled cuff round the elbow, as Ennix's:
         shell((s * 0.2328, 0, 1.18), (s * 0.265, 0, 1.015), 0.07, 0.079, 2)   # the tube's open end meets the air
+    elif variant == 'short':                                      # sleeves that end 2 cm past the elbow, as the Raider's
+        shell((s * 0.17, 0, 1.36), (s * 0.2527, 0, 1.11), 0.047, 0.056, 2)
     else:
         shell((s * 0.17, 0, 1.36), (s * 0.265, 0, 1.015), 0.047, 0.056, 2)  # sleeves from the upper arm over the elbow
 THUMB = [(0.27, -0.025, 0.88), (0.26, -0.03, 0.855), (0.252, -0.03, 0.835), (0.243, -0.03, 0.81)]
@@ -331,6 +333,18 @@ def test_hands_do_not_move_the_skirt_and_sleeves_keep_their_forearms(with_the_pa
     # is kept by the wrap test)
     assert weights['sleeve']['lowerarm_mean'] > 0.15
     assert weights['sleeve']['lowerarm_mean'] == pytest.approx(without_the_pass[0]['sleeve']['lowerarm_mean'], abs=0.05)
+
+
+def test_a_sleeve_that_ends_at_the_elbow_bends_with_it(tmp_path_factory):
+    """It hardly wraps the forearm, so it lost the forearm's weight and stood still while the Raider's rolled cuff bent
+    away from it: his elbow opened (2026-12-23)."""
+    folder = make(tmp_path_factory.mktemp('bind-short'), 'short')
+    before, _ = bind(folder, 'off', limb_enclosure_cm=0.0)
+    after, report = bind(folder, 'on', limb_enclosure_cm=15.0)
+    assert before['sleeve']['lowerarm_mean'] > 0.03
+    assert after['sleeve']['lowerarm_mean'] == pytest.approx(before['sleeve']['lowerarm_mean'], abs=0.01)
+    assert report['limb_enclosure']['sleeve_ends_at_the_elbow'] > 0
+    assert after['skirt']['arm_max'] < 0.01                          # the skirt beside the hands is still released
 
 
 @pytest.fixture(scope='module')

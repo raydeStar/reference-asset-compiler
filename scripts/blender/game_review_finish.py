@@ -59,7 +59,8 @@ for p, mi in zip(me.polygons, mat_index):
             if kind.get(i) != 'skin':      # a vertex shared with skin follows the skin rule (a smooth seam)
                 kind[i] = k
 assert skin_v, 'no skin vertices: check skin_materials'
-assert hair_v, 'no hair vertices: check hair_materials'
+# a bald or hooded head, or one with its hair painted on the skin, has no hair slot: no scatter mask, nothing to sway
+assert hair_v or not job['hair_materials'], 'no hair vertices: check hair_materials'
 
 # the chin: the lowest of the most-forward skin above neck_01 (forward is -Y in Blender)
 skin = np.array(sorted(skin_v))
@@ -100,7 +101,7 @@ for i in hair_v:
     kd.insert(co[i], i)
 kd.balance()
 mask = np.ones(n)
-for i in skin_v - hair_v:
+for i in (skin_v - hair_v if hair_v else ()):
     mask[i] = smoothstep(kd.find(co[i])[2], near_m, far_m)
 attr = me.color_attributes.get('ScatterMask') or me.color_attributes.new('ScatterMask', 'BYTE_COLOR', 'POINT')
 attr.data.foreach_set('color', np.c_[mask, mask, mask, np.ones(n)].astype(np.float32).ravel())
@@ -110,7 +111,7 @@ me.color_attributes.active_color = attr
 # script drives them with a spring from the head's acceleration (Python cannot add physics nodes to an AnimBP).
 motion = job.get('hair_motion', {})
 sway_report = None
-if motion.get('enabled', True):
+if hair_v and motion.get('enabled', True):
     scalp_ids = {i for i, name in enumerate(mats) if is_hair(name, job) and 'scalp' in name.lower()}
     scalp_v = set()
     for p, mi in zip(me.polygons, mat_index):

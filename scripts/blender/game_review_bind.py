@@ -317,6 +317,9 @@ def limb_enclosure(max_m, cap=4, rays=16, wrap=13):
       not wrap it, and the folds of a skirt round a thumb pressed into it (Ennix, 2026-12-19: 0.6 cm away) lie
       farther out than a glove's. A garment that is one piece with its sleeve keeps the forearm's weight on that
       piece within reach of a sleeved forearm (none on Ennix; a flap sewn on a sleeve should keep it);
+    - a sleeve that ends at the elbow wraps the upper arm and not the forearm. It keeps the forearm's weight as far
+      out as it reaches round the arm just above the elbow: without it the Raider's rolled cuff (its own piece) bent
+      with the forearm while the sleeve it is rolled from stayed, and the elbow opened (2026-12-23);
     - a finger's weight stays only on a part that also wraps the hand (a glove, a body that is one piece with its
       hands): Ennix's left thumb tip pressed into his coat skirt, and its folds wrapped the tip within 2 cm
       (attempt11, 27 vertices);
@@ -442,7 +445,27 @@ def limb_enclosure(max_m, cap=4, rays=16, wrap=13):
                 a, b = segment['hand_' + s]
                 worn[(pid, s)] = any(wrapped(pid, 'hand_' + s, k / 8, a, b - a, min(max_m, 0.06)) for k in range(9))
         return worn[(pid, s)]
+    sleeves = {}
+
+    def sleeve_reach(pid, s):
+        """How far from the elbow a piece that wraps the arm just above it reaches round the arm; 0 if it does not."""
+        if (pid, s) not in sleeves:
+            sleeves[(pid, s)] = 0.0
+            if 'upperarm_' + s in segment and 'lowerarm_' + s in segment:
+                a, b = segment['upperarm_' + s][0], segment['lowerarm_' + s][0]
+                axis = (b - a) / max(float(np.linalg.norm(b - a)), 1e-12)
+                side = np.cross(axis, [0.0, 0.0, 1.0] if abs(axis[2]) < 0.9 else [1.0, 0.0, 0.0])
+                side /= np.linalg.norm(side)
+                other = np.cross(axis, side)
+                for back in (0.02, 0.04):      # the hem may be cut at a slant: two rings
+                    far = [hit[3] for k in range(rays) if (hit := tree_of(pid).ray_cast(
+                        Vector(b - axis * back), Vector(math.cos(2 * math.pi * k / rays) * side
+                                                        + math.sin(2 * math.pi * k / rays) * other), max_m))[0] is not None]
+                    if len(far) >= wrap:      # the middle of the hits: a coat's side one ray meets is not the sleeve
+                        sleeves[(pid, s)] = max(sleeves[(pid, s)], min(max_m, 1.5 * float(np.median(far))))
+        return sleeves[(pid, s)]
     released, own = {}, limb.copy()
+    kept_sleeve = 0
     for s in 'lr':
         for gi in chain(s, False):
             if names[gi] not in segment:
@@ -456,6 +479,10 @@ def limb_enclosure(max_m, cap=4, rays=16, wrap=13):
                 d = float(np.linalg.norm(P[i] - q))
                 if not (d < reach_of(gi) and wrapped(int(part[i]), gi, u, a, ab)
                         and (not finger or wears_hand(int(part[i]), s))):
+                    if names[gi].split('_')[0] == 'lowerarm' and float(
+                            np.linalg.norm(P[i] - segment['lowerarm_' + s][0])) < sleeve_reach(int(part[i]), s):
+                        kept_sleeve += 1
+                        continue
                     W[i, gi] = 0.0
                     released[s] = released.get(s, 0) + 1
     for s in 'lr':
@@ -487,6 +514,7 @@ def limb_enclosure(max_m, cap=4, rays=16, wrap=13):
         own |= back
         kept += int(back.sum())
     report['given_back_to_the_hand'] = kept
+    report['sleeve_ends_at_the_elbow'] = kept_sleeve
     lost = before.sum(axis=1) - W.sum(axis=1)
     changed = np.nonzero(lost > 1e-4)[0]
     report.update({'released_vertices': released, 'changed_vertices': int(len(changed)),

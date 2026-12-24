@@ -36,6 +36,7 @@ reuse an attempt it says which setting differs; build in full then.
 | On screen | Cause | Recipe setting |
 |---|---|---|
 | Coat side fans out when the arms rise | The arm hangs against the coat in the bind pose, so the coat follows it | `bind.sleeve_hold_cm`: 9 |
+| A short or rolled sleeve opens at the elbow when the arm bends | The sleeve stayed with the upper arm while its cuff went with the forearm | Rebuild. The road keeps such a sleeve bending since 2026-12-23; `limb_enclosure.sleeve_ends_at_the_elbow` in the bind receipt is above 0 |
 | Skirt kicks up or flares on a climbing wall | The spring skirt does not know the wall | An Aether Coat review with `RAC_COAT_WALL_FLARE` 0 ([V11 coat and speed review](GAME_REVIEW.md#v11-coat-and-speed-review)) |
 | Under layer comes through the outer one | Layers follow different bones | `bind.layer_follow_mm`: 20 is the default; check it is not 0 |
 | Palms face the wrong way on the glider, or the bar misses the fists | The glide was fitted to another body | Leave `unreal.glider_grip` on; check `bar_measured` is true on both sides in `06-unreal/import.json` |
@@ -43,7 +44,7 @@ reuse an attempt it says which setting differs; build in full then.
 | Hands miss the wall or ledge | Another body's reach | `unreal.climb_reach`: `"auto"` |
 | Cloth is the wrong colour, trims are right | | `material_look` with `cloth_tint` (below) |
 | The outfit or build is not the drawing's: belt, hem, folds, trims, proportions | The generated model drifted from its concept | Not a recipe setting. `rac match-artwork` on the character GLB, before rigging ([MATCH_ARTWORK.md](MATCH_ARTWORK.md)) |
-| Neck or ears glow red up close | Light scatters too far through the skin | `skin_look.scatter`: lower it from 1; 0.1 in hard close light |
+| Face, neck or ears glow red where light meets shadow | The skin profile holds the engine's starting values, so red light spreads across the whole head | Rebuild. Since 2026-12-23 the import writes measured skin into the profile. `skin_look.scatter` below 1 only hides it |
 | Everything is flat grey, once | Shaders were still compiling | Nothing. Take the picture again |
 
 **Recolouring cloth.** `cloth_tint` moves grey and blue cloth and leaves gold, leather and teal detail alone. `tint` is

@@ -180,14 +180,36 @@ def import_texture(file, srgb, kind):
     return tex
 
 
+SKIN_DEPTH_MM = (3.67, 1.37, 0.68)
+SKIN_ALBEDO = (0.44, 0.22, 0.13)
+"""How far red, green and blue light spreads in real skin, and its colour (Jensen et al. 2001, "skin1")."""
+
+
 def skin_profile():
-    """UE's Burley skin profile (its defaults); one per review."""
+    """A Burley skin profile with measured skin in it; one per review.
+
+    A profile made by the factory holds the engine's raw starting values, which are not skin: red light spreads across
+    the whole head and green a couple of millimetres, so every shadow edge on the Raider's face went blood red
+    (2026-12-23). Lowering skin_look.scatter only hides that."""
     name = f'SSP_{TAG}_Skin'
     path = f'{DEST}/{name}'
     if unreal.EditorAssetLibrary.does_asset_exist(path):
-        return unreal.load_asset(path)
-    profile = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, DEST, unreal.SubsurfaceProfile,
-                                                                       unreal.SubsurfaceProfileFactory())
+        profile = unreal.load_asset(path)
+    else:
+        profile = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, DEST, unreal.SubsurfaceProfile,
+                                                                           unreal.SubsurfaceProfileFactory())
+    # the engine stores the mean free path (cm); the measured figure is the diffuse one. SubsurfaceScatteringMath.h:
+    free_path = [depth / 10 * 0.6 * (1.85 - a + 7 * abs(a - 0.8) ** 3) / (3.5 + 100 * (a - 0.33) ** 4)
+                 for depth, a in zip(SKIN_DEPTH_MM, SKIN_ALBEDO)]
+    longest = max(*free_path, 0.1)      # the engine's smallest distance
+    settings = profile.get_editor_property('settings')
+    for prop, value in {'surface_albedo': unreal.LinearColor(*SKIN_ALBEDO, 1),
+                        'mean_free_path_color': unreal.LinearColor(*[x / longest for x in free_path], 1),
+                        'mean_free_path_distance': longest,
+                        'world_unit_scale': 1 / 3,      # life size: the shader multiplies by its kernel size, 3
+                        'enable_burley': True, 'enable_mean_free_path': True}.items():
+        settings.set_editor_property(prop, value)
+    profile.set_editor_property('settings', settings)
     save(profile)
     return profile
 
