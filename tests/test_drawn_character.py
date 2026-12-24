@@ -94,6 +94,7 @@ def test_profile_match_stays_on_the_face(scale, high):
 
 def test_garment_edges_line_up_and_plain_cloth_is_stretched_evenly():
     """Row by row matching repeated rows inside one plain garment and smeared the porter's trousers."""
+    pytest.importorskip('numba')                          # the drawn-character steps need it; CI has no use for it
     import label
     shirt, apron, legs = [2., 0, 0], [0, 2., 0], [0, 0, 2.]
 
