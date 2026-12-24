@@ -12,6 +12,7 @@ RAC_HUMAN_TEMPLATE (the hm08 template .npz the hands and ears come from).
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -86,6 +87,24 @@ def commands(step, path, before):
     return [py({'views': 'make_views.py'}.get(step, step + '.py'))]
 
 
+def recipe(path):
+    """The game review recipe for this character (docs/GAME_REVIEW.md), with what only this build knows filled in."""
+    spec, work = json.loads(path.read_text(encoding='utf-8')), path.parent
+    height, talking = spec['height_m'] * 100, spec.get('face') == 'talking'
+    hold = round(9 * height / 175)                      # cloth is held close to the arm in proportion to the wearer
+    name = ''.join(w[:1].upper() + w[1:] for w in re.split(r'[^A-Za-z0-9]+', spec.get('name') or work.name) if w)
+    out = {'schema': 'reference-asset-compiler.game-review-recipe.v1', 'name': name if name[:1].isalpha() else 'C' + name, 'version': 'V1',
+           'source': 'face/rig/character-face.glb' if talking else 'character.glb', 'height_cm': [round(height * .9), round(height * 1.1)],
+           'character_tier': 'hero', 'skin_materials': ['Skin'], 'hair_materials': ['Hair'],
+           'bind': {'sleeve_hold_cm': hold, 'upperarm_reach_cm': hold, **({'leg_split_cm': round(7 * height / 175)} if spec.get('apron') else {})},
+           'hair_look': {'shading': 'default', 'specular': .12, 'roughness': .8, 'albedo': .65}}
+    if talking:
+        out['face_bones'] = True
+    if spec.get('face_points'):                         # no grown person: joints from the drawing, and no human body to check them with
+        out.update(drawn_points='points.json', body_fit=False)
+    return out
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('character')
@@ -108,6 +127,10 @@ def main():
                 print(log.read_text(encoding='utf-8', errors='replace')[-2500:])
                 raise SystemExit(f'stopped at {step}; the whole log is {log}')
         print(f'{step} {time.time() - start:.0f} s', flush=True)
+    to = path.parent / 'game-review.json'
+    if a.until == STEPS[-1] and not to.exists():        # an edited one is yours
+        to.write_text(json.dumps(recipe(path), indent=1), encoding='utf-8')
+        print(f'wrote {to}: the recipe for scripts/run_game_review.ps1')
 
 
 if __name__ == '__main__':

@@ -366,6 +366,7 @@ def test_a_face_is_sewn_into_its_hole_without_a_gap():
 
 
 def test_above_the_chin_the_close_up_scan_rules_even_far_out():
+    pytest.importorskip('numba')
     from common import head_rules
     P = np.array([[.3, 0, 1.2], [.3, 0, .9], [0, 0, .9], [0, 0, .7]])      # an ear, a shoulder, the neck, the chest
     z = {'join': (.8, .15, 0)}
@@ -374,6 +375,7 @@ def test_above_the_chin_the_close_up_scan_rules_even_far_out():
 
 
 def test_an_eyebrow_a_lock_of_hair_touches_is_still_an_eyebrow():
+    pytest.importorskip('numba')
     import cv2
     from label import HAIR, SIZE, SKIN, other_brow
     im = np.full((SIZE, SIZE, 3), (120, 190, 150), np.uint8)
@@ -404,6 +406,7 @@ def test_a_talking_face_is_rigged_after_the_paint(tmp_path, monkeypatch):
 
 
 def test_a_lock_is_hair_only_where_there_is_a_forehead_behind_it():
+    pytest.importorskip('numba')
     from label import HAIR, SIZE, SKIN, locks
     face = np.zeros((68, 2))
     c = SIZE // 2
@@ -431,6 +434,7 @@ def test_an_eyeball_narrows_only_where_no_look_can_uncover_it():
 
 
 def test_a_button_is_found_where_the_picture_has_it_not_where_the_map_does():
+    pytest.importorskip('numba')
     import cv2
     from codes import buttons
     lab = np.zeros((200, 200, 3), np.float32) + (40, 20, 10)
@@ -517,6 +521,7 @@ def braces(belt=(110, 65, 45), strap=(30, 85, 95), shirt=(205, 105, 45)):
 
 
 def test_a_strap_has_no_rim_of_belt():
+    pytest.importorskip('numba')
     import codes
     im, k = braces()
     out = codes.own_colours(im, k, [True, True, True])
@@ -525,6 +530,7 @@ def test_a_strap_has_no_rim_of_belt():
 
 
 def test_garments_of_nearly_one_colour_stay_as_the_coded_picture_has_them():
+    pytest.importorskip('numba')
     import codes
     im, k = braces(belt=(72, 58, 48), strap=(66, 56, 50), shirt=(76, 60, 46))
     im = (im.astype(int) + np.random.default_rng(0).integers(-9, 10, im.shape)).clip(0, 255).astype(np.uint8)
@@ -592,3 +598,36 @@ def test_an_unseen_crease_in_the_hair_is_no_highlight():
     P = np.random.default_rng(1).uniform(0, .05, (2000, 3))
     out = paint.no_glint(P, col, keep)
     assert np.allclose(out[:300], .6) and out[1900:].max() < .17
+
+
+def test_the_build_writes_a_recipe_the_game_review_accepts(tmp_path):
+    from reference_asset_compiler import game_review
+    folder = tmp_path / 'the-goblin'
+    (folder / 'face/rig').mkdir(parents=True)
+    (folder / 'face/rig/character-face.glb').write_bytes(b'glTF')
+    (folder / 'character.glb').write_bytes(b'glTF')
+    (folder / 'points.json').write_text(json.dumps({'schema': game_review.DRAWN_POINTS_SCHEMA}))
+    spec = folder / 'character.json'
+    spec.write_text(json.dumps({'height_m': 1.2, 'face_points': {}}))
+    person = build.recipe(spec)
+    assert person['height_cm'] == [108, 132] and person['name'] == 'TheGoblin' and 'drawn_points' not in person
+    spec.write_text(json.dumps({'height_m': 1.2, 'apron': True, 'face_points': {'chin': [1, 2]}}))
+    creature = build.recipe(spec)
+    assert creature['drawn_points'] == 'points.json' and creature['body_fit'] is False and creature['bind']['leg_split_cm'] == 5
+    (folder / 'game-review.json').write_text(json.dumps(creature))
+    job = game_review.resolve(folder / 'game-review.json', tmp_path / 'out', ROOT)
+    assert job['drawn_points'].endswith('points.json') and not job['body_fit']
+    assert 'drawn_points' in game_review.same_rig_inputs(job, {**job, 'drawn_points_sha256': None})
+
+
+def test_the_lip_a_floor_shadow_leaves_round_a_sole_is_taken_in():
+    pytest.importorskip('numba')
+    import pieces
+    a = np.linspace(0, 2 * np.pi, 60, endpoint=False)
+    rings = [(.06, 0.), (.06, .004), (.04, .006), (.04, .02), (.04, .05), (.03, 1.2)]                # 2 cm of lip under a round foot
+    P = np.concatenate([np.c_[r * np.cos(a), r * np.sin(a), np.full(60, z)] for r, z in rings])
+    T = np.array([t for k in range(5) for i in range(60) for t in
+                  ((k * 60 + i, k * 60 + (i + 1) % 60, k * 60 + 60 + i), (k * 60 + (i + 1) % 60, k * 60 + 60 + (i + 1) % 60, k * 60 + 60 + i))])
+    out = pieces.no_lip(P, T, 1.2)
+    assert np.linalg.norm(out[:, :2], axis=1).max() < .0435 and np.array_equal(out[120:], P[120:])
+    assert np.array_equal(pieces.no_lip(out, T, 1.2), out) or np.abs(pieces.no_lip(out, T, 1.2) - out).max() < .001

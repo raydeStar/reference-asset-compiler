@@ -522,6 +522,9 @@ class Painter:
             low += b * g[:, None]
             ls += g
             fine += np.where(w[:, None] > 0, col - b, 0) * q[:, None]
+        if skin:                                                # strokes and pores come in as a picture begins to see, not at its very edge
+            strong = np.abs(fine / np.maximum(ws, 1e-9)[:, None]).max(1)          # a brow's thin end is a line all the same
+            fine *= np.maximum(np.clip(m / .06, 0, 1), np.clip((strong - .10) / .06, 0, 1))[:, None]
         out = low / np.maximum(ls, 1e-9)[:, None] + fine / np.maximum(ws, 1e-9)[:, None]
         return np.where(ls[:, None] > 1e-7, out, acc / np.maximum(ws, 1e-9)[:, None]).clip(0, 1).astype(np.float32), m
 
@@ -673,7 +676,8 @@ class Painter:
                 far = cv2.distanceTransform(1 - cv2.dilate(odd, np.ones((7, 7))), cv2.DIST_L2, 5)
                 v.plain = np.clip(far / 10, 0, 1)
             px = (v.pixels(P) * 512 / v.image.shape[0]).astype(int).clip(0, 511)
-            q = np.where((P[:, 1] < back) & face, v.plain[px[:, 1], px[:, 0]], 1) * (1 - sees)
+            q = np.where(face, v.plain[px[:, 1], px[:, 0]], 1)
+            q = (q + (1 - q) * np.clip((P[:, 1] - back) / .02, 0, 1)) * (1 - sees)        # no line where the temples begin
             looks[i] = (looks[i][0], looks[i][1] * q, *looks[i][2:])
 
     def mouth_line(self, P, col, wt, i, wide=.0011):

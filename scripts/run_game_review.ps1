@@ -147,12 +147,13 @@ if ($ReuseFrom) {
     Invoke-Blender '01-single' @('--python', (Join-Path $repoRoot 'scripts\blender\game_review_single_mesh.py'), '--', $jobPath)
 
     $rigLandmarks = @()
+    $drawn = @(if ($job.PSObject.Properties['drawn_points'] -and $job.drawn_points) { '--drawn-points', [string]$job.drawn_points })
     $armJoints = if ($job.PSObject.Properties['arm_joints']) { [string]$job.arm_joints } else { 'template' }
     $bodyFit = $job.PSObject.Properties['body_fit'] -and $job.body_fit
-    if ($job.hand_fit -or $bodyFit -or $armJoints -ne 'template') {
+    if ($job.hand_fit -or $bodyFit -or $drawn -or $armJoints -ne 'template') {
         $landDir = $paths.landmarks
-        Invoke-Blender '02a-landmarks' @('--python', (Join-Path $repoRoot 'scripts\blender\derive_humanoid_landmarks.py'), '--',
-            $paths.single, $landDir, '--profile', (Join-Path $repoRoot 'profiles\skeletons\ue5_manny.json'), '--arm-joints', $armJoints)
+        Invoke-Blender '02a-landmarks' (@('--python', (Join-Path $repoRoot 'scripts\blender\derive_humanoid_landmarks.py'), '--',
+            $paths.single, $landDir, '--profile', (Join-Path $repoRoot 'profiles\skeletons\ue5_manny.json'), '--arm-joints', $(if ($drawn) { 'template' } else { $armJoints })) + $drawn)
         $landmarksFile = Join-Path $landDir 'humanoid-landmarks.json'
         $derived = Read-Json $landmarksFile
         if ($derived.PSObject.Properties['arm_joints']) { $receipt.arm_joints = $derived.arm_joints; Save-Receipt }
@@ -222,8 +223,8 @@ if ($ReuseFrom) {
         throw "Manny's reference pose is missing ($($job.manny_refpose)). Dump it with the editor closed: UnrealEditor-Cmd.exe <project> -run=pythonscript -script=`"scripts\ue5\dump_manny_reference.py $(Split-Path $job.manny_refpose)`""
     }
     New-Item -ItemType Directory -Force -Path (Split-Path $paths.manny) | Out-Null
-    Invoke-Logged -Step '03-manny' -Exe $blenderPath -Arguments @('--background', '--python-exit-code', '1', $rigged,
-        '--python', (Join-Path $repoRoot 'scripts\blender\manny_axes.py'), '--', $job.manny_refpose, $paths.manny)
+    Invoke-Logged -Step '03-manny' -Exe $blenderPath -Arguments (@('--background', '--python-exit-code', '1', $rigged,
+        '--python', (Join-Path $repoRoot 'scripts\blender\manny_axes.py'), '--', $job.manny_refpose, $paths.manny) + @(if ($drawn) { '--level-feet' }))
     $neckPng = Join-Path (Split-Path $paths.finish) 'neck-pose.png'
     Invoke-Logged -Step '04-finish' -Exe $blenderPath -Arguments @('--background', '--python-exit-code', '1', $paths.manny,
         '--python', (Join-Path $repoRoot 'scripts\blender\game_review_finish.py'), '--', $jobPath, $paths.finish, $neckPng)

@@ -45,7 +45,7 @@ Usage:
       scripts/blender/derive_humanoid_landmarks.py -- \
       <mesh.fbx|glb> <out_dir> [--profile profiles/skeletons/ue5_manny.json] \
       [--manny profiles/rigging/manny-reference-pose.json] [--no-overlays] \
-      [--arm-joints template|measured|measured_shoulder]
+      [--arm-joints template|measured|measured_shoulder] [--drawn-points points.json]
 """
 
 from __future__ import annotations
@@ -60,6 +60,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import drawn_joints  # noqa: E402
 from render_device import use_render_device  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -551,6 +552,8 @@ def main() -> int:
     shoulder_mode, arm_mode = arm_mode == "measured_shoulder", "template" if arm_mode == "template" else "measured"
     profile_path = Path(arg(argv, "--profile", str(ROOT / "profiles/skeletons/ue5_manny.json"))).resolve()
     manny_path = Path(arg(argv, "--manny", str(ROOT / "profiles/rigging/manny-reference-pose.json"))).resolve()
+    drawn_path = arg(argv, "--drawn-points", "")
+    drawn = drawn_joints.read(drawn_path) if drawn_path else None
     out_dir.mkdir(parents=True, exist_ok=True)
     landmarks_path = out_dir / "humanoid-landmarks.json"
     if landmarks_path.exists():
@@ -594,6 +597,7 @@ def main() -> int:
 
     joints = {}
     notes = []
+    own, fingers_drawn = None, []
 
     # Spine chain at Manny's height fractions, y from the mesh cross-section.
     for name in ("pelvis", "spine_01", "spine_02", "spine_03", "spine_04", "spine_05", "neck_01", "neck_02", "head"):
@@ -665,14 +669,24 @@ def main() -> int:
             notes.append("leg_{0}: could not be followed from inside; cloud centreline used".format(side))
         # centres run top (high z) to bottom; interpolate on z directly.
         zs = centres[:, 2]
+        knee_z = None
+        if drawn:
+            ankle_z = float(lo[2] + drawn["ankle_" + side][1])
+            knee_z = float(lo[2] + drawn["knee_" + side][1])
         def leg_xy(z):
             idx = np.argsort(zs)
             return np.array([np.interp(z, zs[idx], centres[idx, k]) for k in (0, 1)])
         hip_z = crotch_z + 0.04 * H
-        knee_z = ankle_z + 0.5 * (hip_z - ankle_z)
+        knee_z = knee_z or ankle_z + 0.5 * (hip_z - ankle_z)
         hx, hy = leg_xy(crotch_z - 0.02 * H)
         kx, ky = leg_xy(knee_z)
         ax_, ay = leg_xy(ankle_z + 0.02 * H)
+        if drawn:       # a big boot's toe cap pulls its middle forward: the leg's own line is where it is slimmest
+            rings = [slab(pts, z, 0.012 * H) for z in np.linspace(ankle_z, knee_z, 9)]
+            rings = [ring[sign * (ring[:, 0] - mid_x) > 0.01 * H] for ring in rings]
+            deep = [(float(np.ptp(ring[:, 1])), float(ring[:, 1].min() + ring[:, 1].max()) / 2) for ring in rings if len(ring) >= 8]
+            if deep:
+                ay = min(deep)[1]
         joints["thigh_" + side] = [float(hx), float(hy), float(hip_z)]
         joints["calf_" + side] = [float(kx), float(ky), float(knee_z)]
         joints["foot_" + side] = [float(ax_), float(ay), float(ankle_z)]
@@ -680,6 +694,17 @@ def main() -> int:
         toe_y = float(foot[:, 1].min()) if len(foot) else ay - 0.14 * H
         joints["ball_" + side] = [float(ax_), toe_y + 0.4 * (ay - toe_y), float(lo[2] + 0.005 * H)]
         joints["toe_end_" + side] = [float(ax_), toe_y, float(lo[2] + 0.005 * H)]
+
+    if drawn:
+        # The joints between the ones the drawing shows keep a person's spacing between them.
+        own = drawn_joints.own_heights(T, joints["thigh_l"][2] - lo[2], drawn["shoulder_l"][1], drawn["chin"], H)
+        for name in ("pelvis", "spine_01", "spine_02", "spine_03", "spine_04", "spine_05", "neck_01", "neck_02", "head"):
+            z = lo[2] + own(T[name][2])
+            y = drawn_joints.depth(cast, mid_x, z, 2 * H)
+            joints[name] = [mid_x, y if y is not None else joints[name][1], float(z)]
+        # A face and a lock of hair reach far in front of the neck: the skull's joint stands on the neck's line.
+        joints["head"][1] = joints["neck_02"][1] = joints["neck_01"][1]
+        notes.append("joints from the drawing: shoulders, elbows, wrists, knees and ankles; the spine spaced between them")
 
     # Hip joints above the pelvis turn the hips inside out: Remora's true hips (2026-12-21) are 5 cm over Manny's share.
     raised = spine_above_hips({k: joints[k][2] - lo[2] for k in ("pelvis", "spine_05")}, joints["thigh_l"][2] - lo[2],
@@ -699,6 +724,11 @@ def main() -> int:
                      & (cloud[:, 2] > lo[2] + 0.40 * H) & (cloud[:, 2] < lo[2] + 0.90 * H)]
 
     def template_shoulder(side_sign):
+        if drawn:
+            side = "l" if side_sign > 0 else "r"
+            x, z = drawn["shoulder_" + side]
+            y = drawn_joints.depth(cast, x, lo[2] + z, 2 * H)
+            return np.array([x, joints["spine_05"][1] if y is None else y, lo[2] + z])
         return np.array([mid_x + side_sign * T["upperarm_l"][0] * H,
                          joints["spine_05"][1] + (T["upperarm_l"][1] - T["spine_05"][1]) * H,
                          lo[2] + T["upperarm_l"][2] * H])
@@ -746,8 +776,56 @@ def main() -> int:
     # the collarbones start either side of the middle of the shoulders, so they come out the same length
     collar_x = float(np.mean([p[0] for p in measured_shoulders.values()])) if len(measured_shoulders) == 2 else mid_x
 
+    def place_arm(side, sign, shoulder, elbow, wrist, hand_end):
+        collar = T["clavicle_l"] * H
+        if own:         # as far out as this character is wide
+            collar = np.array([T["clavicle_l"][0] * abs(shoulder[0] - mid_x) / T["upperarm_l"][0], collar[1], own(T["clavicle_l"][2])])
+        joints["clavicle_" + side] = [collar_x + sign * collar[0], joints["spine_05"][1] + (T["clavicle_l"][1] - T["spine_05"][1]) * H, lo[2] + collar[2]]
+        joints["upperarm_" + side] = shoulder.tolist()
+        joints["lowerarm_" + side] = elbow.tolist()
+        joints["hand_" + side] = wrist.tolist()
+        joints["hand_end_" + side] = hand_end.tolist()
+
+        # Fingers and metacarpals: Manny's hand layout rotated onto the measured
+        # forearm and scaled to the measured forearm length.
+        manny_fore = T["hand_l"] - T["lowerarm_l"]
+        mesh_fore = wrist - elbow
+        scale = float(np.linalg.norm(mesh_fore) / np.linalg.norm(manny_fore))
+        if own:         # a cartoon's hand is not sized to its forearm
+            tip = 2 * T["middle_03_l"] - T["middle_02_l"]
+            scale = float(np.linalg.norm(hand_end - wrist) / np.linalg.norm(tip - T["hand_l"]))
+        mirror = np.array([sign, 1.0, 1.0])
+        rot = Vector(manny_fore * mirror).rotation_difference(Vector(mesh_fore)).to_matrix()
+        R = np.asarray(rot)
+        for name in T:
+            if not name.endswith("_l"):
+                continue
+            base = name[:-2]
+            if not any(base.startswith(d) for d in ("thumb", "index", "middle", "ring", "pinky")):
+                continue
+            offset = (T[name] - T["hand_l"]) * mirror * scale
+            joints[base + "_" + side] = (wrist + R @ offset).tolist()
+        seen = drawn_joints.fingers(cast, drawn, side, wrist, lo[2], 2 * H) if drawn else None
+        if seen:
+            for digit in ("index", "middle", "ring", "pinky"):      # as far along to the knuckle as a person's is
+                bone, line = digit + "_metacarpal_" + side, np.asarray(joints[digit + "_01_" + side]) - wrist
+                if bone in joints:
+                    share = float((np.asarray(joints[bone]) - wrist) @ line / (line @ line))
+                    joints[bone] = (wrist + share * (seen[digit + "_01"] - wrist)).tolist()
+            joints.update({name + "_" + side: p.tolist() for name, p in seen.items()})
+            fingers_drawn.append(side)
+
     # Arms: points outside the torso width between hip and head height.
     for side, sign in (("l", 1.0), ("r", -1.0)):
+        if drawn:
+            shoulder = template_shoulder(sign)
+            elbow, wrist = (np.array([x, drawn_joints.depth(cast, x, lo[2] + z, 2 * H) or shoulder[1], lo[2] + z])
+                            for x, z in (drawn["elbow_" + side], drawn["wrist_" + side]))
+            hand_end = drawn_joints.fingertip(pts, wrist, elbow)
+            if hand_end is None:
+                raise RuntimeError("arm_{0}: no hand beyond the drawing's wrist".format(side))
+            place_arm(side, sign, shoulder, elbow, wrist, hand_end)
+            continue
         arm = beyond_torso(sign, pts)
         if len(arm) < 50:
             raise RuntimeError("arm_{0}: too few vertices beyond the torso".format(side))
@@ -799,28 +877,7 @@ def main() -> int:
             arm_report[side].update(shoulder_facts[side], upper_arm_cm=round(float(np.linalg.norm(elbow - shoulder)) * 100, 1))
         elif shoulder_mode:
             arm_report[side].update(shoulder_facts[side])
-        joints["clavicle_" + side] = [collar_x + sign * T["clavicle_l"][0] * H, joints["spine_05"][1] + (T["clavicle_l"][1] - T["spine_05"][1]) * H, lo[2] + T["clavicle_l"][2] * H]
-        joints["upperarm_" + side] = shoulder.tolist()
-        joints["lowerarm_" + side] = elbow.tolist()
-        joints["hand_" + side] = wrist.tolist()
-        joints["hand_end_" + side] = hand_end.tolist()
-
-        # Fingers and metacarpals: Manny's hand layout rotated onto the measured
-        # forearm and scaled to the measured forearm length.
-        manny_fore = T["hand_l"] - T["lowerarm_l"]
-        mesh_fore = wrist - elbow
-        scale = float(np.linalg.norm(mesh_fore) / np.linalg.norm(manny_fore))
-        mirror = np.array([sign, 1.0, 1.0])
-        rot = Vector(manny_fore * mirror).rotation_difference(Vector(mesh_fore)).to_matrix()
-        R = np.asarray(rot)
-        for name in T:
-            if not name.endswith("_l"):
-                continue
-            base = name[:-2]
-            if not any(base.startswith(d) for d in ("thumb", "index", "middle", "ring", "pinky")):
-                continue
-            offset = (T[name] - T["hand_l"]) * mirror * scale
-            joints[base + "_" + side] = (wrist + R @ offset).tolist()
+        place_arm(side, sign, shoulder, elbow, wrist, hand_end)
 
     # Twist bones by Manny's fraction along each limb segment.
     def frac(a, b, f):
@@ -883,7 +940,7 @@ def main() -> int:
             # fingertip: continue the last phalanx by its own length
             p2 = np.asarray(joints["{0}_02_{1}".format(digit, side)])
             p3 = np.asarray(joints["{0}_03_{1}".format(digit, side)])
-            joints["{0}_tip_{1}".format(digit, side)] = (p3 + (p3 - p2)).tolist()
+            joints.setdefault("{0}_tip_{1}".format(digit, side), (p3 + (p3 - p2)).tolist())
             chain_child["{0}_03_{1}".format(digit, side)] = "{0}_tip_{1}".format(digit, side)
     for side in "lr":
         for name in ("ik_foot_", "ik_hand_"):
@@ -912,6 +969,8 @@ def main() -> int:
         "payload_fbx": str(mesh_path), "payload_fbx_sha256": sha256(mesh_path),
         "manny_reference": str(manny_path), "manny_reference_sha256": sha256(manny_path),
         "coordinate_space": "mesh_world_meters_blender_minus_y_forward",
+        "drawn_points": str(Path(drawn_path).resolve()) if drawn else None,
+        "fingers_from_drawing": fingers_drawn,
         "height_m": H, "midline_x": mid_x, "crotch_z": crotch_z,
         "method": ("Spine, neck and head at Manny's height fractions with y from mesh cross-sections; crotch and per-leg centrelines "
                    "from the mesh; arm centrelines from the mesh beyond the torso with the hand as the outer 10.5% of height; "

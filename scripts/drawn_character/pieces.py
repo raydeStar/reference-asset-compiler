@@ -9,6 +9,7 @@ Writes body/pieces.npz and scratch/lab-cut.jpg.
 import os
 import sys
 
+import cv2
 import numpy as np
 from common import CLOTH, HAIR, SKIN, Character, at_neckline, averaging, big_pieces, compact, graph, head_rules, islands, look, normals, zbuf
 from reference_asset_compiler import template_hands as th
@@ -299,6 +300,39 @@ def turned(c, s, a2, tgt, src):
     return out_
 
 
+def no_lip(P, T, H, cell=.0008, over=.0015):
+    """The body without the paper-thin lip a scan leaves round the soles, where the drawing has a shadow on the floor: what lies
+    lower than a hundredth of the height comes in to the outline a little further up."""
+    up, floor = .016 * H, P[:, 2].min()
+    tri = P[T[(P[T][..., 2].min(1) < floor + up) & (P[T][..., 2].max(1) >= floor + up)]]
+    low = np.flatnonzero(P[:, 2] < floor + .012 * H)
+    if not len(tri) or not len(low):
+        return P
+    s = tri[..., 2] - floor - up
+    q = [np.where((s[:, i] * s[:, j] < 0)[:, None], tri[:, i] + (tri[:, j] - tri[:, i]) * (s[:, i] / np.where(s[:, i] == s[:, j], 1, s[:, i] - s[:, j]))[:, None], np.nan)[:, :2]
+         for i, j in ((0, 1), (1, 2), (2, 0))]
+    at = P[low][:, :2].min(0) - 8 * cell
+    size = np.ceil((P[low][:, :2].max(0) - at) / cell).astype(int) + 8
+    im = np.zeros(size[::-1], np.uint8)
+    for e in np.stack(q, 1):
+        e = e[np.isfinite(e[:, 0])]
+        if len(e) == 2:
+            a, b = np.round((e - at) / cell).astype(int).tolist()
+            cv2.line(im, a, b, 1)
+    ring, _ = cv2.findContours(im, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    inside = cv2.drawContours(np.zeros_like(im), ring, -1, 1, -1)
+    px = np.round((P[low][:, :2] - at) / cell).astype(int).clip(0, size - 1)
+    out = inside[px[:, 1], px[:, 0]] == 0
+    edge = np.concatenate([r[:, 0] for r in ring]) * cell + at
+    d, j = cKDTree(edge).query(P[low][:, :2], workers=-1)
+    far = out & (d > over)
+    P = P.copy()
+    away = (P[low[far]][:, :2] - edge[j[far]]) / d[far][:, None]
+    P[low[far], :2] = edge[j[far]] + away * over
+    print(f'a lip round the soles, {1000 * d[far].max():.0f} mm wide at most, taken in' if far.any() else 'no lip round the soles')
+    return P
+
+
 def prepare(c):
     h, b = np.load(c.f('head/labelled.npz')), np.load(c.f('body/labelled.npz'))
     shift = np.array([0, float(np.load(c.f('head/shift.npy'))), 0])
@@ -308,6 +342,7 @@ def prepare(c):
     if not c.creature:                                             # a lock may hang over a cartoon's brow
         lab = np.where((lab == HAIR) & (np.abs(P[:, 0]) < .045 * r) & (P[:, 2] < hz(1.545)) & (P[:, 1] < nose + .1145 * r), SKIN, lab)
     B, T, lb, fr = drape(c, b['P'].astype(float), b['T'], b['fr']), b['T'], b['l'], b['fr']
+    B = no_lip(B, T, np.ptp(B[:, 2]))
     np.savez(c.f('body/clean.npz'), P=B.astype(np.float32), T=T, l=lb, fr=fr)
     P, join = onto_body(c, P, HT, B, T)
     d = {'body_V': B.astype(np.float32), 'body_T': T, 'head_V': P.astype(np.float32), 'head_T': HT, 'head_l': lab, 'head_s': h['sure'], 'join': np.array(join), 'chin': np.array(c.chin_z)}

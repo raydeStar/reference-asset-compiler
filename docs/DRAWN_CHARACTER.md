@@ -58,16 +58,18 @@ python scripts\drawn_character\build.py work\porter\character.json --from scan
 
 Open `scratch/compare.jpg`. The model is `character.glb`: metres, feet on the floor, facing the viewer, three materials
 (`Skin`, `Hair`, `Outfit`), about 65,000 triangles. Each material has a colour, a relief and a response picture
-(occlusion, roughness, metal), 8192 for the outfit and 4096 for skin and hair, also in `tex/final/`. Give it to [the game review road](GAME_REVIEW.md) or to
-`run_rig_candidate.ps1`. For the road, start from this:
+(occlusion, roughness, metal), 8192 for the outfit and 4096 for skin and hair, also in `tex/final/`.
 
-```json
-"skin_materials": ["Skin"], "hair_materials": ["Hair"],
-"bind": {"sleeve_hold_cm": 9, "upperarm_reach_cm": 9, "leg_split_cm": 7},
-"hair_look": {"shading": "default", "specular": 0.12, "roughness": 0.8, "albedo": 0.65}
+The build also writes `game-review.json`, the recipe for [the game review road](GAME_REVIEW.md): height, materials, sleeves
+and, for a creature, its joints from the drawing. It is written once; change it as you like.
+
+```powershell
+scripts\run_game_review.ps1 -Recipe work\porter\game-review.json -OutputDirectory work\porter\game-V1 -Through finish
 ```
 
-`leg_split_cm` is for an apron or skirt front that hangs past the crotch. Leave it out for trousers.
+`-Through finish` only rigs, on the processor, in about a minute. Look at `02-landmarks/overlay-front.png` there: each dot
+must lie in the joint it stands for. Then run it without `-Through` (add `-Face` for a talking face) for the game.
+For an apron or a skirt front that hangs past the crotch, put `"apron": true` in the character file before building.
 
 ## A cartoon or a creature
 
@@ -82,7 +84,8 @@ in pixels of `ref/front.png`:
 `l_` is the character's own left, on the right of the picture. The middle of each eye, the middle of the closed mouth line
 and the lowest point of the chin are enough; the outlines are traced from there. `measure` stops and asks for these when it
 finds no face. With `face_points` in the file nothing is measured by human proportions any more: the scan keeps its own
-hands and ears, and the head is laid on the drawing by its outline.
+hands and ears, and the head is laid on the drawing by its outline. Its skeleton comes from the drawing too: shoulders,
+elbows, wrists, every finger joint, knees and ankles. Placed by human shares, a goblin's shoulders were at eye level.
 
 If the artist also drew the side or the back, save it as `ref/left.png` (or `right`, `back`) and add `"drawn": ["front", "left"]`.
 A real drawing beats a made one. It must show the same pose at the same height as the front.
@@ -152,6 +155,7 @@ How a common fault looks on the model, and where it comes from:
 | A strap or belt twice, or with a rim in a third garment's colour | The side picture has it a little elsewhere, or the coded picture blurred its edge | Both are corrected when the garments' colours differ clearly. Two browns are left as coded: redraw `ref/map-*.png` |
 | A creature's collar has a rim of skin | The scan's collar is higher than the drawn one | Corrected in `label`; the log says `collar rim taken for neck` |
 | Streaks on the lids when he blinks | A brow close above the eye painted onto the folded lid | Lids take the colour of the skin round the eye. If it shows, look at `scratch/faces.jpg` and give the brow's place in `face_points` |
+| A thin lip on the floor round the soles | The scan took the drawn floor shadow for a surface | Taken in by `pieces`; the log says how wide it was |
 | A small dark mark on a creature's face | A drawn eye, brow or lock lands beside the modelled one | Dropped in `paint` when it is small. A large one means a view is out of line |
 | Laces or seams drawn twice | Two views disagree about where they are | Redraw the side view |
 

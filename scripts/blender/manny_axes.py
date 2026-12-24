@@ -17,7 +17,11 @@ solve, before the limbs aim: overriding it afterwards left each clavicle carryin
 correction as a roll about its own axis, which pitched the whole shoulder and handed about 17 degrees of twist on
 down the arm.
 
-  blender -b <rigged.blend> --python manny_axes.py -- <manny_refpose.json> <out.blend>
+--level-feet does the same for the feet of a character whose joints come from a drawing. A goblin's tall boots put his
+ankle twice as high as a person's, so the line from ankle to toe is far steeper than Manny's; aimed along it, his foot
+took Manny's rotations with the toes 4 cm in the air. With it the foot keeps its heading and has Manny's own slope.
+
+  blender -b <rigged.blend> --python manny_axes.py -- <manny_refpose.json> <out.blend> [--level-feet]
 
 manny_refpose.json is Epic's content dumped from a local project by scripts/ue5/dump_manny_reference.py: keep it in
 work/, never commit it.
@@ -31,6 +35,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from drawn_joints import level_toe  # noqa: E402
 from fit_ue5_manny_rig import M_UE, NON_DEFORM, P_AX, solve_frames  # noqa: E402
 
 a = sys.argv[sys.argv.index('--') + 1:]
@@ -54,7 +59,12 @@ for b in manny['bones']:
     if b['name'] not in J:
         J[b['name']] = M_UE @ np.array(b['pos'], float) / 100.0
 TORSO = ('pelvis', 'spine_01', 'spine_02', 'spine_03', 'spine_04', 'spine_05', 'neck_01', 'neck_02')
-order, Pe, Re, Rm = solve_frames(manny, J, exact=TORSO)
+aims = dict(J)
+if '--level-feet' in a:
+    at = {b['name']: M_UE @ np.array(b['pos'], float) for b in manny['bones']}
+    for s in 'lr':
+        aims[f'ball_{s}'] = level_toe(J[f'foot_{s}'], J[f'ball_{s}'], at[f'foot_{s}'], at[f'ball_{s}'])
+order, Pe, Re, Rm = solve_frames(manny, aims, exact=TORSO)
 parents = {b['name']: b['parent'] for b in manny['bones']}
 bpy.context.view_layer.objects.active = rig
 bpy.ops.object.mode_set(mode='EDIT')
