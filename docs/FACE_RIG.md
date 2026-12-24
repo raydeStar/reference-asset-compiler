@@ -84,6 +84,7 @@ rac face-rig character.glb work/face-rig `
 | `--node ROLE=NAME` | name a part the search misses (`skin`, `eyes`, `upper_teeth`, `lower_teeth`, `tongue`) |
 | `--shapes shapes.npz` | rebuild from an earlier bake without GNM (about 4 minutes for Ennix) |
 | `--blink-gain`, `--gaze`, `--teeth-back-mm`, `--teeth-scale` | the measured defaults: 1.2, 16 12, 2.5, 0.94 |
+| `--sewn` | for a GNM face sewn into another skin (`scripts/drawn_character` does this): points outside the seam are never taken for GNM's, and close neighbours move alike, so the seam does not fold |
 | `--no-lid-paint`, `--no-mouth-paint`, `--keep-mouth-materials` | leave a part of the surface as it was |
 
 `face-rig.json` records hashes, the placement, the matches, paint, masks, the
