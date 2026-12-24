@@ -156,6 +156,7 @@ How a common fault looks on the model, and where it comes from:
 | A creature's collar has a rim of skin | The scan's collar is higher than the drawn one | Corrected in `label`; the log says `collar rim taken for neck` |
 | Streaks on the lids when he blinks | A brow close above the eye painted onto the folded lid | Lids take the colour of the skin round the eye. If it shows, look at `scratch/faces.jpg` and give the brow's place in `face_points` |
 | A thin lip on the floor round the soles | The scan took the drawn floor shadow for a surface | Taken in by `pieces`; the log says how wide it was |
+| White or grey marks along a boot or an edge | The paper or the shadowed floor of a drawing counted as clothes | Trimmed off every picture by `paint`; clothes that are white all over keep all but their rim |
 | A small dark mark on a creature's face | A drawn eye, brow or lock lands beside the modelled one | Dropped in `paint` when it is small. A large one means a view is out of line |
 | Laces or seams drawn twice | Two views disagree about where they are | Redraw the side view |
 

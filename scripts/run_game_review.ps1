@@ -125,6 +125,9 @@ if ($job.neck_profile -and $job.neck_profile.wider_than_both_settings) {
         $job.neck_profile.peak_width_scale, $job.neck_profile.at_source_z_m)
 }
 if ($FaceLive -and -not $job.face_rig) { throw '-FaceLive needs a rac face-rig character (the recipe source has no face rig)' }
+if (-not $ReuseFrom -and -not (Test-Path -LiteralPath $job.manny_refpose)) {      # said now, not after ten minutes of rigging
+    throw "Manny's reference pose is missing ($($job.manny_refpose)). Dump it with the editor closed: UnrealEditor-Cmd.exe <project> -run=pythonscript -script=`"scripts\ue5\dump_manny_reference.py $(Split-Path $job.manny_refpose)`""
+}
 $paths = $job.paths
 $receipt.job = $jobPath
 $receipt.name = $job.name
@@ -219,7 +222,7 @@ if ($ReuseFrom) {
         $rigged = $paths.bound
         Save-Receipt
     }
-    if (-not (Test-Path -LiteralPath $job.manny_refpose)) {
+    if (-not (Test-Path -LiteralPath $job.manny_refpose)) {      # looked at before the rig too; it can go missing in between
         throw "Manny's reference pose is missing ($($job.manny_refpose)). Dump it with the editor closed: UnrealEditor-Cmd.exe <project> -run=pythonscript -script=`"scripts\ue5\dump_manny_reference.py $(Split-Path $job.manny_refpose)`""
     }
     New-Item -ItemType Directory -Force -Path (Split-Path $paths.manny) | Out-Null
@@ -299,6 +302,18 @@ $receipt.unreal = [ordered]@{ mesh = $import.mesh; retargeted = $import.retarget
 Save-Receipt
 if ($Through -eq 'unreal') { Write-Host "GAME_REVIEW_DONE through unreal: $out"; return }
 
+function Get-GameFailure([string] $What, [System.Diagnostics.Process] $Game, [bool] $Ended, [string] $Log) {
+    # why there are no pictures: the engine crashed, or it ran and never finished
+    if (-not $Ended) { return "no $What within $CloseupTimeoutSeconds s; see $Log" }
+    $said = @(if (Test-Path -LiteralPath $Log) { Select-String -LiteralPath $Log -Pattern '(Assertion failed: .*|Fatal error.*|Unhandled Exception.*)' })
+    $loaded = (Test-Path -LiteralPath $Log) -and (Select-String -LiteralPath $Log -SimpleMatch 'Bringing World' -Quiet)
+    $why = if ($said) { $said[0].Matches[0].Value.Trim() } else { "exit code $($Game.ExitCode), no reason in the log" }
+    if (-not $loaded) {
+        return "Unreal stopped while it was starting, before it loaded the character: $why. Run the same command once more into a new folder with -ReuseFrom $out; if it stops again, see $Log"
+    }
+    return "Unreal stopped after the level had loaded, so look at the character first: $why. See $Log"
+}
+
 function Start-Game([string] $Mode, [string] $Log) {
     $env:RAC_GAME_REVIEW_MODE = $Mode
     $res = $job.unreal.resolution
@@ -324,9 +339,10 @@ $waited = 0
 while (-not (Test-Path -LiteralPath $done) -and -not (Test-Path -LiteralPath $errorFile) -and -not $game.HasExited -and $waited -lt $CloseupTimeoutSeconds) {
     Start-Sleep -Seconds 2; $waited += 2
 }
+$ended = $game.HasExited
 if (-not $game.WaitForExit(30000)) { Stop-Process -Id $game.Id }      # only the game this script started
 if (Test-Path -LiteralPath $errorFile) { throw "the in-game script failed: see $errorFile" }
-if (-not (Test-Path -LiteralPath $done)) { throw "no closeups within $CloseupTimeoutSeconds s; see logs\07-closeups-engine.log" }
+if (-not (Test-Path -LiteralPath $done)) { throw (Get-GameFailure 'closeups' $game $ended (Join-Path $out 'logs\07-closeups-engine.log')) }
 if ($Baseline) {      # the game's own hero through the same clips, for the side-by-side
     $env:RAC_GAME_REVIEW_BASELINE = '1'
     $base = Start-Game 'closeups' (Join-Path $out 'logs\07-baseline-engine.log')
@@ -335,10 +351,11 @@ if ($Baseline) {      # the game's own hero through the same clips, for the side
     while (-not (Test-Path -LiteralPath $baseDone) -and -not (Test-Path -LiteralPath $errorFile) -and -not $base.HasExited -and $waited -lt $CloseupTimeoutSeconds) {
         Start-Sleep -Seconds 2; $waited += 2
     }
+    $ended = $base.HasExited
     if (-not $base.WaitForExit(30000)) { Stop-Process -Id $base.Id }      # only the game this script started
     $env:RAC_GAME_REVIEW_BASELINE = '0'
     if (Test-Path -LiteralPath $errorFile) { throw "the baseline in-game script failed: see $errorFile" }
-    if (-not (Test-Path -LiteralPath $baseDone)) { throw "no baseline within $CloseupTimeoutSeconds s; see logs\07-baseline-engine.log" }
+    if (-not (Test-Path -LiteralPath $baseDone)) { throw (Get-GameFailure 'baseline' $base $ended (Join-Path $out 'logs\07-baseline-engine.log')) }
 }
 $sheetArgs = @((Join-Path $PSScriptRoot 'game_review_sheet.py'), $out)
 if ($Compare) { $sheetArgs += @('--compare', (Get-FullPath($Compare))) }

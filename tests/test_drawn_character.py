@@ -631,3 +631,18 @@ def test_the_lip_a_floor_shadow_leaves_round_a_sole_is_taken_in():
     out = pieces.no_lip(P, T, 1.2)
     assert np.linalg.norm(out[:, :2], axis=1).max() < .0435 and np.array_equal(out[120:], P[120:])
     assert np.array_equal(pieces.no_lip(out, T, 1.2), out) or np.abs(pieces.no_lip(out, T, 1.2) - out).max() < .001
+
+
+def test_paper_and_shadowed_floor_are_not_part_of_the_character():
+    pytest.importorskip('numba')
+    import paint
+    im, mask = np.full((1000, 600, 3), .95), np.zeros((1000, 600), bool)
+    mask[100:950, 100:500] = True
+    im[100:950, 105:500] = [.4, .2, .1]                                          # a sliver of paper down one side
+    im[925:950, 250:350] = .75                                                   # the shadowed floor between two boots
+    im[300:400, 200:300] = .95                                                   # a white patch in the clothes
+    out = paint.no_backdrop(im, mask)
+    assert not out[200:900, 100:105].any() and not out[930:948, 255:345].any()
+    assert out[300:400, 200:300].all() and out[200:900, 110:490].all()
+    im[910:950, 105:500] = .9                                                    # white shoes stay
+    assert paint.no_backdrop(im, mask)[915:935, 120:480].mean() > .9

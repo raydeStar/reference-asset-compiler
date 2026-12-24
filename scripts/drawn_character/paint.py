@@ -104,6 +104,35 @@ def stray(im, seg, hair, before=None):
     return cv2.dilate(out, np.ones((3, 3)), iterations=int(3 * s)) > 0
 
 
+def no_backdrop(image, mask, near=.10, deep=.012):
+    """The outline without slivers of the paper behind: what has the backdrop's colour and touches the outside, no further in than
+    a hundredth of the picture, so that a white shirt keeps all but its rim."""
+    f = max(1, image.shape[0] // 2048)
+    im, m = image[::f, ::f], mask[::f, ::f]
+    if m.all() or not m.any():
+        return mask
+    paper = np.median(im[:max(2, im.shape[0] // 50)].reshape(-1, 3), 0)
+    pale = (np.abs(im - paper).max(2) < near) & m
+    rim = cv2.distanceTransform(m.astype(np.uint8), cv2.DIST_L2, 5) < deep * im.shape[0]
+
+    def outside(q):
+        n, lab = cv2.connectedComponents((q | ~m).astype(np.uint8), connectivity=4)
+        out = np.zeros(n, bool)
+        out[np.unique(lab[~m])] = True
+        out[0] = False
+        return out[lab] & m
+    cut = outside(pale & rim)
+    low = np.zeros_like(m)                                      # by the soles the shadowed floor between the feet goes too
+    y = np.flatnonzero(m.any(1))
+    low[int(y[-1] - .04 * (y[-1] - y[0])):] = True
+    grey = (np.abs(im - paper).max(2) < 3 * near) & (np.ptp(im - paper, axis=2) < near) & m & low
+    floor = outside(grey | cut)
+    if (floor & low).sum() < .45 * (m & low).sum():             # more than that is a pair of white shoes
+        cut |= floor
+    cut = cv2.dilate(cut.astype(np.uint8), np.ones((5, 5)))
+    return mask & (cv2.resize(cut, mask.shape[::-1], interpolation=cv2.INTER_NEAREST) == 0)
+
+
 class Painter:
     def __init__(self, c, size):
         self.c, self.n = c, size
@@ -123,6 +152,7 @@ class Painter:
 
     def view(self, v, cls, weight, sharpness, shrink, edge=70):
         v.weight, v.sharpness, v.cls = weight, sharpness, cls
+        v.mask = no_backdrop(v.image, v.mask > 0)
         v.mask = cv2.erode((v.mask > 0).astype(np.uint8), np.ones((shrink, shrink))) > 0
         v.Z = zbuf(v.pixels(self.V) - .5, v.depth(self.V), self.T, *v.image.shape[:2])
         # just behind the edge of something nearer a picture shows that thing, drawn a little wider than it was built
@@ -507,7 +537,8 @@ class Painter:
                 ws += q
             return acc / np.maximum(ws, 1e-9)[:, None], m
         acc, ws, bw = np.zeros_like(looks[0][0]), np.zeros(len(m)), np.zeros(len(m))
-        low, ls, fine = np.zeros_like(acc), np.zeros(len(m)), np.zeros_like(acc)
+        low, ls, fine, strong = np.zeros_like(acc), np.zeros(len(m)), np.zeros_like(acc), np.zeros(len(m))
+        raw = np.zeros_like(acc)
         for n, (col, w) in enumerate(looks):
             if n and again[n]:
                 col = again[n](acc / np.maximum(ws, 1e-9)[:, None], np.where(ws > 1e-6, bw, 0), col)
@@ -521,10 +552,13 @@ class Painter:
             g = sure ** 2 if skin else np.where(w > 0, sure ** 1.5 * np.minimum(w / .05, 1), 0)
             low += b * g[:, None]
             ls += g
-            fine += np.where(w[:, None] > 0, col - b, 0) * q[:, None]
-        if skin:                                                # strokes and pores come in as a picture begins to see, not at its very edge
-            strong = np.abs(fine / np.maximum(ws, 1e-9)[:, None]).max(1)          # a brow's thin end is a line all the same
-            fine *= np.maximum(np.clip(m / .06, 0, 1), np.clip((strong - .10) / .06, 0, 1))[:, None]
+            k = np.minimum(sure / .3, 1)[:, None] if skin else 1     # strokes and pores come in over a finger's width, not at a picture's very edge
+            fine += np.where(w[:, None] > 0, col - b, 0) * q[:, None] * k
+            strong += np.where(w > 0, np.abs(col - b).max(1), 0) * q
+            raw += np.where(w[:, None] > 0, col - b, 0) * q[:, None]
+        if skin:                                                # a brow's thin end is a line all the same
+            line = np.clip((strong / np.maximum(ws, 1e-9) - .10) / .06, 0, 1)[:, None]
+            fine = line * raw + (1 - line) * fine * np.clip(m / .06, 0, 1)[:, None]
         out = low / np.maximum(ls, 1e-9)[:, None] + fine / np.maximum(ws, 1e-9)[:, None]
         return np.where(ls[:, None] > 1e-7, out, acc / np.maximum(ws, 1e-9)[:, None]).clip(0, 1).astype(np.float32), m
 
