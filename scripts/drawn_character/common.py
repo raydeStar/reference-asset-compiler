@@ -22,11 +22,23 @@ SKIN, HAIR, CLOTH = 1, 2, 3          # labels on the head and in its pictures
 EYES_TO_CHIN_M, CHIN_Z_M = .1065, 1.432   # the head the limits below were set on
 
 
+# what `materials` in a character file may say:
+#            pattern   pitch mm  relief mm  roughness  metal
+SURFACES = {'linen': ('plain', 1.25, .16, .86, 0), 'cotton': ('plain', 1.0, .10, .82, 0), 'canvas': ('plain', 1.7, .24, .80, 0),
+            'burlap': ('plain', 2.6, .5, .95, 0), 'denim': ('twill', 1.4, .18, .78, 0), 'wool': ('twill', 2.0, .28, .94, 0),
+            'knit': ('knit', 3.6, .7, .92, 0), 'silk': ('twill', .9, .03, .38, 0), 'felt': ('fuzz', 2.2, .15, .97, 0),
+            'leather': ('grain', 2.2, .16, .50, 0), 'suede': ('fuzz', 1.4, .1, .92, 0), 'wood': ('fuzz', 1.5, .05, .62, 0),
+            'metal': ('fuzz', 1.0, .02, .34, 1)}
+
+
 class Character:
     def __init__(self, path):
         self.path = Path(path).resolve()
         self.work = self.path.parent
         self.spec = json.loads(self.path.read_text(encoding='utf-8'))
+        bad = {k: v for k, v in (self.spec.get('materials') or {}).items() if v not in SURFACES}
+        if bad:
+            raise SystemExit(f'{self.path.name}, materials: {bad} is not one of {", ".join(SURFACES)}')
         p = self.points = json.loads((self.work / 'points.json').read_text())
         self.S, self.cx, self.floor = p['px_per_m'], p['centre_x'], p['floor_y']
         self.face = np.array(p['face'])
@@ -39,6 +51,11 @@ class Character:
 
     def f(self, name):
         return str(self.work / name)
+
+    @property
+    def creature(self):
+        """No human face, by the character file's `face_points`: the scan keeps its own ears and hands, nothing is measured by a person's proportions."""
+        return bool(self.spec.get('face_points'))
 
     def opt(self, name, default):
         return (self.spec.get('settings') or {}).get(name, default)
@@ -70,6 +87,22 @@ class Character:
 
     def save(self, name, **arrays):
         np.savez(self.f(name), **arrays)
+
+
+def at_neckline(c, P):
+    """The drawn neckline at points of the model, seen from the front: metres from it (above 0 is skin) and trust."""
+    d = np.load(c.f('body/neckline.npz'))
+    x0, y0, up = d['at']
+    q = ((np.c_[c.cx + P[:, 0] * c.S, c.floor - P[:, 2] * c.S] - [x0, y0]) * up - .5).astype(np.float32)
+    get = lambda im, out: np.concatenate([cv2.remap(im, a[:, 0:1], a[:, 1:2], cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=out)[:, 0] for a in np.array_split(q, len(q) // 30000 + 1)])  # noqa: E731
+    return get(d['far'], -1.), get(d['trust'], 0.)
+
+
+def head_rules(z, P):
+    """Above 0 where the close-up head scan is the one to go by, in metres from where the body scan takes over (`z`: body/fuse-in.npz)."""
+    zs, xs, _ = z['join']
+    low = np.minimum(P[:, 2] - zs, xs - np.abs(P[:, 0]))              # its bust, not as far out as it was cut off
+    return np.maximum(low, P[:, 2] - z['chin']) if 'chin' in z else low          # above the chin all of it, long ears and all
 
 
 @njit(cache=True)

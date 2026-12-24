@@ -1,0 +1,1091 @@
+"""A face that can talk: Google's GNM Head bent onto this character, whatever his proportions.
+
+  python face.py <character.json>
+
+GNM brings what a scan never has: lids that close, a mouth that opens, teeth, a tongue, eyeballs, and 68 expressions. Its
+eyes, mouth, nose, jaw and brows are laid on the drawn ones, its skin is pressed onto the scan, and every expression is bent
+the same way. The middle of the scan's face is then replaced by it. Off unless the character file says `"face": "talking"`.
+
+Reads body/pieces.npz, head/front.png and a baked GNM average (`face/shapes.npz`, made here when missing: `RAC_GNM_PYTHON`).
+Writes body/pieces.npz (with the new face in it) and face/fitted.npz, the shapes `rac face-rig` takes as they are.
+"""
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import cv2
+import face_marks
+import numpy as np
+from common import Character, averaging, graph, normals, zbuf
+from numba import njit
+from scipy import ndimage
+from scipy.interpolate import RBFInterpolator
+from scipy.spatial import cKDTree
+
+to_char = lambda p: np.stack([p[..., 0], -p[..., 2], p[..., 1]], -1)  # noqa: E731   GNM's y up, z forward -> z up, facing -y
+to_gltf = lambda p: np.stack([p[..., 0], p[..., 2], -p[..., 1]], -1)  # noqa: E731
+
+
+def bake(c):
+    """GNM's average head and what each of its 68 expressions does to it."""
+    f = c.work / 'face/shapes.npz'
+    if f.exists():
+        return np.load(f)
+    gnm = os.environ.get('RAC_GNM_PYTHON')
+    if not gnm:
+        raise SystemExit('FACE: a talking face needs GNM. Set RAC_GNM_PYTHON (docs/BODY_FIT.md says how), or take "face" out of the character file.')
+    f.parent.mkdir(exist_ok=True)
+    np.savez(c.f('face/average.npz'), identity=np.zeros(253, np.float32))
+    worker = Path(__file__).resolve().parents[2] / 'src/reference_asset_compiler/face_rig_worker.py'
+    sys.path.insert(0, str(worker.parents[1]))
+    from reference_asset_compiler.face_rig import _gnm_env
+    env = _gnm_env(os.environ.get('RAC_GNM_ROOT'), os.environ.get('GNM_CACHE_DIR'))
+    subprocess.run([gnm, '-P', str(worker), c.f('face/average.npz'), '-', 'expr', str(f.parent)], check=True, env=env)
+    return np.load(f)
+
+
+def chain(F, inner, rim):
+    """The rim of an opening as a closed loop of vertices."""
+    a, b = inner[F].all(1), ~inner[F].all(1)
+    e = lambda f: {tuple(sorted(x)) for t in f for x in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0]))}  # noqa: E731
+    both = e(F[a & rim[F].any(1)]) & e(F[b & rim[F].any(1)])
+    return ordered(both)
+
+
+def ordered(edges):
+    nb = {}
+    for i, j in edges:
+        nb.setdefault(i, []).append(j)
+        nb.setdefault(j, []).append(i)
+    loops, left = [], set(nb)
+    while left:
+        at = [min(left)]
+        left.discard(at[0])
+        while True:
+            go = [j for j in nb[at[-1]] if j in left]
+            if not go:
+                break
+            at.append(go[0])
+            left.discard(go[0])
+        loops.append(np.array(at))
+    return loops
+
+
+def halves(X, loop):
+    """A loop as two paths, both from its left corner to its right one: the upper and the lower. X is (x, height)."""
+    i, j = X[loop, 0].argmin(), X[loop, 0].argmax()
+    n = len(loop)
+    a = loop[[(i + k) % n for k in range((j - i) % n + 1)]]
+    b = loop[[(i - k) % n for k in range((i - j) % n + 1)]]
+    return (a, b) if X[a, 1].mean() > X[b, 1].mean() else (b, a)
+
+
+def along(line, t):
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
+    return np.stack([np.interp(t, s / s[-1], line[:, k]) for k in range(line.shape[1])], -1)
+
+
+def share(line):
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
+    return s / s[-1]
+
+
+def sphere(p):
+    a = np.linalg.lstsq(np.c_[2 * p, np.ones(len(p))], (p ** 2).sum(1), rcond=None)[0]
+    return a[:3], np.sqrt(a[3] + a[:3] @ a[:3])
+
+
+class Fit:
+    BLINK = 1.2                                                    # what rac face-rig multiplies a blink by
+
+    def __init__(self, c):
+        self.c, z = c, bake(c)
+        self.names = [str(n) for n in z['names']]
+        self.B, self.F, self.D = to_char(z['rest'].astype(float)), z['faces'].astype(int), to_char(z['delta'].astype(float))
+        self.G = {k[2:]: z[k] for k in z.files if k.startswith('g_')}
+        self.J = {str(n): to_char(p.astype(float)) for n, p in zip(z['joint_names'], z['joints'])}
+        q = np.load(c.f('body/pieces.npz'))
+        self.pieces = {k: q[k] for k in q.files}
+        self.V, self.T = q['face_V'].astype(float), q['face_T'].astype(int)
+        self.N = normals(self.V, self.T)
+        self.marks = face_marks.find(c)
+        self.view = c.head_view(None)
+        px = self.view.pixels(self.V)
+        self.Z = zbuf(px - .5, self.view.depth(self.V), self.T, 1024, 1024)
+        self.Z[self.Z > 1e8] = np.inf
+
+    def inset(self, *names):
+        m = np.zeros(len(self.B), bool)
+        for n in names:
+            m[self.G[n]] = True
+        return m
+
+    def lift(self, px, reach=3):
+        """Close-up pixels -> points on the front of the scan."""
+        px = np.atleast_2d(px)
+        xz = self.c.head_metres(px)
+        w = 2 * reach + 1
+        pad = np.pad(self.Z, reach, constant_values=np.inf)
+        x, y = (np.clip(np.round(px[:, i]).astype(int), 0, 1023) for i in (0, 1))
+        d = np.stack([pad[y + i, x + j] for i in range(w) for j in range(w)], 1)
+        d = np.where(np.isfinite(d), d, np.nan)
+        with np.errstate(all='ignore'):
+            y_ = np.array([np.median(q[~np.isnan(q)]) if (~np.isnan(q)).any() else np.nan for q in d])
+        if np.isnan(y_).any():                                   # beside the scan's face: its nearest point's depth
+            _, j = cKDTree(self.V[:, [0, 2]]).query(xz)
+            y_ = np.where(np.isnan(y_), self.V[j, 1], y_)
+        return np.c_[xz[:, 0], y_, xz[:, 1]]
+
+    def nose(self, eyes_z, mouth_z, apart):
+        """Tip, both sides, root and foot of the scan's nose, from how far it stands out of the face."""
+        S, Z, tr = self.view.scale, self.Z, self.view.translation
+        n = int(.5 * apart * S)
+        x0, y0, y1 = int(tr[0] + self.mid * S), int(tr[1] - (eyes_z + .15 * apart) * S), int(tr[1] - (mouth_z + .03 * apart) * S)
+        box = Z[y0:y1, x0 - n:x0 + n + 1]
+        box = np.where(np.isfinite(box), box, np.nanmax(np.where(np.isfinite(box), box, np.nan)))
+        inner = box[:, int(.4 * n):int(1.6 * n)]
+        top = np.percentile(inner, 1)
+        row = int(np.median(np.nonzero(inner <= top)[0]))
+        cheek = np.median(box[row][[0, 1, 2, 3, -4, -3, -2, -1]])
+        m = ((box - top) < .45 * (cheek - top)).astype(np.uint8)
+        _, cc = cv2.connectedComponents(m)
+        m = ndimage.binary_fill_holes(cc == np.bincount(cc[m > 0]).argmax())
+        wide = m.sum(1)
+        row = int(np.flatnonzero(wide > .92 * wide.max()).mean())
+        cols, rows = np.flatnonzero(m[row]), np.flatnonzero(m.any(1))
+        mid = int(cols.mean())
+        at = lambda x, y: self.lift(np.array([x + x0 - n, y + y0]), 1)[0]  # noqa: E731
+        tip = at(mid, int(np.median(np.nonzero(box[:, mid - 2:mid + 3] <= np.percentile(box[:, mid - 2:mid + 3], 5))[0])))
+        inset = max(2, int(.02 * n))
+        self.around['nose'] = ndimage.binary_dilation(np.pad(m, ((y0, 1024 - y1), (x0 - n, 1024 - x0 - n - 1))), iterations=int(.04 * apart * S))
+        return {'tip': tip, 'right': at(cols[0] + inset, row), 'left': at(cols[-1] - inset, row), 'top': self.lift(self.pixels(np.array([[self.mid, eyes_z]])))[0], 'foot': at(mid, rows[-1])}
+
+    def pairs(self):
+        """Matching points: GNM's vertices (or places on it) and where they belong on the character."""
+        c, B, F, k = self.c, self.B, self.F, self.marks
+        X = B[:, [0, 2]]
+        src, dst = [], []
+
+        def add(a, b, name):
+            a, b = np.atleast_2d(a), np.atleast_2d(b)
+            src.append(a), dst.append(b)
+            self.used[name] = len(a)
+        self.used, self.rims, self.eyes, self.pin, self.around = {}, {}, {}, {}, {}
+        sockets, sock = self.inset('eye_sockets'), self.inset('mouth_sock')
+        rim = np.zeros(len(B), bool)
+        rim[self.G['eyelid_shrinkwrap']] = True
+        lids = {('r' if B[q, 0].mean() < 0 else 'l'): q for q in chain(F, sockets, rim)}
+        centre = {s: c.head_metres(np.mean(e, 0)) for s, e in zip('rl', k['eyes'])}
+        self.mid = (centre['r'][0] + centre['l'][0]) / 2
+        apart = centre['l'][0] - centre['r'][0]
+        px = self.view.pixels(self.V).astype(int).clip(0, 1023)
+        front = self.V[:, 1] < self.Z[px[:, 1], px[:, 0]] + .004
+        # both eyeballs are one size: the scan's bulge says how large, within reason, and how far forward each sits
+        half, bulge, on = max(np.ptp(e, 0).max() for e in k['eyes']) / 2 / self.view.scale, [], {}
+        for s, m in zip('rl', k['eye_masks']):
+            size = int(.16 * np.sqrt(m.sum()))
+            on[s] = self.V[front & (cv2.erode(m, np.ones((size, size)))[px[:, 1], px[:, 0]] > 0)]
+            bulge.append(sphere(on[s])[1])
+        size, balls = float(np.clip(np.mean(bulge), 1.38 * half, 1.7 * half)), {}
+        for s, e in zip('rl', k['eyes']):
+            x, z = c.head_metres((e.min(0) + e.max(0)) / 2)
+            d2 = (on[s][:, 0] - x) ** 2 + (on[s][:, 2] - z) ** 2
+            balls[s] = np.array([x, np.median((on[s][:, 1] + np.sqrt(np.maximum(size ** 2 - d2, 0)))[d2 < (.7 * half) ** 2]), z]), size
+        for s, e, m in zip('rl', k['eyes'], k['eye_masks']):
+            C, r = balls[s]
+            self.eyes[s] = C, r
+            up, low = halves(X, lids[s])
+            o = np.c_[c.head_metres(e)]
+            U, L = halves(o, np.arange(len(o)))
+            for path, line in ((up, o[U]), (low, o[L])):
+                xz = along(line, share(B[path]))
+                y = self.lift(self.pixels(xz))[:, 1]
+                d2 = ((xz - C[[0, 2]]) ** 2).sum(1)
+                ball = C[1] - np.sqrt(np.maximum((r + .0016) ** 2 - d2, 0))
+                y = np.where(d2 < r * r, np.where(ball - y < .5 * r, ball, y), y)            # a lid lies on its eyeball
+                p = np.c_[xz[:, 0], y, xz[:, 1]]
+                self.pin.update(zip(path.tolist(), p))
+                add(B[path], p, f'lid {s} {len(self.used)}')
+            self.rims[s] = lids[s]
+        lips = np.zeros(len(B), bool)
+        lips[np.intersect1d(F[sock[F].all(1)], F[~sock[F].all(1)])] = True
+        ring = max(chain(F, sock, lips), key=len)
+        self.rims['mouth'] = ring
+        line = c.head_metres(k['mouth'])
+        for path, off in zip(halves(X, ring), (1, -1)):
+            t = share(B[path])
+            xz = along(line, t) + np.c_[0 * t, off * .0003 * np.sin(np.pi * t)]
+            p = self.lift(self.pixels(xz))
+            self.pin.update(zip(path.tolist(), p))
+            add(B[path], p, f'mouth {off}')
+        unit = k['unit'] / self.view.scale
+        for g, off, best in (('upper_lip', .045, np.argmax), ('lower_lip', -.055, np.argmin)):      # how full the lips are
+            v = self.G[g]
+            for t in (.2, .35, .5, .65, .8):
+                x = B[ring, 0].min() + t * np.ptp(B[ring, 0])
+                q = v[np.abs(B[v, 0] - x) < .003]
+                q = q[best(B[q, 2])]
+                xz = along(line, np.array([t])) + [[0, off * unit]]
+                add(B[q], self.lift(self.pixels(xz)), f'{g} {t}')
+        # nose
+        skin = self.inset('skin') & ~sockets & ~sock
+        m = skin & (np.abs(B[:, 0]) < .004)
+        eye_z, lip_z = self.J['left_eye'][2], B[self.G['upper_lip'], 2].max()
+        q = np.flatnonzero(m & (B[:, 2] > lip_z + .004) & (B[:, 2] < eye_z - .01) & (B[:, 1] < 0))
+        tip = q[B[q, 1].argmin()]
+        foot = q[(B[q, 2] < B[tip, 2] - .003)]
+        foot = foot[B[foot, 1].argmax()]
+        root = np.flatnonzero(m & (np.abs(B[:, 2] - eye_z - .004) < .004) & (B[:, 1] < 0))
+        root = root[B[root, 1].argmin()]
+        side = np.flatnonzero(skin & (np.abs(B[:, 2] - B[tip, 2]) < .004) & (np.abs(B[:, 0]) < .022) & (B[:, 1] < B[tip, 1] + .027))
+        n = self.nose(np.mean([v[1] for v in centre.values()]), line[:, 1].mean(), apart)
+        for v, w in ((tip, 'tip'), (foot, 'foot'), (root, 'top'), (side[B[side, 0].argmin()], 'right'), (side[B[side, 0].argmax()], 'left')):
+            add(B[v], n[w], f'nose {w}')
+        # the jaw's outline, chin to mouth
+        sil = np.flatnonzero(skin & (B[:, 1] < .0))
+        low = B[self.G['lower_lip'], 2].min()
+        chin = sil[(np.abs(B[sil, 0]) < .004) & (B[sil, 2] < low - .012) & (B[sil, 2] > low - .06)]
+        chin = chin[B[chin, 1] < B[chin, 1].min() + .008]              # the boss of the chin, and its lowest point
+        chin = chin[B[chin, 2].argmin()]
+        chin_px = np.array([self.view.pixels(np.array([[self.mid, 0, 0]]))[0, 0], k['chin'][1]])
+        add(B[chin], self.lift(chin_px - [0, .04 * k['unit']])[0], 'chin')
+        seg = cv2.imread(c.f('head/seg-front.png'), 0) == 1
+        gm, cm = B[ring, 2].mean(), line[:, 1].mean()
+        for t in (.25, .45, .65, .85, 1.05):
+            gz, cz = B[chin, 2] + t * (gm - B[chin, 2]), c.chin_z + t * (cm - c.chin_z)
+            for sd in (1, -1):
+                g = sil[(np.abs(B[sil, 2] - gz) < .003) & (B[sil, 0] * sd > 0) & (np.abs(B[sil, 0]) < .075)]
+                g = g[np.abs(B[g, 0]).argmax()]
+                x = self.mid + sd * self.half_width(seg, cz, sd)
+                s = self.V[(np.abs(self.V[:, 2] - cz) < .004) & (np.abs(self.V[:, 0] - x) < .006)]
+                if len(s):
+                    add(B[g], s[np.abs(s[:, 0]).argsort()[-40:]].mean(0), f'jaw {t} {sd}')
+        # brows
+        im = cv2.imread(c.f('head/front.png'))
+        L = cv2.cvtColor(im.astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
+        for (s, e), sd in zip(zip('rl', k['eyes']), (-1, 1)):
+            mid, ew, eh = e.mean(0), np.ptp(e[:, 0]), np.ptp(e[:, 1])
+            y0, y1, x0, x1 = int(mid[1] - 1.7 * eh), int(mid[1] - .52 * eh), int(mid[0] - .75 * ew), int(mid[0] + .75 * ew)
+            box = L[y0:y1, x0:x1]
+            skin_l = np.percentile(box[..., 0], 75)
+            dark = cv2.morphologyEx(((box[..., 0] < .62 * skin_l) & seg[y0:y1, x0:x1]).astype(np.uint8), cv2.MORPH_OPEN, np.ones((9, 9)))
+            _, cc, st, _ = cv2.connectedComponentsWithStats(dark)
+            if len(st) > 1:
+                dark = (cc == 1 + st[1:, 4].argmax()).astype(np.uint8)
+            xs = np.flatnonzero(dark.sum(0) > 3)
+            gz = lambda x: eye_z + .020 - 12 * (abs(x) - .034) ** 2  # noqa: E731    GNM's brow ridge
+            for t, gx in ((.15, .016), (.5, .032), (.85, .046)):
+                if len(xs) > .4 * ew:
+                    x = int(np.quantile(xs, t if sd > 0 else 1 - t))
+                    y = np.flatnonzero(dark[:, x])
+                    if not len(y):
+                        continue
+                    p = np.array([x0 + x, y0 + np.median(y)])
+                else:
+                    p = mid + [(t - .5) * ew * 1.1 * sd, -.85 * eh]
+                g = sil[cKDTree(B[sil][:, [0, 2]]).query([gx * sd, gz(gx)])[1]]
+                add(B[g], self.lift(p), f'brow {s} {t}')
+        fin = np.isfinite(self.Z)
+        gy, gx = np.gradient(np.where(fin, self.Z, np.nan))
+        see = np.dstack([np.where(np.isfinite(gx + gy), np.clip(150 + np.nan_to_num(gx + .5 * gy) * 4e4, 30, 250), 40)] * 3).astype(np.uint8)
+        for x, y in self.view.pixels(np.concatenate(dst)).astype(int):
+            cv2.circle(see, (int(x), int(y)), 4, (0, 0, 255), -1)
+        cv2.imwrite(c.f('scratch/face-points.jpg'), see)
+        return np.concatenate(src), np.concatenate(dst)
+
+    def half_width(self, seg, z, sd):
+        """From the middle of the face out to its edge, at one height: where the skin ends or an ear begins, set further back."""
+        x0, y = self.pixels(np.array([[self.mid, z]]))[0].astype(int)
+        line = slice(x0, None) if sd > 0 else slice(x0, None, -1)
+        skin, depth = seg[y][line], self.Z[y][line]
+        with np.errstate(invalid='ignore'):
+            stop = ~skin[1:] | ~np.isfinite(depth[1:]) | (np.abs(np.diff(depth)) > .006)
+        return (stop.argmax() if stop.any() else len(stop)) / self.view.scale
+
+    def pixels(self, xz):
+        v = self.view
+        return np.c_[v.translation[0] + xz[:, 0] * v.scale, v.translation[1] - xz[:, 1] * v.scale]
+
+    def out_of_eyes(self, P, w, clear=.0014):
+        """Lids slide over the eyeballs, never through them. `w` marks who has to keep out."""
+        P = P.copy()
+        for s, (C, r) in self.eyes.items():
+            d = P - C
+            n = np.linalg.norm(d, axis=1)
+            i = np.flatnonzero(w & (n < r + clear) & (n > .3 * r))
+            to = self.tuck(s, C + d[i] / n[i, None] * (r + clear))
+            i, to = (q[np.linalg.norm(to - C, axis=1) > n[i]] for q in (i, to))
+            P[i] = to
+        return P
+
+    def run(self):
+        B, F, c = self.B, self.F, self.c
+        src, dst = self.pairs()
+        _, u = np.unique(src.round(5), axis=0, return_index=True)
+        src, dst = src[u], dst[u]
+        bend = RBFInterpolator(src, dst, kernel='thin_plate_spline', smoothing=1e-7)
+        warp = lambda p: np.concatenate([bend(q) for q in np.array_split(p.reshape(-1, 3), 1 + p.size // 90000)]).reshape(p.shape)  # noqa: E731
+        P = warp(B)
+        skin, inner = self.inset('skin'), self.inset('eye_sockets', 'mouth_sock')
+        pin = np.array(sorted(self.pin))
+        P[pin] = np.array([self.pin[i] for i in pin])
+        outer = skin & ~inner
+        outer[pin] = False
+        # press the skin onto the scan, less its tusks and eyeballs
+        px = self.view.pixels(self.V).astype(int).clip(0, 1023)
+        off = np.zeros((1024, 1024), bool)
+        for m in self.marks['tusks']:
+            off |= cv2.dilate(m.astype(np.uint8), np.ones((13, 13))) > 0
+        for m in self.marks['eye_masks']:
+            off |= cv2.dilate(m, np.ones((3, 3))) > 0
+        front = self.V[:, 1] < self.Z[px[:, 1], px[:, 0]] + .02
+        ok = ~(off[px[:, 1], px[:, 0]] & front)
+        S, Sn = self.V[ok], self.N[ok]
+        tree = cKDTree(S)
+        g = graph(F, len(B))
+        M = averaging(g)
+        part = self.near_face(P)
+        for rounds, reach in ((60, .03), (30, .02), (15, .012), (8, .008), (4, .006), (2, .005), (1, .004)):
+            Pn = normals(P, F)
+            d, j = tree.query(P, k=6, workers=-1)
+            fits = np.einsum('ijk,ik->ij', Sn[j], Pn)
+            d = np.where(fits > .3, d, 9)
+            b = d.argmin(1)
+            i = np.arange(len(P))
+            j, d = j[i, b], d[i, b]
+            use = outer & part & (d < reach)
+            to = np.where(use[:, None], ((S[j] - P) * Sn[j]).sum(1)[:, None] * Sn[j], 0)
+            w = use.astype(float)
+            w[pin] = 1
+            for _ in range(rounds):                         # what has no scan to go to follows its neighbours
+                q = np.maximum(M @ w, 1e-6)
+                to, w = (M @ (to * w[:, None])) / q[:, None], np.maximum(q * .98, use * 1.)
+                to[pin], w[pin] = 0, 1
+            P = self.untangle(P + to * (skin[:, None]), M, outer & part, tree, Sn)
+            Pn = normals(P, F)                              # and spreads evenly along the surface: a big smile leaves little cheek
+            for _ in range(2 * rounds if reach > .006 else 0):
+                go = M @ P - P
+                P = P + ((outer & part) * .5)[:, None] * (go - (go * Pn).sum(1, keepdims=True) * Pn)
+        self.P = P
+        P = self.out_of_eyes(P, skin & ~inner)
+        P[pin] = self.out_of_eyes(P[pin], np.ones(len(pin), bool))
+        self.P = P
+        d, _ = tree.query(P[outer & part])
+        print('skin lies on the scan within mm (half, 95%)', (np.percentile(d, [50, 95]) * 1000).round(2))
+        # every expression bent the same way
+        base = warp(B)
+        D = np.stack([warp(B + d) - base for d in self.D])
+        # a mouth drawn smiling from ear to ear has little left to stretch: nothing moves further than the rest of the face would
+        was, now = np.linalg.norm(self.D, axis=2), np.linalg.norm(D, axis=2)
+        moves = skin & (was > .001)
+        most = 1.15 * np.median(now[moves] / was[moves])
+        print('FACE expressions as big as', round(most / 1.15, 2), 'times a person\'s;', f'{(now[moves] > most * was[moves]).mean():.0%} held back')
+        D *= np.minimum(most * was / np.maximum(now, 1e-9), 1)[..., None]
+        side = most / 1.15 * (np.abs(self.D[..., 0]) + .1 * was)               # nor sideways, where a jaw only drops
+        D[:, skin, 0] = np.clip(D[..., 0], -side, side)[:, skin]
+        D = self.round_the_cheeks(P, self.pull_along(P, self.lips_meet(P, D, most / 1.15)))
+        lid = skin & (np.min([np.linalg.norm(P - C, axis=1) - r for C, r in self.eyes.values()], 0) < .02)
+        D = np.stack([self.out_of_eyes(P + d, lid) - P for d in D])
+        P, D = self.mouth_parts(P, D, warp)
+        D = self.close(P, D, skin & ~inner)
+        P, D = self.sockets(P, D)
+        D = self.unfold(P, self.sealed_corners(P, self.stay_inside(P, D)))
+        P = self.shut(P)
+        for s, name in (('r', 'right_eye'), ('l', 'left_eye')):   # true balls
+            C, r = self.eyes[s]
+            v = self.G['eyes'][(B[self.G['eyes'], 0] < 0) == (s == 'r')]
+            C0, r0 = sphere(B[v])
+            P[v] = C + (B[v] - C0) * r / r0
+            self.J[name] = C
+        D[:, self.G['eyes']] = 0
+        z = np.load(c.f('body/fuse-in.npz'))['join'][0]
+        neck = self.V[np.abs(self.V[:, 2] - (c.chin_z - .02)) < .01]
+        nk = np.array([self.mid, np.median(neck[:, 1]) if len(neck) else 0, max(z, c.chin_z - .06)])
+        self.J['neck'], self.J['head'] = nk, np.array([self.mid, nk[1], c.chin_z + .02])
+        self.P, self.D = P, D
+        return self
+
+    def untangle(self, P, M, free, tree, Sn):
+        """Skin squeezed into a crease, folded over itself, is let go until it lies flat again."""
+        F = self.F[free[self.F].any(1)]
+        for _ in range(12):
+            f = np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]])
+            _, j = tree.query(P[F].mean(1), k=4, workers=-1)
+            to = Sn[j].mean(1)
+            bad = (f * to).sum(1) < .15 * np.linalg.norm(f, axis=1) * np.linalg.norm(to, axis=1)
+            if not bad.any():
+                break
+            w = np.zeros(len(P))
+            w[F[bad]] = 1
+            for _ in range(2):
+                w = np.maximum(w, M @ w)
+            w = np.minimum(w * 2, 1) * free
+            for _ in range(6):
+                P = P + w[:, None] * (M @ P - P)
+        return P
+
+    def tuck(self, s, X, margin=np.radians(10)):
+        """An eyeball as big as a cartoon's would show through the temple. Beyond what the lids and a sideways look can ever
+        uncover, it and the lining behind it narrow towards the back."""
+        C, _ = self.eyes[s]
+        rim = self.P[self.rims[s]] - C
+        around = lambda v: np.arctan2(v[:, 2], v[:, 0])  # noqa: E731
+        away = lambda v: np.arctan2(np.hypot(v[:, 0], v[:, 2]), -v[:, 1])  # noqa: E731
+        v = X - C
+        o = np.argsort(around(rim))
+        free = np.interp(around(v), around(rim)[o], away(rim)[o], period=2 * np.pi) + margin
+        t, far, lat = away(v), np.linalg.norm(v, axis=1), np.hypot(v[:, 0], v[:, 2])
+        want = far * np.clip(np.sin(np.minimum(free, np.pi / 2)) - .5 * (t - free) / (np.pi / 2), .25, 1)
+        k = np.where(t > free, np.minimum(want / np.maximum(lat, 1e-9), 1), 1)
+        dip = 1 - .035 * np.clip((t - free + margin * .7) / margin, 0, 1)                # and a hair's breadth back under the lids' edge
+        return C + v * np.stack([k, np.ones(len(k)), k], 1) * dip[:, None]
+
+    def sockets(self, P, D):
+        """Behind the lids the skin follows the eyeball back into the head, however wide the drawn eye is open."""
+        B = self.B
+        near = np.setdiff1d(self.G['eye_sockets'], np.concatenate([self.rims['r'], self.rims['l']]))
+        for s, sd in (('r', -1), ('l', 1)):
+            q, rim, (C, r) = near[B[near, 0] * sd > 0], self.rims[s], self.eyes[s]
+            r0 = sphere(B[self.G['eyes'][B[self.G['eyes'], 0] * sd > 0]])[1]
+            g, j = cKDTree(B[rim]).query(B[q])
+            g, j = g * r / r0, rim[j]
+            n = P[j] - C
+            far = np.linalg.norm(n, axis=1)
+            n /= far[:, None]
+            t = np.array([0, 1., 0]) - n[:, [1]] * n
+            t /= np.linalg.norm(t, axis=1, keepdims=True) + 1e-9
+            a = np.minimum(g / r, 1.3)[:, None]
+            # from the lid's edge straight in under the ball's surface: outside it, wide faces would poke through the lids
+            P[q] = C + (np.cos(a) * n + np.sin(a) * t) * (.94 * r + (far - .94 * r) * np.exp(-(g / .0025) ** 2))[:, None]
+            P[q] = self.tuck(s, P[q])
+            D[:, q] = 0
+        return P, D
+
+    def close(self, P, D, skin):
+        """A closed eye is closed: the upper lid comes down to just above the lower one, over the ball, and takes its skin along."""
+        for s in 'rl':
+            if f'eyes_closed_{s}' not in self.names:
+                continue
+            n, (C, r) = self.names.index(f'eyes_closed_{s}'), self.eyes[s]
+            up, low = halves(P[:, [0, 2]], self.rims[s])
+            tu, tl = share(P[up]), share(P[low])
+            meet = along(P[low], tu) + np.c_[0 * tu, 0 * tu, .0012 * np.sin(np.pi * tu)]
+            rise = along(P[low] + 0, tl) * 0
+            rise[:, 2] = .0008 * np.sin(np.pi * tl)
+            mid = (P[up].mean(0) + P[low].mean(0)) / 2
+            turn = lambda X: np.arctan2(X[:, 2] - mid[2], X[:, 0] - mid[0])  # noqa: E731
+            wide = lambda X: np.hypot(X[:, 2] - mid[2], X[:, 0] - mid[0])  # noqa: E731
+            rim, to = np.r_[up[1:-1], low], np.concatenate([(meet - P[up])[1:-1], rise])
+            o = np.argsort(turn(P[rim]))
+            q = np.flatnonzero(skin & (np.linalg.norm(P - C, axis=1) < 2.4 * r) & (P[:, 1] < C[1] + .2 * r))
+            f = turn(P[q])
+            want = np.stack([np.interp(f, turn(P[rim[o]]), to[o, i], period=2 * np.pi) for i in range(3)], 1)
+            out = wide(P[q]) / np.interp(f, turn(P[rim[o]]), wide(P[rim[o]]), period=2 * np.pi)
+            fade = np.clip((2. - out) / 1., 0, 1)
+            fade = fade * fade * (3 - 2 * fade)
+            stop = self.under_the_brow(s, turn, wide, rim, o)             # a lid slides out from under the brow and leaves it where it is
+            if stop is not None:
+                end = np.interp(f, *stop, period=2 * np.pi)
+                fade = np.minimum(fade, np.clip((end - out) / np.maximum(end - 1, 1e-3), 0, 1))
+            fade = fade[:, None]
+            new = np.zeros_like(P)
+            new[q] = want * fade
+            at = P + new
+            v = at[q] - C
+            d = np.linalg.norm(v, axis=1, keepdims=True)
+            clear = r + .0014 + .0026 * np.minimum(np.linalg.norm(new[q], axis=1, keepdims=True) / (.3 * r), 1)      # wide faces cut the corner of a ball
+            to = self.tuck(s, C + v / d * clear)
+            at[q] = np.where((d < np.linalg.norm(to - C, axis=1, keepdims=True)) & (fade > 0), to, at[q])
+            D[n] = (at - P) / self.BLINK
+            D[n][self.G['eyes']] = 0
+        return D
+
+    def under_the_brow(self, s, turn, wide, rim, o):
+        """How far out from the middle of the eye, counted in lids, its brow begins, for every direction it covers."""
+        im = cv2.resize(cv2.imread(self.c.f('head/front.png')), (1024, 1024), interpolation=cv2.INTER_AREA)
+        L = cv2.cvtColor(im, cv2.COLOR_BGR2LAB)[..., 0].astype(float)
+        skin = cv2.imread(self.c.f('head/seg-front.png'), 0) == 1
+        eyes = np.any([cv2.dilate(np.asarray(m, np.uint8), np.ones((11, 11))) > 0 for m in self.marks['eye_masks']], 0)
+        dark = skin & ~eyes & (L < .62 * np.median(L[skin]))
+        y, x = np.nonzero(cv2.morphologyEx(dark.astype(np.uint8), cv2.MORPH_OPEN, np.ones((9, 9))))
+        if not len(x):
+            return None
+        xz = self.c.head_metres(np.c_[x, y].astype(float))
+        X = np.c_[xz[:, 0], 0 * xz[:, 0], xz[:, 1]]
+        a, far = turn(X), wide(X) / np.interp(turn(X), turn(self.P[rim[o]]), wide(self.P[rim[o]]), period=2 * np.pi)
+        near = (a > .1) & (a < np.pi - .1) & (far < 2.2)
+        if near.sum() < 200:
+            return None
+        cells = np.linspace(-np.pi, np.pi, 121)
+        mid, k = (cells[1:] + cells[:-1]) / 2, np.digitize(a[near], cells) - 1
+        end = np.array([np.percentile(far[near][k == i], 3) if (k == i).sum() > 3 else 2. for i in range(120)])
+        end = ndimage.gaussian_filter1d(ndimage.minimum_filter1d(end, 5, mode='wrap'), 2, mode='wrap')
+        return mid, np.clip(end - .03, 1.05, 2)
+
+    def lip_lines(self, P, D, n=200):
+        """The upper and the lower lip's edge, evenly spaced, and how every expression moves it."""
+        t, out = np.linspace(0, 1, n), []
+        for loop in halves(P[:, [0, 2]], self.rims['mouth']):
+            s = share(P[loop])
+            X = np.stack([np.interp(t, s, P[loop][:, i]) for i in range(3)], 1)
+            E = np.stack([np.interp(t, s, e[loop][:, i]) for e in D for i in range(3)], 1)
+            out.append((X, ndimage.gaussian_filter1d(E, n / 40, axis=0, mode='nearest').reshape(n, len(D), 3)))
+        return out
+
+    def pull_along(self, P, D):
+        """The skin beside the lips goes with them, less the further off: squeezed next to a wide mouth, GNM's own cheek stayed behind."""
+        q = np.flatnonzero(self.inset('skin') & ~self.inset('eye_sockets', 'mouth_sock'))
+        rows, near = [], []
+        for X, E in self.lip_lines(P, D):
+            g, j = cKDTree(X).query(P[q])
+            rows.append(E[j])
+            near.append(g)
+        # its own lip's line; round the corners a share of both
+        g = np.array(near)
+        w = 1 / (g + 5e-4) ** 2
+        lip = np.stack([self.inset(k)[q] for k in ('upper_lip', 'lower_lip')])
+        w = np.where(lip.any(0), lip, w)
+        w = w / w.sum(0)
+        E = (np.array(rows) * w[..., None, None]).sum(0).transpose(1, 0, 2)
+        size = .22 * np.ptp(P[self.rims['mouth'], 0]) / 2
+        k = np.exp(-(g.min(0) / size) ** 2)[None, :, None]
+        out = D.copy()
+        out[:, q] = k * E + (1 - k) * D[:, q]
+        return out
+
+    def round_the_cheeks(self, P, D):
+        """What moves sideways follows the curve of the face, and never past its side: a mouth already near the ears has no room to widen."""
+        c = self.c
+        q = np.flatnonzero(self.inset('skin') & (P[:, 2] < min(C[2] - .6 * r for C, r in self.eyes.values())) & (P[:, 2] > c.chin_z))
+        seg = cv2.imread(c.f('head/seg-front.png'), 0) == 1
+        z = np.linspace(P[q, 2].min(), P[q, 2].max(), 12)
+        out = D.copy()
+        px = self.view.pixels(self.V).astype(int).clip(0, 1023)
+        front = self.V[self.V[:, 1] < self.Z[px[:, 1], px[:, 0]] + .004]
+        tree = cKDTree(front[:, [0, 2]])
+
+        def depth(X):
+            d, j = tree.query(X[:, [0, 2]], k=12, workers=-1)
+            w = 1 / (d + .002)
+            return (front[j, 1] * w).sum(1) / w.sum(1)
+        was = depth(P[q])
+        for sd in (1, -1):
+            wide = np.interp(P[q, 2], z, [self.half_width(seg, h, sd) for h in z]) * .93
+            room = np.maximum(wide - sd * (P[q, 0] - self.mid), 0)
+            go = sd * D[:, q, 0]
+            most = .5 * room + 1e-6
+            fit = np.where(go > 1e-6, most * np.tanh(go / most) / np.maximum(go, 1e-9), 1)
+            t = np.where(sd * (P[q, 0] - self.mid) > 0, np.clip(fit, 0, 1), 1)
+            out[:, q] = out[:, q] * np.stack([t, .5 + .5 * t, .5 + .5 * t], -1)
+        for n in range(len(D)):
+            m = np.abs(out[n][q, 0]) > 3e-4
+            X = P[q[m]] + out[n][q[m]] * [1, 0, 0]
+            out[n][q[m], 1] = np.maximum(out[n][q[m], 1], np.maximum(depth(X) - was[m], 0))
+        return out
+
+    def lips_meet(self, P, D, big):
+        """Lips part only as far as GNM's own do in the same expression: a grin does not split a wide mouth at its corners."""
+        up, low = halves(P[:, [0, 2]], self.rims['mouth'])
+        tu, tl = share(P[up]), share(P[low])
+        at = lambda t, s, X: np.stack([np.interp(t, s, X[:, i]) for i in range(3)], 1)  # noqa: E731
+        rim = np.r_[up, low]
+        q = np.flatnonzero(self.inset('skin'))
+        g, j = cKDTree(P[rim]).query(P[q])
+        q, g, j = (x[g < .04] for x in (q, g, j))
+        fade = np.exp(-(g / .014) ** 2)[:, None]
+        out = D.copy()
+        for n in range(len(D)):
+            fix = []
+            for a, ta, b, tb in ((up, tu, low, tl), (low, tl, up, tu)):
+                rel = D[n][a] - at(ta, tb, D[n][b])
+                own = np.linalg.norm(self.D[n][a] - at(ta, tb, self.D[n][b]), axis=1)
+                far = np.linalg.norm(rel, axis=1)
+                fix.append(-.5 * rel * (1 - np.minimum((big * own + .0002) / np.maximum(far, 1e-9), 1))[:, None])
+            out[n][q] += np.concatenate(fix)[j] * fade
+        return out
+
+    def sealed_corners(self, P, D, end=.16):
+        """The ends of a wide mouth stay shut and move as one: it opens between them, or the thin corners tear into flaps."""
+        out, (up, low) = D.copy(), self.lip_lines(P, D)
+        q = np.flatnonzero(self.inset('skin') & ~self.inset('eye_sockets'))
+        g, j = cKDTree((up[0] + low[0]) / 2).query(P[q])
+        t = j / (len(up[0]) - 1)
+        k = 1 - np.clip(np.minimum(t, 1 - t) / end, 0, 1)
+        w = (k * k * (3 - 2 * k) * np.exp(-(g / .014) ** 2))[None, :, None]
+        out[:, q] = (1 - w) * D[:, q] + w * ((up[1] + low[1]) / 2)[j].transpose(1, 0, 2)
+        return out
+
+    def unfold(self, P, D, rounds=60):
+        """No expression turns a bit of skin over or squeezes it to nothing: there the skin moves as its neighbours do."""
+        out, outer = D.copy(), self.inset('skin') & ~self.inset('eye_sockets', 'mouth_sock')
+        T = self.F[outer[self.F].all(1)]
+        M = averaging(graph(T, len(P)))
+        cross = lambda X: np.cross(X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]])  # noqa: E731
+        n0 = cross(P)
+        a0 = np.linalg.norm(n0, axis=1) + 1e-15
+        was = left = 0
+        for k, name in enumerate(self.names):
+            if str(name).startswith('eyes_closed'):              # a lid does slide in under the brow
+                continue
+            for r in range(rounds):
+                bad = (cross(P + out[k]) * n0).sum(1) < .15 * a0 ** 2
+                was += int(bad.sum()) if not r else 0
+                if not bad.any():
+                    break
+                w = np.zeros(len(P))
+                w[np.unique(T[bad])] = 1
+                for _ in range(2):
+                    w = np.maximum(w, .7 * ((M @ w) > 0))
+                out[k] += (w * outer)[:, None] * (M @ out[k] - out[k])
+            else:
+                left += int(bad.sum())
+        print(f'FACE unfolded {was} bits of skin over all expressions, {left} left')
+        return out
+
+    def shut(self, P, by=.0008):
+        """A closed mouth is closed: the lower lip's edge lies a hair above and behind the upper one's, so no teeth glint through."""
+        _, low = halves(P[:, [0, 2]], self.rims['mouth'])
+        g, j = cKDTree(P[low]).query(P)
+        g[~self.inset('lower_lip', 'mouth_sock') & ~np.isin(np.arange(len(P)), low)] = 9
+        t = np.sin(np.pi * np.clip(share(P[low]), 0, 1))[j] ** .5
+        go = by * t * np.exp(-(g / .0025) ** 2)
+        P = P + go[:, None] * [0, .6, 1]
+        # towards the corners the lining keeps well behind the lips
+        up, low = halves(P[:, [0, 2]], self.rims['mouth'])
+        q = np.flatnonzero(self.inset('mouth_sock') & ~np.isin(np.arange(len(P)), np.r_[up, low]))
+        g, j = cKDTree(P[up]).query(P[q])
+        s = share(P[up])[j]
+        P[q, 1] += .004 * np.clip(1 - np.minimum(s, 1 - s) / .2, 0, 1) * np.minimum(g / .002, 1)
+        return P
+
+    def stay_inside(self, P, D):
+        """Towards the corners the inner lips and the lining go where the lip in front of them goes, or a grin turns them out."""
+        ring = P[self.rims['mouth']]
+        mid, half = (ring[:, 0].min() + ring[:, 0].max()) / 2, np.ptp(ring[:, 0]) / 2
+        px = self.view.pixels(P).astype(int).clip(0, 1023)
+        T = self.F[(self.inset('skin') & ~self.inset('mouth_sock'))[self.F].all(1)]
+        Z = zbuf(self.view.pixels(P) - .5, P[:, 1], T, 1024, 1024)
+        shown = P[:, 1] < Z[px[:, 1], px[:, 0]] + .0012
+        lines = self.lip_lines(P, D)
+        g = np.stack([cKDTree(X).query(P)[0] for X, _ in lines])
+        out, bag, lips = D.copy(), self.inset('mouth_sock'), [self.inset(k) for k in ('upper_lip', 'lower_lip')]
+        for k, (X, E) in enumerate(lines):
+            q = np.flatnonzero((lips[k] & ~shown) | (bag & ~lips[1 - k] & (g[k] <= g[1 - k])))
+            _, j = cKDTree(X).query(P[q])
+            t = np.clip((np.abs(P[q, 0] - mid) / half - .5) / .3, 0, 1) * np.clip(1 - (g[k][q] - .02) / .03, 0, 1)
+            out[:, q] = (1 - t)[:, None] * D[:, q] + t[:, None] * E[j].transpose(1, 0, 2)
+        return out
+
+    def mouth_parts(self, P, D, warp):
+        """Teeth and tongue keep their shape: they are sized to the mouth, set behind the lips, and move with the jaw."""
+        B, ring = self.B, self.rims['mouth']
+        parts = np.concatenate([self.G[g] for g in ('upper_teeth_and_gums', 'lower_teeth_and_gums', 'tongue')])
+        wide = np.ptp(P[ring, 0]) / np.ptp(B[ring, 0])
+        mid0, mid1 = B[ring].mean(0), P[ring].mean(0)
+        i = np.abs(B[ring, 0] - mid0[0]).argsort()[:6]
+        k = np.array([min(wide, 2.2), min(wide, 1.7), np.clip(wide, 1, 1.35)])
+        at = mid1 + [0, 0, 0]
+        at[1], at[2] = P[ring[i], 1].mean(), P[ring[i], 2].mean()
+        frm = np.array([mid0[0], B[ring[i], 1].mean(), B[ring[i], 2].mean()])
+        P[parts] = at + (B[parts] - frm) * k
+        P[parts, 1] += max(np.percentile(self.behind(P[parts], .006), 99.5), 0)
+        D[:, parts] = self.D[:, parts] * k
+        # so does the bag they stand in, but for its rim, which is the lips'
+        bag = np.setdiff1d(self.G['mouth_sock'], ring)
+        d, _ = cKDTree(B[ring]).query(B[bag])
+        w = np.exp(-(d / .008) ** 2)[:, None]
+        P[bag] = w * P[bag] + (1 - w) * (at + (B[bag] - frm) * k)
+        P[bag, 1] += np.maximum(self.behind(P[bag], .0025), 0) * np.clip(d / .002, 0, 1)
+        D[:, bag] = w * D[:, bag] + (1 - w) * self.D[:, bag] * k
+        # and close behind the cheek it goes where the cheek goes, or a grin pulls the skin off it
+        over = np.flatnonzero(self.inset('skin') & ~self.inset('eye_sockets', 'mouth_sock'))
+        gap, j = cKDTree(P[over]).query(P[bag], k=6)
+        t = np.clip(1 - (gap[:, 0] - .005) / .015, 0, 1)[:, None] * (1 - w)
+        g = 1 / (gap + 1e-3)
+        skin_d = (D[:, over[j]] * (g / g.sum(1, keepdims=True))[None, ..., None]).sum(2)
+        D[:, bag] = t * skin_d + (1 - t) * D[:, bag]
+        # a jaw that drops takes the lower teeth along as far as the lip goes
+        for n, name in enumerate(self.names):
+            if 'jaw' in name:
+                low = self.G['lower_lip']
+                low = low[np.abs(B[low, 0]) < .008]
+                have = np.abs(self.D[n][low]).max(0)
+                got = D[n][low].mean(0) / np.where(have > 1e-3, self.D[n][low].mean(0), np.inf)
+                f = np.where(have > 1e-3, np.clip(got, .5, 3), k)
+                q = np.concatenate([self.G['lower_teeth_and_gums'], self.G['tongue']])
+                D[n][q] = self.D[n][q] * f
+        return P, D
+
+    def behind(self, P, by):
+        """How far each point must go back to lie `by` metres behind the front of the face."""
+        px = self.view.pixels(P).astype(int).clip(0, 1023)
+        z = self.Z[px[:, 1], px[:, 0]]
+        return np.where(np.isfinite(z), z + by - P[:, 1], 0)
+
+    def near_face(self, P):
+        """The part of GNM's skin that takes over: the face from hairline to chin, not the ears, neck or scalp."""
+        c = self.c
+        e = [C for C, _ in self.eyes.values()]
+        apart = np.linalg.norm(e[0] - e[1])
+        y = np.mean([q[1] for q in e])
+        return (P[:, 1] < y + .9 * apart) & (P[:, 2] > c.chin_z - .1 * apart)
+
+    def patch(self):
+        """Which of GNM's faces go in, well inside the scan's own skin, with one clean border."""
+        c, P, F = self.c, self.P, self.F
+        skin, inner = self.inset('skin'), self.inset('eye_sockets', 'mouth_sock')
+        others = np.concatenate([self.pieces[k][::3] for k in ('hair_V', 'outfit_V')]).astype(float)
+        far, _ = cKDTree(others).query(P)
+        d, _ = cKDTree(self.V).query(P)
+        px = self.view.pixels(P).astype(int).clip(0, 1023)
+        opening = np.zeros((1024, 1024), bool)
+        for m in self.marks['tusks'] + list(self.marks['eye_masks']):
+            opening |= cv2.dilate(np.asarray(m, np.uint8), np.ones((15, 15))) > 0
+        seg = cv2.imread(c.f('head/seg-front.png'), 0) == 1
+        chin, mouth = c.chin_z, c.head_metres(self.marks['mouth'])[:, 1].mean()
+        low = np.mean([self.half_width(seg, .5 * chin + .5 * mouth, sd) for sd in (1, -1)])
+        hs = np.linspace(chin, max(C[2] for C, _ in self.eyes.values()), 14)           # as wide as the face is there: round cheeks move with a grin
+        wide = np.array([min(self.half_width(seg, h, sd) for sd in (1, -1)) for h in hs])
+        wide = ndimage.gaussian_filter1d(ndimage.median_filter(wide, 3, mode='nearest'), 1, mode='nearest')
+        half = np.interp(P[:, 2], hs, np.clip(wide * .86, low, 1.5 * low))
+        print('FACE goes in as wide as cm', (np.array([low, *np.clip(wide * .86, low, 1.5 * low)]) * 100).round(1))
+        ok = skin & self.near_face(P) & (far > .007) & ((d < .003) | opening[px[:, 1], px[:, 0]]) & (np.abs(P[:, 0] - self.mid) < .93 * half)
+        # nor where its faces came out squeezed: the scan's own skin is better there
+        size = lambda Q: np.linalg.norm(np.cross(Q[F[:, 1]] - Q[F[:, 0]], Q[F[:, 2]] - Q[F[:, 0]]), axis=1)  # noqa: E731
+        rate = size(P) / np.maximum(size(self.B), 1e-12)
+        side = np.abs(P[F].mean(1)[:, 0] - self.mid) > .62 * half[F].mean(1)
+        ok[F[(rate < .04 * np.median(rate[ok[F].all(1)])) & side]] = False
+        M = averaging(graph(F, len(P)))
+        s = ok.astype(float)
+        for _ in range(4):
+            s = M @ s
+        ok = (s > .6) & skin & (far > .005)
+        ok |= inner
+        ok[self.rims['mouth']] = ok[self.rims['l']] = ok[self.rims['r']] = True
+        keep = ok[F].all(1) & skin[F].all(1)
+        keep = self.one_piece(keep)
+        return keep
+
+    def one_piece(self, keep):
+        from scipy import sparse
+        from scipy.sparse import csgraph
+        F, n = self.F, len(self.P)
+        for _ in range(12):
+            f = F[keep]
+            e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
+            _, cc = csgraph.connected_components(sparse.coo_matrix((np.ones(len(e)), e.T), (n, n)), directed=False)
+            big = np.bincount(cc[f[:, 0]]).argmax()
+            keep &= cc[F[:, 0]] == big
+            s, q = np.unique(np.sort(np.concatenate([F[keep][:, [0, 1]], F[keep][:, [1, 2]], F[keep][:, [2, 0]]]), 1), axis=0, return_counts=True)
+            rim = s[q == 1]
+            loops = ordered({tuple(x) for x in rim})
+            count = np.bincount(rim.ravel(), minlength=n)
+            if len(loops) == 1 and count.max() == 2:
+                self.border = loops[0]
+                return keep
+            outer = max(loops, key=lambda q: np.ptp(self.P[q, 0]))
+            for q in loops:                                       # a hole inside is filled again, a pinched corner cut off
+                if q is not outer and len(q) < 60:
+                    inside = np.isin(F, q).any(1) & ~keep & self.inset('skin')[F].all(1)
+                    keep |= inside
+            keep &= ~(count > 2)[F].any(1)
+        raise SystemExit('FACE: the talking face has no clean border on this scan. Look at scratch/face-fit.jpg; hair or an ear may cover the cheeks.')
+
+    def tusk_pieces(self):
+        """The scan's own tusks, cut loose so that they ride on the lower lip."""
+        out, V, T = [], self.V, self.T
+        px = self.view.pixels(V).astype(int).clip(0, 1023)
+        front = V[:, 1] < self.Z[px[:, 1], px[:, 0]] + .012
+        for m in self.marks['tusks']:
+            q = front & (cv2.dilate(m.astype(np.uint8), np.ones((3, 3)))[px[:, 1], px[:, 0]] > 0)
+            t = T[q[T].all(1)]
+            if len(t) < 30:
+                continue
+            u, t = np.unique(t, return_inverse=True)
+            low = self.G['lower_lip']
+            V_ = self.smooth_foot(self.before_the_lips(V[u]), t.reshape(-1, 3))
+            j = low[cKDTree(self.P[low]).query(V[u].mean(0))[1]]
+            out.append((V_, t.reshape(-1, 3), self.D[:, j]))
+        return out
+
+    def smooth_foot(self, X, T, sink=.003):
+        """Cut out along the scan's little squares, a tusk's foot is a staircase. It becomes one line, sunk into the lip."""
+        e = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
+        k, n = np.unique(np.sort(e, 1), axis=0, return_counts=True)
+        k = k[n == 1]
+        ring = np.unique(k)
+        if len(ring) < 8:
+            return X
+        X, at = X.copy(), np.full(len(X), -1)
+        at[ring] = np.arange(len(ring))
+        A = np.zeros((len(ring), len(ring)))
+        A[at[k[:, 0]], at[k[:, 1]]] = A[at[k[:, 1]], at[k[:, 0]]] = 1
+        A /= np.maximum(A.sum(1, keepdims=True), 1)
+        Q = X[ring]
+        for _ in range(40):
+            for step in (.5, -.52):
+                Q = Q + step * (A @ Q - Q)
+        X[ring] = Q
+        M, w = averaging(graph(T, len(X))), np.zeros(len(X))
+        w[ring] = 1
+        for i in range(6):                                       # and what stands on the foot follows
+            w = np.maximum(w, ((M @ (w > 0)) > 0) * (1 - (i + 1) / 7))
+        inner = w * (at < 0)
+        for _ in range(15):
+            X += (.6 * inner)[:, None] * (M @ X - X)
+        return X + w[:, None] * [0, sink, 0]
+
+    def before_the_lips(self, X, by=.0045, most=.011):
+        """A tusk stands in front of the lip it grows past; the new lips, smoother than the scan's, may have swallowed it."""
+        T = self.F[(self.inset('skin') & ~self.inset('mouth_sock', 'eye_sockets'))[self.F].all(1)]
+        Z = zbuf(self.view.pixels(self.P) - .5, self.P[:, 1], T, 1024, 1024)
+        px = self.view.pixels(X).astype(int).clip(0, 1023)
+        z = Z[px[:, 1], px[:, 0]]
+        sunk = np.where(z < 1e8, X[:, 1] - (z - by), 0)
+        return X - [0, float(np.clip(np.percentile(sunk, 92), 0, most)), 0]
+
+    def even_border(self, keep):
+        """GNM's squares end in teeth like a saw's. Their tips are drawn onto one smooth line, still on the scan."""
+        P, ring, tree = self.P.copy(), np.asarray(self.border), cKDTree(self.V)
+
+        def on_scan(X):
+            _, j = tree.query(X, k=6)
+            n = self.N[j].mean(1)
+            n /= np.linalg.norm(n, axis=1, keepdims=True)
+            return X + ((self.V[j].mean(1) - X) * n).sum(1, keepdims=True) * n
+        Q = P[ring]
+        for _ in range(25):
+            for step in (.5, -.52):
+                Q = Q + step * ((np.roll(Q, 1, 0) + np.roll(Q, -1, 0)) / 2 - Q)
+        P[ring] = on_scan(Q)
+        M, w = averaging(graph(self.F[keep], len(P))), np.zeros(len(P))
+        w[ring] = 1
+        for _ in range(4):
+            w = np.maximum(w, .8 * ((M @ (w > 0)) > 0) * (w == 0))
+        w[ring] = w[np.concatenate(list(self.rims.values()))] = w[self.inset('eye_sockets', 'mouth_sock')] = 0
+        near = np.flatnonzero(w)
+        for _ in range(12):
+            P[near] += (w[near] * .6)[:, None] * ((M @ P)[near] - P[near])
+        P[near] = on_scan(P[near])
+        self.P = self.out_of_eyes(P, w > 0)
+        return self.P
+
+    def save(self):
+        c, F, keep = self.c, self.F, self.patch()
+        P = self.even_border(keep)
+        used, f = np.unique(F[keep], return_inverse=True)
+        f = f.reshape(-1, 3)
+        # the scan's face without its middle, a few millimetres short of the new one's border
+        rim = np.zeros(len(P), bool)
+        rim[self.border] = True
+        body = used[~self.inset('eye_sockets', 'mouth_sock')[used]]
+        d, j = cKDTree(P[body]).query(self.V)
+        db, _ = cKDTree(along(np.r_[P[self.border], P[self.border[:1]]], np.linspace(0, 1, 4000))).query(self.V)
+        N = normals(P, F)
+        over = (~rim[body[j]]) & (d < .02) & ((N[body[j]] * self.N).sum(1) > -.2) | (db < .0028)
+        px = self.view.pixels(self.V).astype(int).clip(0, 1023)
+        gone = np.zeros((1024, 1024), bool)
+        for m in self.marks['tusks'] + list(self.marks['eye_masks']):
+            gone |= cv2.dilate(np.asarray(m, np.uint8), np.ones((9, 9))) > 0
+        over |= gone[px[:, 1], px[:, 0]] & (self.V[:, 1] < self.Z[px[:, 1], px[:, 0]] + .02)
+        rest = self.T[~over[self.T].any(1)]
+        from common import big_pieces
+        front = (self.V[:, 1] < max(C[1] for C, _ in self.eyes.values())) & (self.V[:, 2] > c.chin_z)
+        RV, RT = big_pieces(self.out_of_eyes(self.V, front, .003), rest, 1500)      # wide faces once it is reduced
+        out = dict(self.pieces)
+        tusks = self.tusk_pieces()
+        tv = [v for v, _, _ in tusks]
+        out.update(talk_V=P[used].astype(np.float32), talk_T=f.astype(np.int32), talk_ids=used.astype(np.int32),
+                   talk_border=np.searchsorted(used, self.border).astype(np.int32), rest_V=RV.astype(np.float32), rest_T=RT.astype(np.int32))
+        for i, (v, t, _) in enumerate(tusks):
+            out[f'tusk{i}_V'], out[f'tusk{i}_T'] = v.astype(np.float32), t.astype(np.int32)
+        eye, z = {}, np.load(c.f('face/shapes.npz'))
+        for name, g in (('Teeth_upper', 'upper_teeth_and_gums'), ('Teeth_lower', 'lower_teeth_and_gums'), ('Tongue', 'tongue')):
+            m = np.zeros(len(P), bool)
+            m[self.G[g]] = True
+            u, t = np.unique(F[m[F].all(1)], return_inverse=True)
+            eye[name + '_V'], eye[name + '_T'] = P[u].astype(np.float32), t.reshape(-1, 3).astype(np.int32)
+        eye.update(self.eyeballs())
+        wide = lambda ms, k: cv2.dilate(np.any([np.asarray(m) > 0 for m in ms], 0).astype(np.uint8), np.ones((k, k))) if len(ms) else np.zeros((1024, 1024), np.uint8)  # noqa: E731
+        # the drawn line past the corners of the mouth: on skin that moves it would tear open with every word
+        ends, line = np.zeros((1024, 1024), np.uint8), np.asarray(self.marks['mouth'], float)
+        for a, b in ((0, .16), (.84, 1)):
+            cv2.polylines(ends, [np.round(along(line, np.linspace(a, b, 20))).astype(np.int32)], False, 1, 11)
+        for p in (line[0], line[-1]):
+            cv2.circle(ends, tuple(int(v) for v in np.round(p)), 13, 1, -1)
+        lid = np.max([np.linalg.norm(self.D[self.names.index(f'eyes_closed_{s}')], axis=1) for s in 'lr' if f'eyes_closed_{s}' in self.names] or [np.zeros(len(P))], 0)
+        c.save('face/openings.npz', eyes=wide(self.marks['eye_masks'], 7), tusks=wide(self.marks['tusks'], 9), corners=ends,
+               lips=np.concatenate([along(P[q], np.linspace(0, 1, 1500)) for q in halves(P[:, [0, 2]], self.rims['mouth'])]), mouth_line=line,
+               inside=P[self.inset('mouth_sock')], lids_V=P[used], lids=lid[used] / max(lid.max(), 1e-9), tusk=np.any([np.asarray(m) > 0 for m in self.marks['tusks']] or [ends * 0 > 1], 0).astype(np.uint8))
+        out.update(balls=np.array([[*C, r] for C, r in self.eyes.values()]), talk_lining=self.inset('eye_sockets', 'mouth_sock')[used])
+        c.save('face/parts.npz', **eye)
+        c.save('body/pieces.npz', **out)
+        # what rac face-rig takes: every GNM vertex where it now lies, tusks added at the end as skin
+        every = np.concatenate([P, *tv])
+        D = np.concatenate([self.D, *[np.repeat(d[:, None], len(v), 1) for v, _, d in tusks]], 1)
+        new = {k: z[k] for k in z.files}
+        new.update(rest=to_gltf(every).astype(np.float32), base=to_gltf(every).astype(np.float32), neutral=to_gltf(every).astype(np.float32),
+                   delta=to_gltf(D).astype(np.float32), joints=np.array([to_gltf(self.J[str(n)]) for n in z['joint_names']], np.float32),
+                   g_skin=np.r_[z['g_skin'], np.arange(len(P), len(every))].astype(np.int32))
+        np.savez(c.f('face/fitted.npz'), **new)
+        json.dump({'scale': [1, 1, 1], 'source_origin': [0, 0, 0], 'target_origin': [0, 0, 0]}, open(c.f('face/placement.json'), 'w'))
+        self.picture(keep, eye)
+        print('FACE', len(used), 'GNM points in, border', len(self.border), 'eyes cm', [round(2 * r * 100, 1) for _, r in self.eyes.values()], len(tusks), 'tusks; look at scratch/face-fit.jpg')
+
+    def eyeballs(self, n=2048):
+        """Two balls that can look about. Their irises come from the drawing, without the glints painted on it and whole
+        where a lid covers them there."""
+        c, k = self.c, self.marks
+        im = cv2.resize(cv2.imread(c.f('head/front.png')), (1024, 1024), interpolation=cv2.INTER_AREA).astype(np.float32) / 255
+        lab = cv2.cvtColor(im, cv2.COLOR_BGR2LAB)
+        V, T, UV, sheet = [], [], [], []
+        th = np.r_[0, np.linspace(.12, 1, 30) ** 1.3] * np.pi
+        ph = np.arange(64) / 64 * 2 * np.pi
+        for q, s in enumerate('rl'):
+            C, r = self.eyes[s]
+            m = np.asarray(k['eye_masks'][q]) > 0
+            m = cv2.erode(m.astype(np.uint8), np.ones((5, 5))) > 0
+            white = m & (lab[..., 0] > 66) & (np.hypot(lab[..., 1], lab[..., 2]) < 18)
+            dark = cv2.morphologyEx((m & ~white).astype(np.uint8), cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11)))
+            _, cc, st, _ = cv2.connectedComponentsWithStats(dark)
+            iris = ndimage.binary_fill_holes(cc == 1 + st[1:, 4].argmax())
+            cs, _ = cv2.findContours(iris.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+            p = max(cs, key=cv2.contourArea)[:, 0].astype(float)
+            p = p[cv2.distanceTransform(m.astype(np.uint8), cv2.DIST_L2, 5)[p[:, 1].astype(int), p[:, 0].astype(int)] > 4]      # its own edge, not a lid's
+            for _ in range(4):
+                a = np.linalg.lstsq(np.c_[2 * p, np.ones(len(p))], (p ** 2).sum(1), rcond=None)[0]
+                R = np.sqrt(a[2] + a[:2] @ a[:2])
+                off = np.abs(np.linalg.norm(p - a[:2], axis=1) - R)
+                p = p[off < max(1.5, np.percentile(off, 85))]
+            mid = (c.head_metres(a[:2]) - C[[0, 2]]) / r
+            d = np.array([mid[0], -np.sqrt(max(1 - mid @ mid, .1)), mid[1]])
+            d /= np.linalg.norm(d)
+            e1 = np.array([1., 0, 0]) - d[0] * d
+            e1 /= np.linalg.norm(e1)
+            e2 = np.cross(e1, d)
+            e2 *= np.sign(e2[2])
+            wide = float(np.arcsin(min(R / self.view.scale / r, .9)))
+            # the drawing round the iris, by distance from its middle and by angle
+            t, f = np.meshgrid(np.linspace(0, 1.25, 200), np.arange(720) / 720 * 2 * np.pi, indexing='ij')
+            ray = np.cos(t * wide)[..., None] * d + np.sin(t * wide)[..., None] * (np.cos(f)[..., None] * e1 + np.sin(f)[..., None] * e2)
+            px = self.pixels((C + r * ray).reshape(-1, 3)[:, [0, 2]]).reshape(*t.shape, 2).astype(np.float32)
+            got = cv2.remap(im, px[..., 0], px[..., 1], cv2.INTER_CUBIC)
+            L = cv2.cvtColor(got, cv2.COLOR_BGR2LAB)
+            ok = cv2.remap(m.astype(np.float32), px[..., 0], px[..., 1], cv2.INTER_LINEAR) > .95
+            glint = (t < .93) & (L[..., 0] > 60) & (np.hypot(L[..., 1], L[..., 2]) < 30)
+            ok &= ~(cv2.dilate(glint.astype(np.uint8), np.ones((13, 25))) > 0)
+            row = np.array([np.median(got[i][ok[i]], 0) if ok[i].sum() > 40 else np.full(3, np.nan) for i in range(len(t))])
+            for j in range(3):
+                bad = np.isnan(row[:, j])
+                row[bad, j] = np.interp(np.flatnonzero(bad), np.flatnonzero(~bad), row[~bad, j])
+            w = ok.astype(np.float32)
+            blur = lambda z: ndimage.gaussian_filter(z, (1.5, 14), mode=('nearest', 'wrap'))  # noqa: E731
+            near = np.dstack([blur((got[..., j] - row[:, None, j]) * w) / (blur(w) + .15) for j in range(3)])
+            iris_map = np.clip(row[:, None] + near, 0, 1)
+            z = np.random.default_rng(q).standard_normal(720)
+            fibre = ndimage.gaussian_filter1d(z, 1.2, mode='wrap') + .7 * ndimage.gaussian_filter1d(z[::-1], 3, mode='wrap')
+            lit = cv2.cvtColor(iris_map.astype(np.float32), cv2.COLOR_BGR2LAB)[..., 0]
+            iris_map *= 1 + .16 * fibre[None, :, None] * (np.clip((lit - 12) / 14, 0, 1) * (t < .95))[..., None]
+            bright = np.median(im[white], 0)
+            y, x = np.mgrid[:n, :n].astype(np.float32)
+            u, v = (x + .5) / n - .5, .5 - (y + .5) / n
+            theta, phi = np.hypot(u, v) / .48 * np.radians(115), np.arctan2(v, u) % (2 * np.pi)
+            tt = theta / wide
+            tex = cv2.remap(np.concatenate([iris_map, iris_map[:, :1]], 1).astype(np.float32), (phi / 2 / np.pi * 720).astype(np.float32), (tt / 1.25 * 199).astype(np.float32),
+                            cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            out = np.clip((tt - 1.02) / .15, 0, 1)[..., None]
+            sheet.append(tex * (1 - out) + bright * out)
+            pts, uv = [C + r * d], [[.5, .5]]
+            for a_ in th[1:-1]:
+                pts += list(C + r * (np.cos(a_) * d + np.sin(a_) * (np.cos(ph)[:, None] * e1 + np.sin(ph)[:, None] * e2)))
+                k_ = min(a_ / np.radians(115), 1.03) * .48
+                uv += np.c_[.5 + k_ * np.cos(ph), .5 + k_ * np.sin(ph)].tolist()
+            pts.append(C - r * d)
+            uv.append([.5, .005])
+            rings, tri = len(th) - 2, []
+            i, j = np.arange(64), (np.arange(64) + 1) % 64
+            tri.append(np.c_[0 * i, 1 + i, 1 + j])
+            for g in range(rings - 1):
+                a_, b_ = 1 + g * 64, 1 + (g + 1) * 64
+                tri += [np.c_[a_ + i, b_ + i, b_ + j], np.c_[a_ + i, b_ + j, a_ + j]]
+            tri.append(np.c_[1 + (rings - 1) * 64 + i, 0 * i + len(pts) - 1, 1 + (rings - 1) * 64 + j])
+            pts, tri = np.array(pts), np.concatenate(tri)
+            nn = np.cross(pts[tri[:, 1]] - pts[tri[:, 0]], pts[tri[:, 2]] - pts[tri[:, 0]])
+            if (nn * (pts[tri].mean(1) - C)).sum() < 0:
+                tri = tri[:, ::-1]
+            T.append(tri + sum(map(len, V)))
+            pts = self.tuck(s, pts)
+            V.append(pts)
+            UV.append(np.array(uv) * [.5, 1] + [.5 * q, 0])
+            print(f'FACE eye {s}: ball {2 * r * 100:.1f} cm, iris {np.degrees(wide):.0f} degrees, looking {np.degrees(np.arcsin(d[0])):+.0f} across {np.degrees(np.arcsin(d[2])):+.0f} up')
+        (c.work / 'tex').mkdir(exist_ok=True)
+        cv2.imwrite(c.f('tex/Eyes_C.jpg'), (np.hstack(sheet) * 255 + .5).clip(0, 255).astype(np.uint8), [cv2.IMWRITE_JPEG_QUALITY, 94])
+        return {'Eyes_V': np.concatenate(V).astype(np.float32), 'Eyes_T': np.concatenate(T).astype(np.int32), 'Eyes_uv': np.concatenate(UV).astype(np.float32)}
+
+    def picture(self, keep, balls):
+        """At rest and with the expressions that go wrong first: seen from the front and three quarters on."""
+        c, P, F = self.c, self.P, self.F
+        parts = {k: self.inset(k)[F].all(1) for k in ('upper_teeth_and_gums', 'lower_teeth_and_gums', 'tongue')}
+        use = keep | np.any(list(parts.values()), 0)
+        T = np.concatenate([F[use], balls['Eyes_T'] + len(P)])
+        col = np.tile(np.array([225, 190, 165]), (len(P), 1))
+        for g, k in (('upper_teeth_and_gums', (250, 250, 230)), ('lower_teeth_and_gums', (250, 250, 230)), ('tongue', (210, 90, 100)), ('mouth_sock', (120, 40, 40))):
+            col[self.G[g]] = k
+        im = cv2.imread(c.f('tex/Eyes_C.jpg'))[..., ::-1]
+        q = (balls['Eyes_uv'] * [im.shape[1], -im.shape[0]] + [0, im.shape[0]]).astype(int)
+        col = np.concatenate([col, im[q[:, 1].clip(0, len(im) - 1), q[:, 0].clip(0, im.shape[1] - 1)]])
+        P, still = np.concatenate([P, balls['Eyes_V']]), np.zeros((len(balls['Eyes_V']), 3))
+        lo, hi = P[np.unique(F[keep])].min(0), P[np.unique(F[keep])].max(0)
+        a = np.radians(35)
+        R = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+        tiles = []
+        shut = {'eyes_closed_l': self.BLINK, 'eyes_closed_r': self.BLINK}
+        for n in ({}, {'jaw_drop': 1}, shut, {k: v / 2 for k, v in shut.items()}, {'lip_corner_puller_l': 1, 'lip_corner_puller_r': 1},
+                  {x: 1 for x in self.names if 'pucker' in x}):
+            D = np.concatenate([sum((self.D[self.names.index(x)] * v for x, v in n.items()), np.zeros_like(self.P)), still])
+            col_ = []
+            for r in (np.eye(3), R):
+                X = (P + D - [self.mid, 0, 0]) @ r.T
+                col_.append(shot(X, T, col, (-.55 * np.ptp([lo[0], hi[0]]), lo[2] - .02), (hi[2] - lo[2] + .04) / 520, 520))
+            tiles.append(np.vstack(col_))
+        cv2.imwrite(c.f('scratch/face-fit.jpg'), np.hstack(tiles)[..., ::-1])
+
+
+@njit(cache=True)
+def nearest(px, d, T, h, w):
+    """Which triangle shows at each pixel."""
+    Z, which = np.full((h, w), 1e9), np.full((h, w), -1)
+    for t in range(len(T)):
+        a, b, c = T[t]
+        ax, ay, bx, by, cx, cy = px[a, 0], px[a, 1], px[b, 0], px[b, 1], px[c, 0], px[c, 1]
+        q = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+        if abs(q) < 1e-12:
+            continue
+        for y in range(max(int(min(ay, by, cy)), 0), min(int(max(ay, by, cy)) + 1, h - 1) + 1):
+            for x in range(max(int(min(ax, bx, cx)), 0), min(int(max(ax, bx, cx)) + 1, w - 1) + 1):
+                u = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / q
+                v = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / q
+                if u >= -.01 and v >= -.01 and u + v <= 1.01:
+                    z = u * d[a] + v * d[b] + (1 - u - v) * d[c]
+                    if z < Z[y, x]:
+                        Z[y, x], which[y, x] = z, t
+    return which
+
+
+def shot(P, T, col, at, step, n):
+    px = np.c_[(P[:, 0] - at[0]) / step, n - (P[:, 2] - at[1]) / step]
+    w = int(-2 * at[0] / step)
+    i = nearest(px, P[:, 1], T, n, w)
+    N = normals(P, T)[T].mean(1)
+    s = np.clip(.45 - .5 * N[:, 1] + .2 * N[:, 2] - .15 * N[:, 0], .12, 1)[:, None]
+    return np.where((i >= 0)[..., None], (col[T].mean(1) * s)[i], 60).astype(np.uint8)
+
+
+if __name__ == '__main__':
+    ch = Character(sys.argv[1])
+    if ch.spec.get('face') == 'talking':
+        Fit(ch).run().save()
+    else:
+        print('no talking face asked for')
