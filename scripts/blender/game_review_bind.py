@@ -1092,6 +1092,44 @@ def layer_follow(gap_m, passes=3):
 
 if settings.get('layer_follow_mm', 0) > 0:
     report['layer_follow'] = layer_follow(settings['layer_follow_mm'] / 1000)
+
+
+def own_leg(half_m):
+    """Each half of an apron or skirt front rides its own leg, blended only within half_m of the middle.
+
+    The stand-in's heat reaches a panel hung across both legs from both of them, 12 cm past the middle on the Frastown
+    porter's apron. Where the far leg, going the other way, holds a fifth of the weight, the panel moves less than the leg
+    behind it and the trousers come through its middle in every stride (2026-12-24). Only the split between the two thighs
+    changes, never their sum, so the panel keeps its hold on the pelvis."""
+    chains = [[f'thigh{e}_{s}' for e in ('', '_twist_01', '_twist_02')] for s in 'lr']
+    groups = [[body.vertex_groups.get(n) for n in chain] for chain in chains]
+    left, right = (rig.matrix_world @ rig.data.bones[f'thigh_{s}'].head_local for s in 'lr')
+    middle, across = (left + right) / 2, (left - right).normalized()
+    garment = {i for i, m in enumerate(body.data.materials)
+               if m and material_kind(m.name, job) is None and not is_hair(m.name, job)}
+    changed, moved = 0, 0.0
+    for i in {i for p in body.data.polygons if p.material_index in garment for i in p.vertices}:
+        v = body.data.vertices[i]
+        has = {g.group: g.weight for g in v.groups}
+        sums = [sum(has.get(g.index, 0.0) for g in chain if g) for chain in groups]
+        t = min(max(((body.matrix_world @ v.co - middle).dot(across) / half_m + 1) / 2, 0.0), 1.0)
+        far = sums[1] * t + sums[0] * (1 - t)            # a trouser's inner side near the middle is one leg's, and stays so
+        if far < 0.02 or (min(sums) < 0.02 and 0 < t < 1):
+            continue
+        t = t * t * (3 - 2 * t)
+        for a, b in zip(*groups):
+            both = sum(has.get(g.index, 0.0) for g in (a, b) if g)
+            if a is None or b is None or not both:
+                continue
+            a.add([i], both * t, 'REPLACE')
+            b.add([i], both * (1 - t), 'REPLACE')
+            moved += abs(both * t - has.get(a.index, 0.0))
+        changed += 1
+    return {'half_cm': round(half_m * 100, 1), 'vertices': changed, 'weight_moved': round(moved, 1)}
+
+
+if settings.get('leg_split_cm', 0) > 0:
+    report['leg_split'] = own_leg(settings['leg_split_cm'] / 100)
 # last, so no earlier pass hands a forearm's or hand's weights back to what it only touches (layer_follow copied the
 # weights of Ennix's nails onto the coat skirt under his thumbs)
 if settings.get('limb_enclosure_cm', 0) > 0:

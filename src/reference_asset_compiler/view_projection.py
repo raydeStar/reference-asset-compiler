@@ -224,7 +224,7 @@ def register_profile(view: View, skin_verts, skin_tris, z_top, z_bottom, grid=0.
         py = np.round(s * mesh_y + ty).astype(int)
         ok = (py >= 0) & (py < h)
         ok[ok] &= first[py[ok]] >= 0
-        if ok.sum() < 20:
+        if ok.sum() < max(20, 0.8 * len(rows)):  # a face half out of the picture matches anything
             return 1e9, 0.0
         tx = np.median(first[py[ok]] - s * mesh_x[ok])
         err = first[py[ok]] - (s * mesh_x[ok] + tx)
@@ -232,13 +232,19 @@ def register_profile(view: View, skin_verts, skin_tris, z_top, z_bottom, grid=0.
 
     s0, ty0 = view.scale, view.translation[1]
     best = None
+    middle = float(np.mean(mesh_y))
     for ds in np.linspace(0.9, 1.1, 21):
         for dy in np.linspace(-40, 40, 33):
-            e, tx = residual((s0 * ds, ty0 + dy))
+            # The scale turns about the face, not about the feet far below it.
+            ty = ty0 + dy + s0 * (1 - ds) * middle
+            e, tx = residual((s0 * ds, ty))
             if best is None or e < best[0]:
-                best = (e, s0 * ds, ty0 + dy, tx)
-    res = optimize.minimize(lambda q: residual(q)[0], np.array(best[1:3]), method="Nelder-Mead",
-                            options={"xatol": 0.05, "fatol": 1e-4, "maxiter": 300})
+                best = (e, s0 * ds, ty, tx)
+    # Small first steps, again about the face: the default ones move it out of the picture.
+    s1, t1 = best[1:3]
+    simplex = np.array([[s1, t1], [s1 * 1.005, t1 - s1 * 0.005 * middle], [s1, t1 + 2.0]])
+    res = optimize.minimize(lambda q: residual(q)[0], np.array([s1, t1]), method="Nelder-Mead",
+                            options={"xatol": 0.05, "fatol": 1e-4, "maxiter": 300, "initial_simplex": simplex})
     s, ty = res.x
     err, tx = residual((s, ty))
     return View(name=view.name, image=view.image, scale=float(s), rotation=np.eye(2),

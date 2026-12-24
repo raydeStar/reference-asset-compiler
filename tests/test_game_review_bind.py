@@ -622,3 +622,36 @@ def test_a_hole_the_filler_skips_is_closed(tmp_path):
                            str(tmp_path / 'close.py'), '--', str(ROOT / 'scripts/blender/game_review_bind.py')],
                           capture_output=True, text=True, errors='replace')
     assert 'CLOSED' in done.stdout, done.stdout[-2000:] + done.stderr[-2000:]
+
+
+SPLIT = r'''
+import bpy, json
+body = next(o for o in bpy.data.objects if o.type == 'MESH')
+coat = body.data.materials.find('Coat')
+names = {g.index: g.name for g in body.vertex_groups}
+out = []
+for i in sorted({i for p in body.data.polygons if p.material_index == coat for i in p.vertices}):
+    v = body.data.vertices[i]
+    w = {names[g.group]: g.weight for g in v.groups}
+    out.append([(body.matrix_world @ v.co).x, w.get('thigh_l', 0), w.get('thigh_r', 0), sum(w.values())])
+print('SPLIT ' + json.dumps(out))
+'''
+
+
+def test_each_half_of_a_skirt_rides_its_own_leg(rigged):
+    """The Frastown porter, 2026-12-24: his knee came through the middle of his apron in every stride."""
+    def coat(name, **settings):
+        _, report = bind(rigged, name, **settings)
+        (rigged / 'split.py').write_text(SPLIT, encoding='utf-8')
+        log = blender(rigged / f'{name}.blend', '--python', rigged / 'split.py')
+        return report, json.loads(next(line for line in log.splitlines() if line.startswith('SPLIT '))[6:])
+
+    def far_leg(rows):
+        return max(r if x > 0 else left for x, left, r, _ in rows if abs(x) > 0.071)
+    before, off = coat('split-off')
+    after, on = coat('split-on', leg_split_cm=7)
+    assert 'leg_split' not in before and after['leg_split']['vertices'] > 0
+    assert far_leg(off) > 0.1                               # the fixture shows the fault
+    assert far_leg(on) < 0.03                               # what is left is under the 2% the pass ignores
+    assert all(abs(total - 1) < 1e-3 for *_, total in on)
+    assert any(min(left, r) > 0.05 for x, left, r, _ in on if abs(x) < 0.05)      # still blended in the middle

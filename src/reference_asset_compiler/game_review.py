@@ -68,12 +68,15 @@ within 6 cm, a glove within 2 cm; a finger only on a garment that also wraps the
 refilled back, and a hand keeps only its own arm's weights (0 = off).
 sleeve_hold_cm, opt-in until reviewed in the game, is the sleeved arm's armhole_hold: the coat's side below the armpit
 stays with the torso when the arm lifts (sleeve_hold.py; Ennix 9).
+leg_split_cm, opt-in, is for an apron or a skirt front hung across both legs: each half rides its own leg and the two
+blend only this near the middle, so the trousers do not come through it in a stride (the Frastown porter 7).
 hole_cap_ratio closes the stand-in's holes before the remesh, which keeps only what a surface encloses: Ennix's
 hand-and-forearm skin, a tube open at the elbow, was lost, and the skin copied the coat's weights (the forearms went
 to strings, 2026-12-19). Seams are welded, and an open loop is capped when its cap is at most this share of its
 piece's area (a limb's or sleeve's open end, not a patch's or a cape's outline; 0 = off)."""
 _VOXEL_ONLY = ("hole_cap_ratio", "shoulder_release_cm", "hip_release_cm", "hip_release_take", "layer_follow_mm",
-               "armhole_hold_cm", "limb_enclosure_cm", "upperarm_reach_cm", "waist_hold_cm", "sleeve_hold_cm")
+               "armhole_hold_cm", "limb_enclosure_cm", "upperarm_reach_cm", "waist_hold_cm", "sleeve_hold_cm",
+               "leg_split_cm")
 HAIR_MOTION = {"enabled": True, "sway_m": 0.035, "lift_m": 0.025, "free_from_m": 0.01, "free_at_m": 0.09}
 """Sway shapes on the loose hair in front of the ears (still within 1 cm of skin or scalp, free from 9 cm), which
 the review's play script drives with a spring from the head's acceleration."""
@@ -681,14 +684,16 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
             bind[key] = _number(value, "bind.upperarm_reach_cm", 0, 30)
         elif key == "sleeve_hold_cm":           # a sleeved coat's side stays with the torso under a raised arm (0 = off)
             bind[key] = _number(value, "bind.sleeve_hold_cm", 0, 20)
+        elif key == "leg_split_cm":             # each half of an apron rides its own leg, blended this near the middle (0 = off)
+            bind[key] = _number(value, "bind.leg_split_cm", 0, 20)
         else:
             raise GameReviewError(f"bind has an unknown setting {key!r}")
     if bind["method"] != "voxel_heat":
         asked = [key for key in _VOXEL_ONLY if key != "hip_release_take" and (recipe.get("bind") or {}).get(key)]
         if asked:
             raise GameReviewError("bind.hole_cap_ratio, shoulder_release_cm, hip_release_cm, layer_follow_mm, "
-                                  "armhole_hold_cm, limb_enclosure_cm, upperarm_reach_cm, waist_hold_cm and "
-                                  "sleeve_hold_cm reshape the voxel_heat weights: use method voxel_heat")
+                                  "armhole_hold_cm, limb_enclosure_cm, upperarm_reach_cm, waist_hold_cm, "
+                                  "sleeve_hold_cm and leg_split_cm reshape the voxel_heat weights: use method voxel_heat")
         for key in _VOXEL_ONLY:      # the defaults are voxel_heat's; the rig's own weights are kept as they are
             bind.pop(key, None)
     from reference_asset_compiler import body_reshape      # numpy, only when resolving
