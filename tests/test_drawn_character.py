@@ -244,6 +244,24 @@ def test_commands_side_by_side_keep_their_logs_apart_and_report_failure(tmp_path
     assert build.run([say('fine'), say('broken', 3)], dict(os.environ), log)
 
 
+
+def test_a_helper_that_outlives_its_command_does_not_stop_the_build(tmp_path):
+    import os
+    import sys as system
+    log = tmp_path / 'x.log'                                   # the helper keeps the log it inherited open for a second
+    one = "import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(1)'], stdout=sys.stdout); print('done')"
+    assert not build.run([[system.executable, '-c', one]], dict(os.environ), log)
+    assert log.read_text().split() == ['done'] and len(list(tmp_path.iterdir())) == 1
+
+
+def test_asking_for_the_commands_of_a_step_deletes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(build, 'find_blender', lambda: 'blender')
+    f = tmp_path / 'character.json'
+    f.write_text(json.dumps({**SPEC, 'face': 'talking'}))
+    (tmp_path / 'face/rig').mkdir(parents=True)
+    build.commands('paint', f, None)
+    assert (tmp_path / 'face/rig').exists()
+
 def test_an_unknown_surface_is_named_at_once(tmp_path):
     pytest.importorskip('numba')
     from common import Character

@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 from common import CLOTH, CORES, HAIR, SKIN, Character, at_neckline, averaging, big_pieces, compact, graph, head_rules, islands, look, normals, zbuf
 from joblib import Parallel, delayed
+from joblib.externals.loky import get_reusable_executor
 from reference_asset_compiler import template_hands as th
 from scipy import sparse
 from scipy.interpolate import RBFInterpolator
@@ -158,6 +159,7 @@ def onto_body(c, P, T, B, BT):
     print('collar moves mm', np.percentile(np.linalg.norm(o[ok], axis=1) * 1000, [5, 50, 95]).round(1), 'join at', round(zs, 3), round(xs, 3))
     rb = RBFInterpolator(P[pick][ok], o[ok], kernel='linear', smoothing=.1, neighbors=150)
     mv = np.concatenate(Parallel(CORES)(delayed(rb)(q) for q in np.array_split(P[near], 30)))      # a small system for every point: each core takes a share
+    get_reusable_executor().shutdown(wait=True)      # or its helpers hold this step's log open after it has ended
     _, jj = cKDTree(P[near]).query(P[near], k=24, workers=CORES)
     mv = mv[jj].mean(1)[jj].mean(1)
     w = np.clip(1 - (in_[near] - .008) / .09, 0, 1)

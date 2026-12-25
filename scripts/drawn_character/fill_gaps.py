@@ -549,7 +549,10 @@ def main():
     done = pictures(c, model, small, names, small.kind, seen[small.s.ok], before, folder)
     print(f'{len(done)} of {sum(map(len, ROUNDS))} pictures used')
     if not done:
-        raise SystemExit('every picture was refused; the clothes are unchanged')
+        shutil.copy2(kept, now)                                         # no failure: the build goes on with the clothes as paint left them
+        mark.unlink(missing_ok=True)
+        print('every picture was refused; the clothes are as paint left them')
+        return
     after, share = Filler(c, model, names, kind, seen, len(before)).lay(before, done, leave_alone(c, names))
     print(f'{share:.0%} of the clothes filled; look at scratch/gaps.jpg')
     cv2.imwrite(str(now), after)

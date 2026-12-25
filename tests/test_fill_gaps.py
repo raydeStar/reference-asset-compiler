@@ -95,6 +95,25 @@ def test_a_second_run_starts_from_the_paint_not_from_its_own_result(tmp_path):
     assert fill_gaps.beginning(c)[0].read_bytes() == b"painted anew"
 
 
+def test_when_every_picture_is_refused_the_build_goes_on_with_the_paint(tmp_path, monkeypatch):
+    for d in ("tex", "gaps"):
+        (tmp_path / d).mkdir()
+    now, sheet = tmp_path / "tex/Outfit_C.png", np.full((8, 8, 3), 90, np.uint8)
+    fill_gaps.cv2.imwrite(str(now), sheet)
+    c = SimpleNamespace(work=tmp_path, spec={"materials": {"the boots": "leather"}})
+    fill_gaps.beginning(c)
+    fill_gaps.cv2.imwrite(str(now), sheet + 9)                  # an earlier run's result
+    (tmp_path / "gaps/result.sha256").write_text(fill_gaps.hashlib.sha256(now.read_bytes()).hexdigest())
+    np.savez(tmp_path / "gaps/survey.npz", names=["the boots"], kind=np.zeros((8, 8)), seen=np.ones((8, 8)))
+    monkeypatch.setattr(fill_gaps, "Character", lambda path: c)
+    monkeypatch.setattr(fill_gaps, "Model", lambda c: None)
+    monkeypatch.setattr(fill_gaps, "Filler", lambda *a: SimpleNamespace(kind=None, s=SimpleNamespace(ok=np.ones((8, 8), bool))))
+    monkeypatch.setattr(fill_gaps, "pictures", lambda *a: {})
+    monkeypatch.setattr(fill_gaps.sys, "argv", ["fill_gaps.py", "x", "--holding-gpu"])
+    fill_gaps.main()                                             # returns: no failure for the build to stop at
+    assert (fill_gaps.cv2.imread(str(now)) == 90).all() and not (tmp_path / "gaps/result.sha256").exists()
+
+
 def test_only_materials_that_gain_are_painted_unless_garments_are_named():
     names = list(SPEC["materials"])
     assert fill_gaps.chosen(SPEC) == ["the boots with their soles"]

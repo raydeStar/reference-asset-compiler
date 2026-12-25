@@ -14,7 +14,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -44,7 +43,12 @@ def run(together, env, log):
             f.seek(0)
             out.write(f.read())
             f.close()
-            os.remove(f.name)
+            for _ in range(20):                        # a helper process of the command can hold its log a moment longer
+                try:
+                    os.remove(f.name)
+                    break
+                except PermissionError:
+                    time.sleep(.25)
     return bad
 
 
@@ -54,9 +58,9 @@ def model_files(path, blend):
     out = [blend('export_glb.py', str(work), str(work / 'character.glb'))]
     if spec.get('face') == 'talking':                  # GNM's 68 expressions onto the finished model
         to = work / 'face/rig'
-        shutil.rmtree(to, ignore_errors=True)
         parts = [x for p in ('skin=Skin', 'eyes=Eyes', 'upper_teeth=Teeth_upper', 'lower_teeth=Teeth_lower', 'tongue=Tongue') for x in ('--node', p)]
-        out.append([sys.executable, '-c', 'import sys; sys.path.insert(0, sys.argv.pop(1)); from reference_asset_compiler.cli import main; sys.exit(main())',
+        out.append([sys.executable, '-c', 'import shutil, sys; sys.path.insert(0, sys.argv.pop(1)); shutil.rmtree(sys.argv[3], ignore_errors=True); '
+                    'from reference_asset_compiler.cli import main; sys.exit(main())',
                     str(HERE.parents[1] / 'src'), 'face-rig', str(work / 'character.glb'), str(to), '--shapes', str(work / 'face/fitted.npz'), '--placement',
                     str(work / 'face/placement.json'), '--teeth-back-mm', '0', '--teeth-scale', '1', '--crown-mm', '12.5' if spec.get('teeth') == 'pointed' else '8.5', '--no-lid-paint', '--sewn', *parts])
     return out
