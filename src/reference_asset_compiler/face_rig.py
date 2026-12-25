@@ -60,6 +60,7 @@ def add_cli(commands) -> None:
     rig.add_argument("--gaze", type=float, nargs=2, default=(16.0, 12.0),
                      metavar=("ACROSS", "UP_DOWN"), help="Eye rotation in degrees at weight 1")
     rig.add_argument("--teeth-back-mm", type=float, default=2.5)
+    rig.add_argument("--crown-mm", type=float, default=8.5, help="Height of the enamel at the front, tip to gum")
     rig.add_argument("--teeth-scale", type=float, default=.94, help="Teeth width and depth")
     rig.add_argument("--keep-mouth-materials", action="store_true")
     rig.add_argument("--no-lid-paint", action="store_true")
@@ -773,7 +774,8 @@ def build(character, shapes, settings, registration=None, placement=None, named=
             else:
                 edge = moved[moved[:, 2] > front - .003, 1]
                 h = moved[:, 1] - edge.min() if role == "upper_teeth" else edge.max() - moved[:, 1]
-                g = _smooth(.0085, .0105, h)[:, None]
+                crown = settings.get("crown_mm", 8.5) / 1e3
+                g = _smooth(crown, crown + .002, h)[:, None]
                 colour = np.asarray(MOUTH_COLOURS["enamel"]) * (1 - g) + np.asarray(MOUTH_COLOURS["gum"]) * g
             prim["attributes"]["COLOR_0"] = append_accessor(doc, buf, colour * shade[:, None], "VEC3")
             mat = copy.deepcopy(doc["materials"][prim["material"]]) if "material" in prim else {}
@@ -896,7 +898,7 @@ def run(args: argparse.Namespace) -> dict:
                                        sha256_file(args.rest_head)]
         report["shapes_sha256"] = sha256_file(shapes_path)
         settings = dict(blink_gain=args.blink_gain, gaze=tuple(args.gaze),
-                        teeth_back_mm=args.teeth_back_mm, teeth_scale=args.teeth_scale,
+                        teeth_back_mm=args.teeth_back_mm, teeth_scale=args.teeth_scale, crown_mm=args.crown_mm,
                         keep_mouth_materials=args.keep_mouth_materials,
                         no_lid_paint=args.no_lid_paint, no_mouth_paint=args.no_mouth_paint,
                         mouth_paint=tuple(args.mouth_paint), rest_label=args.rest_label)

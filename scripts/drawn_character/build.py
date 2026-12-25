@@ -73,13 +73,14 @@ def commands(step, path, before):
         return [blend('reduce.py', str(work))]
     if step == 'paint':
         out = [[py('paint.py', '--only', m) for m in ('Skin', 'Hair', 'Outfit')], blend('export_glb.py', str(work), str(work / 'character.glb'))]
-        if json.loads(path.read_text(encoding='utf-8')).get('face') == 'talking':      # GNM's 68 expressions onto the finished model
+        spec = json.loads(path.read_text(encoding='utf-8'))
+        if spec.get('face') == 'talking':      # GNM's 68 expressions onto the finished model
             to = work / 'face/rig'
             shutil.rmtree(to, ignore_errors=True)
             parts = [x for p in ('skin=Skin', 'eyes=Eyes', 'upper_teeth=Teeth_upper', 'lower_teeth=Teeth_lower', 'tongue=Tongue') for x in ('--node', p)]
             out.append([sys.executable, '-c', 'import sys; sys.path.insert(0, sys.argv.pop(1)); from reference_asset_compiler.cli import main; sys.exit(main())',
                         str(HERE.parents[1] / 'src'), 'face-rig', str(work / 'character.glb'), str(to), '--shapes', str(work / 'face/fitted.npz'), '--placement',
-                        str(work / 'face/placement.json'), '--teeth-back-mm', '0', '--teeth-scale', '1', '--no-lid-paint', '--sewn', *parts])
+                        str(work / 'face/placement.json'), '--teeth-back-mm', '0', '--teeth-scale', '1', '--crown-mm', '12.5' if spec.get('teeth') == 'pointed' else '8.5', '--no-lid-paint', '--sewn', *parts])
         return out
     if step == 'sheet':
         out = py('sheet.py', str(work / 'character.glb'), str(work / 'scratch/compare.jpg'), *(['--before', before] if before else []))
