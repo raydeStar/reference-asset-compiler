@@ -14,6 +14,7 @@ import materials
 import numpy as np
 from common import CLOTH, HAIR, SKIN, Character, backdrop_mask, head_rules, normals, texels, vp, zbuf
 from label import arm_models, hairy, skin_picture
+from lids import ASIDE
 from scipy import ndimage
 from scipy.interpolate import RBFInterpolator
 from scipy.spatial import cKDTree
@@ -633,13 +634,28 @@ class Painter:
             near = near[np.linalg.norm(L[near] - np.median(L[near], 0), axis=1) < 12]
             if len(near) > 500:
                 near = np.random.default_rng(3).permutation(near)[:4000]
-                j = np.flatnonzero(self.lid > .10)
+                j = np.flatnonzero(self.lid > (0 if 'lid_room' in self.pieces else .10))
                 k = np.clip((self.lid[j] - .10) / .14, 0, 1)[:, None]             # the brow itself hardly moves, and stays
                 soft = np.concatenate([(w := np.exp(-((q[:, None] - Q[near]) ** 2).sum(2) / .018 ** 2) + 1e-9) @ col[i[near]] / w.sum(1, keepdims=True)
                                        for q in np.array_split(Q[j].astype(np.float32), len(j) // 4000 + 1)])
                 k = k.copy()
-                k[(wt[i[j]] < .05) | (np.linalg.norm(L[j] - lab(soft[None])[0], axis=1) > 12)] = 1
+                off = np.linalg.norm(L[j] - lab(soft[None])[0], axis=1)
+                if 'lid_room' in self.pieces:                             # what is left of a brow there goes, by degrees
+                    k = np.maximum(np.clip(self.lid[j] / .6, 0, 1), np.clip((off - 8) / 12, 0, 1) * np.clip(self.lid[j] / .3, 0, 1))[:, None]
+                    k[wt[i[j]] < .05] = 1
+                else:
+                    k[(wt[i[j]] < .05) | (off > 12)] = 1
                 col[i[j]], wt[i[j]] = (1 - k) * col[i[j]] + k * soft, np.maximum(wt[i[j]], k[:, 0])
+        lid = np.flatnonzero(np.array([x.startswith('lid') for x in names])[part])
+        if len(lid):                                           # a cartoon's own lids: no picture shows them, so the skin round the eye lends its colour
+            i, Q = np.flatnonzero(f)[~self.tusk], P[lid] - [0, 0, ASIDE]
+            i = i[(wt[i] > .3) & (cKDTree(Q[::40]).query(P[i], workers=-1, distance_upper_bound=.03)[0] < .03)]
+            L = lab(col[i][None])[0]
+            i = np.random.default_rng(3).permutation(i[np.linalg.norm(L - np.median(L, 0), axis=1) < 9])[:4000]
+            for q in np.array_split(np.arange(len(Q)), len(Q) // 4000 + 1):
+                d2 = ((Q[q, None].astype(np.float32) - P[i].astype(np.float32)) ** 2).sum(2)
+                w = np.exp(-(d2 - d2.min(1, keepdims=True)) / .02 ** 2)
+                col[lid[q]], wt[lid[q]] = w @ col[i] / w.sum(1, keepdims=True), 1
         if 'talk_V' in self.pieces:
             self.mouth_line(P, col, wt, np.flatnonzero(f)[~self.tusk])
         for s in 'lr':
@@ -740,9 +756,19 @@ class Painter:
         lid = np.where(np.isfinite(d), np.r_[w, 0][j], 0) * ~tusk
         ivory = cv2.erode(z['tusk'], np.ones((5, 5)))[px[:, 1], px[:, 0]] > 0
         w = np.where(tusk, ivory, ~hide) * np.clip((.45 - lid) / .3, 0, 1)
+        if 'lid_room' in self.pieces:                          # lids of its own: only the skin's edge round the ball turns into theirs, softly
+            lid, w = self.eye_edge(P) * ~tusk, np.where(tusk, ivory, ~hide)
         self.tusk, self.lid = tusk, lid
         for i, q in enumerate(looks):
             looks[i] = (q[0], q[1] * w, *q[2:])
+
+    def eye_edge(self, P, close=.004, far=.013, rise=True):
+        """1 on the skin's edge against a cartoon's eyeball, 0 where it has risen to the face, the brow or the nose."""
+        d, _ = cKDTree(self.pieces['lid_rims']).query(P, workers=-1, distance_upper_bound=far)
+        if rise:
+            d = np.maximum(d, np.min([np.abs(np.linalg.norm(P - b[:3], axis=1) - b[3]) for b in self.pieces['balls']], 0))
+        k = np.clip((far - d) / (far - close), 0, 1)
+        return k * k * (3 - 2 * k)
 
     def paint(self, M):
         V, T, n = self.low[M + '_V'].astype(float), self.low[M + '_T'], self.n

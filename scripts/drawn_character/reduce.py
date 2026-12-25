@@ -14,6 +14,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sewing import loops, strip  # noqa: E402
+from triangles import ceiling, shared  # noqa: E402
 
 W = sys.argv[sys.argv.index('--') + 1]
 GROUPS = {'Skin': {'face': 14000, 'arm_l': 900, 'arm_r': 900, 'hand_l': 0, 'hand_r': 0},     # 0 keeps the template's
@@ -24,7 +25,26 @@ if 'hand_l_T' not in z:                              # the scan's own hands are 
     GROUPS['Skin'].update(arm_l=6000, arm_r=6000)
 TALKS = 'talk_V' in z                                # face.py put a face in that can move
 if TALKS:
-    GROUPS['Skin'].update({k[:-2]: 0 for k in z.files if k.startswith('tusk') and k.endswith('_T')})
+    GROUPS['Skin'].update({k[:-2]: 0 for k in z.files if k.startswith(('tusk', 'lid')) and k.endswith('_T')})
+
+
+def within_budget(face):
+    spec = json.load(open(W + '/character.json', encoding='utf-8'))
+    ask = {(M, k): t for M, g in GROUPS.items() for k, t in g.items() if t and k + '_T' in z}
+    ask['Skin', 'face'] = face
+    fixed = sum(len(z[k + '_T']) for g in GROUPS.values() for k, t in g.items() if not t and k + '_T' in z)
+    if TALKS:
+        parts = np.load(W + '/face/parts.npz')
+        fixed += len(z['talk_T']) + sum(len(parts[k]) for k in parts.files if k.endswith('_T'))
+    most = ceiling(spec.get('tier', 'hero'))
+    given = shared(ask, fixed, most)
+    print('BUDGET', most, 'fixed', fixed, 'asked for', sum(ask.values()), 'given', sum(given.values()))
+    for (M, k), t in given.items():
+        GROUPS[M][k] = t
+    return GROUPS['Skin']['face']
+
+
+FACE = within_budget(9000 if TALKS else GROUPS['Skin']['face'])
 bpy.ops.wm.read_factory_settings(use_empty=True)
 C, S = bpy.context, bpy.context.scene
 res, names = {}, {}
@@ -86,7 +106,8 @@ def talking(target):
     T, n = np.concatenate([T, BT + len(V), S]), len(V)
     if 'balls' in z:
         lining = np.r_[np.zeros(n, bool), z['talk_lining']]
-        P = clear_of_balls(P, T[~lining[T].any(1)], z['balls'], np.load(W + '/face/parts.npz')['Eyes_V'].astype(float))
+        P = clear_of_balls(P, T[~lining[T].any(1)], z['balls'], np.load(W + '/face/parts.npz')['Eyes_V'].astype(float),
+                          float(z['lid_room']) - .0002 if 'lid_room' in z else .0012)
     m = bpy.data.meshes.new('face_lo')
     m.from_pydata(P.tolist(), [], T.tolist())
     m.validate()
@@ -127,7 +148,7 @@ def clear_of_balls(P, T, balls, ball, clear=.0012, rounds=25):
 
 def lowered(k, target):
     if k == 'face' and TALKS:
-        return talking(9000)
+        return talking(FACE)
     o = make(k, '_lo')
     if target:
         only(o)

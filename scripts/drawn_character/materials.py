@@ -372,10 +372,15 @@ def skin(painter, sky, out, n=4096):
     rough[lips], z[lips] = .40 + (rough[lips] - .54) * .4, 1
     fine = np.tanh((s.soft(s.full(L), 1.) - s.soft(s.full(L), 5))[s.ok] / 7)
     deep = np.where(face, 1., 1.3) * (z * .035 + fine * .045) / 1000
+    base = picture(c.f('tex/Skin_N.png'), s)
+    if 'lid_room' in painter.pieces:                                   # new lids and the skin round them: the scan's bumps there are of eyes long gone
+        k = np.where(np.array([x.startswith('lid') for x in painter.part_names['Skin']])[s.part], 1, painter.eye_edge(P, .010, .022, False))[:, None]
+        base[s.ok] = (1 - k) * base[s.ok] + k * [.5, .5, 1]
+        eyes[:] = False
     wet = s.soft(s.full(eyes.astype(np.float32)), 2)[s.ok]
     rough = rough * (1 - wet) + .13 * wet
     s.save(out + 'Skin_C.jpg', col)
-    s.save(out + 'Skin_N.jpg', add_relief(s, picture(c.f('tex/Skin_N.png'), s), np.clip(s.slopes(deep), -.6, .6) * (1 - wet)[:, None]))
+    s.save(out + 'Skin_N.jpg', add_relief(s, base, np.clip(s.slopes(deep), -.6, .6) * (1 - wet)[:, None]))
     s.save(out + 'Skin_ORM.jpg', np.stack([sky(s), np.clip(rough, .1, 1), np.zeros(len(P))], 1))
 
 
