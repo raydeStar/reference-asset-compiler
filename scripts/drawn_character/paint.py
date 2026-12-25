@@ -134,6 +134,15 @@ def no_backdrop(image, mask, near=.10, deep=.012):
     return mask & (cv2.resize(cut, mask.shape[::-1], interpolation=cv2.INTER_NEAREST) == 0)
 
 
+def ivory(P, ends, own):
+    """A tusk's colour: the drawn one, a little lighter to the tip, warm and dark where it comes out of the lip. `ends`: foot and tip of each."""
+    t = np.stack([(P - a) @ (b - a) / ((b - a) ** 2).sum() for a, b in ends], 1)
+    near = np.stack([np.linalg.norm(P - (a + b) / 2, axis=1) for a, b in ends], 1).argmin(1)
+    t = t[np.arange(len(P)), near].clip(0, 1)[:, None]
+    root = np.clip(1 - t / .45, 0, 1) ** 1.5
+    return np.clip(own * (1 + .06 * t) * (1 - root * [.30, .42, .62]), 0, 1).astype(np.float32)
+
+
 class Painter:
     wet = ()
 
@@ -625,9 +634,7 @@ class Painter:
             good = wt[i] > .02
             if good.any():
                 own = np.median(col[i[good]], 0)
-                off = np.linalg.norm(lab(col[i][None])[0] - lab(own[None, None])[0], axis=1)
-                k = (np.clip(wt[i] / .1, 0, 1) * np.clip((16 - off) / 8, 0, 1))[:, None]
-                col[i], wt[i] = k * col[i] + (1 - k) * own, 1
+                col[i], wt[i] = ivory(P[i], np.load(self.c.f('face/openings.npz'))['tusk_ends'], own), 1
         if 'talk_V' in self.pieces and (self.lid > .10).any():  # a lid is the colour of the skin round the eye
             i, Q = np.flatnonzero(f), P[f]
             L = lab(col[i][None])[0]

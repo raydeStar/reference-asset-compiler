@@ -122,7 +122,9 @@ than a person's narrow behind the lids, or they would show through the temples. 
 upper and a lower lid of their own, waiting behind the skin: a human blink borrows the skin under the brow, and a cartoon
 has none to spare. The mouth line of the drawing becomes two lips: they touch on the line, have a round edge sized to the
 face, and take the colour of the clean skin round them, with the drawn line only down in the crease. The line
-stops where the mouth does; a small tick drawn across the end of a smile is a dimple. None of this has a setting. What the drawing cannot tell with the mouth shut is what the teeth look like:
+stops where the mouth does; a small tick drawn across the end of a smile is a dimple. A tusk drawn on the mouth line becomes a tooth
+of its own, with the drawn foot, tip, width and lean, and its root in the lip. The teeth behind are drawn in where a cheek has no
+room for them in some expression. None of this has a setting. What the drawing cannot tell with the mouth shut is what the teeth look like:
 `"teeth": "pointed"` in the character file draws every tooth to a tip, for goblins and other biters.
 
 ## How heavy it is
@@ -179,6 +181,9 @@ How a common fault looks on the model, and where it comes from:
 | Dark cracks at the corners of the mouth in a smile | The line in `face-marks.jpg` runs past the mouth, or a cheek too short to take up the smile | Ticks are cut off the ends and 4 cm of cheek past them moves along. If it shows, correct `mouth` in `face_points` |
 | Brown or dark marks on the lips | The dark lining behind them counted as shade on the skin | Left out of the evening of the light by `paint` |
 | Blue or white glints on the back teeth in the game | Wet teeth mirror the sky, which should not reach in there | `teeth_look` in `game-review.json`: a talking face starts at roughness 0.7, specular 0.15 |
+| Teeth come out through a cheek | A wide mouth, and a cheek an expression draws in | `face` draws the back teeth in and says how far (`FACE back teeth drawn in to`). Under 80% the mouth in `face-marks.jpg` is likely too wide |
+| A tusk is missing, or an odd lump | Too few white points on the mouth line | It must be outlined in light blue in `face-marks.jpg`; draw it whiter or larger |
+| Specks down the side of a cheek in a smile | The moving face pinched against the still skin beside it | Smiles die away towards that edge. Look at the smile in `face-fit.jpg` |
 | A brace or strap spreads out on top of the shoulders | Only the side picture sees there, almost edge on | `paint` keeps it as wide as the front and back pictures show it; both must have it in their coded pictures |
 | A thin lip on the floor round the soles | The scan took the drawn floor shadow for a surface | Taken in by `pieces`; the log says how wide it was |
 | White or grey marks along a boot or an edge | The paper or the shadowed floor of a drawing counted as clothes | Trimmed off every picture by `paint`; clothes that are white all over keep all but their rim |

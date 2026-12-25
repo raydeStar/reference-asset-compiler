@@ -21,6 +21,7 @@ import lids as lids_
 import lips as lips_
 import numpy as np
 import teeth
+import tusk
 from common import Character, averaging, graph, normals, zbuf
 from numba import njit
 from scipy import ndimage, sparse
@@ -434,6 +435,7 @@ class Fit:
         P, D = self.sockets(P, D)
         D = self.unfold(P, self.sealed_corners(P, self.stay_inside(P, D)))
         P = self.shut(P)
+        P, D = self.teeth_in_cheeks(P, D)
         for s, name in (('r', 'right_eye'), ('l', 'left_eye')):   # true balls
             C, r = self.eyes[s]
             v = self.G['eyes'][(B[self.G['eyes'], 0] < 0) == (s == 'r')]
@@ -691,7 +693,8 @@ class Fit:
         for n in range(len(D)):
             m = np.abs(out[n][q, 0]) > 3e-4
             X = P[q[m]] + out[n][q[m]] * [1, 0, 0]
-            out[n][q[m], 1] = np.maximum(out[n][q[m], 1], np.maximum(depth(X) - was[m], 0))
+            back = np.clip(depth(X) - was[m], 0, 1.2 * np.abs(out[n][q[m], 0]))      # at the side the face drops away: no further back than it goes across
+            out[n][q[m], 1] = np.maximum(out[n][q[m], 1], back)
         return out
 
     def lips_meet(self, P, D, big):
@@ -827,6 +830,64 @@ class Fit:
                 D[n][q] = self.D[n][q] * f
         return P, D
 
+    def teeth_in_cheeks(self, P, D, by=.0025):
+        """Sized to a wide mouth, the back teeth can stand out through the cheeks. The arch is drawn in there, as little as every
+        expression, and the blends that talking makes of them, need."""
+        G, n = self.G, self.names
+        teeth_ = np.concatenate([G['upper_teeth_and_gums'], G['lower_teeth_and_gums']])
+        every = np.concatenate([teeth_, G['tongue']])
+        outer = self.inset('skin') & ~self.inset('eye_sockets', 'mouth_sock') & self.near_face(P)
+        T = self.F[outer[self.F].all(1)]
+        T = T[cKDTree(P[teeth_]).query(P[T].mean(1))[0] < .04]
+        lip = self.inset('upper_lip', 'lower_lip')[T].any(1)
+        blends = [{i: v for i, x in enumerate(n) for k, v in w.items() if x.startswith(k)} for w in (
+            {'lip_pucker': 1}, {'lip_pucker': .8, 'jaw_drop': .3}, {'lip_corner_puller': 1}, {'lip_corner_puller': .7, 'jaw_drop': .6})]
+        single = [{i: 1} for i in range(len(n)) if np.abs(D[i][T]).max() > .002]
+        poses = [0 * P, *(sum(v * D[i] for i, v in w.items()) for w in single + blends if w)]
+        scan = (np.linalg.norm(self.V - P[teeth_].mean(0), axis=1) < .12) & (self.V[:, 1] < P[teeth_, 1].max() + .03)
+        stands = cKDTree(self.V[scan]), self.V[scan], self.N[scan]
+        x, y = P[teeth_, 0], P[teeth_, 1]
+        mid = np.array([(x.min() + x.max()) / 2, y.max()])
+
+        def polar(X):
+            d = X[:, :2] - mid
+            return np.degrees(np.abs(np.arctan2(d[:, 0], -d[:, 1]))).clip(0, 90), np.hypot(*d.T)
+
+        def out(d, which):
+            """How far out through the skin these points come when the face moves by d; -1 where they lie behind the lips."""
+            X = P + d
+            f = np.cross(X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]])
+            f /= np.linalg.norm(f, axis=1, keepdims=True) + 1e-12
+            C = X[T].mean(1)
+            e, j = cKDTree(C).query(X[which], k=6)
+            return np.where(~lip[j].any(1) & (e[:, 0] < .02), ((X[which][:, None] - C[j]) * f[j]).sum(2).min(1), -1)
+        grid, size = np.linspace(0, 90, 46), np.ones(46)
+        P0 = P.copy()
+        for _ in range(8):
+            need = np.max([out(d, teeth_) for d in poses], 0)
+            e, j = stands[0].query(P[teeth_], k=6)                          # and the scan's own cheek, further back
+            need = np.maximum(need, np.where(e[:, 0] < .02, ((P[teeth_][:, None] - stands[1][j]) * stands[2][j]).sum(2).min(1), -1))
+            a, far = polar(P[teeth_])
+            need = np.maximum(need + by, 0) * np.clip((a - 18) / 17, 0, 1)      # the front teeth stay behind the lips
+            if need.max() < .0002:
+                break
+            less = np.zeros(46)
+            np.maximum.at(less, np.round(a / 2).astype(int), need / np.maximum(far, .01))
+            less = ndimage.gaussian_filter1d(ndimage.maximum_filter1d(less, 7, mode='nearest'), 2, mode='nearest')
+            size = np.maximum(size * (1 - less * np.clip((grid - 12) / 20, 0, 1)), .6)
+            a, _ = polar(P0[every])
+            P[every, :2] = mid + (P0[every, :2] - mid) * np.interp(a, grid, size)[:, None]
+        # a mouth slid to one side takes its corner across the front teeth: there both sets go back a little, and in a blend each has its share
+        D, back = D.copy(), 0
+        for w in single + [w for w in blends if w]:
+            for g in (G['upper_teeth_and_gums'], np.concatenate([G['lower_teeth_and_gums'], G['tongue']])):
+                go = float(np.clip(out(sum(v * D[i] for i, v in w.items()), g).max() + .001, 0, .006))
+                for i, v in w.items():
+                    D[i][g] += [0, go * v / sum(q * q for q in w.values()), 0]
+                back = max(back, go)
+        print(f'FACE back teeth drawn in to {size.min():.0%} of their width, front teeth up to {back * 1e3:.1f} mm back in one expression')
+        return P, D
+
     def behind(self, P, by):
         """How far each point must go back to lie `by` metres behind the front of the face."""
         px = self.view.pixels(P).astype(int).clip(0, 1023)
@@ -883,6 +944,26 @@ class Fit:
         keep = self.one_piece(keep)
         return keep
 
+    def fade_to_the_side(self, P, D, keep, over=.02, least=.3):
+        """At the side of the cheeks the moving face meets skin that keeps still: a smile dies away towards there, or the seam is
+        pinched into specks. A jaw takes its side along as before."""
+        ring = along(P[np.r_[self.border, self.border[:1]]], np.linspace(0, 1, 2000))
+        d, _ = cKDTree(ring).query(P)
+        t = np.clip(d / over, 0, 1)
+        side = np.clip((np.abs(normals(P, self.F)[:, 0]) - .35) / .3, 0, 1) * (self.inset('skin') & ~self.inset('eye_sockets', 'mouth_sock'))
+        w = 1 - side * (1 - least) * (1 - t * t * (3 - 2 * t))
+        skin, bag = np.flatnonzero(self.inset('skin') & ~self.inset('eye_sockets', 'mouth_sock')), self.G['mouth_sock']
+        gap, j = cKDTree(P[skin]).query(P[bag], k=6)           # the lining close behind the cheek keeps behind it
+        still = np.setdiff1d(skin, np.unique(self.F[keep]))    # past the seam lies the scan's cheek, which hardly moves
+        w[still] = least * np.clip(1 - d[still] / .04, 0, 1)
+        near = np.clip((.02 - gap[:, 0]) / .008, 0, 1)
+        w[bag] = 1 - near * (1 - w[skin[j]].min(1))
+        out = D * w[None, :, None]
+        for k, name in enumerate(self.names):
+            if 'jaw' in str(name):
+                out[k] = D[k]
+        return out
+
     def one_piece(self, keep):
         from scipy import sparse
         from scipy.sparse import csgraph
@@ -924,57 +1005,28 @@ class Fit:
         return out
 
     def tusk_pieces(self):
-        """The scan's own tusks, cut loose so that they ride on the lower lip."""
-        out, V, T = [], self.V, self.T
-        px = self.view.pixels(V).astype(int).clip(0, 1023)
-        front = V[:, 1] < self.Z[px[:, 1], px[:, 0]] + .012
-        for m in self.marks['tusks']:
-            q = front & (cv2.dilate(m.astype(np.uint8), np.ones((3, 3)))[px[:, 1], px[:, 0]] > 0)
-            t = T[q[T].all(1)]
-            if len(t) < 30:
-                continue
-            u, t = np.unique(t, return_inverse=True)
-            low = self.G['lower_lip']
-            V_ = self.smooth_foot(self.before_the_lips(V[u]), t.reshape(-1, 3))
-            j = low[cKDTree(self.P[low]).query(V[u].mean(0))[1]]
-            out.append((V_, t.reshape(-1, 3), self.D[:, j]))
-        return out
-
-    def smooth_foot(self, X, T, sink=.003):
-        """Cut out along the scan's little squares, a tusk's foot is a staircase. It becomes one line, sunk into the lip."""
-        e = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
-        k, n = np.unique(np.sort(e, 1), axis=0, return_counts=True)
-        k = k[n == 1]
-        ring = np.unique(k)
-        if len(ring) < 8:
-            return X
-        X, at = X.copy(), np.full(len(X), -1)
-        at[ring] = np.arange(len(ring))
-        A = np.zeros((len(ring), len(ring)))
-        A[at[k[:, 0]], at[k[:, 1]]] = A[at[k[:, 1]], at[k[:, 0]]] = 1
-        A /= np.maximum(A.sum(1, keepdims=True), 1)
-        Q = X[ring]
-        for _ in range(40):
-            for step in (.5, -.52):
-                Q = Q + step * (A @ Q - Q)
-        X[ring] = Q
-        M, w = averaging(graph(T, len(X))), np.zeros(len(X))
-        w[ring] = 1
-        for i in range(6):                                       # and what stands on the foot follows
-            w = np.maximum(w, ((M @ (w > 0)) > 0) * (1 - (i + 1) / 7))
-        inner = w * (at < 0)
-        for _ in range(15):
-            X += (.6 * inner)[:, None] * (M @ X - X)
-        return X + w[:, None] * [0, sink, 0]
-
-    def before_the_lips(self, X, by=.0045, most=.011):
-        """A tusk stands in front of the lip it grows past; the new lips, smoother than the scan's, may have swallowed it."""
+        """The drawn tusks, each a tooth of its own that rides on the lip it stands in."""
+        out = []
         T = self.F[(self.inset('skin') & ~self.inset('mouth_sock', 'eye_sockets'))[self.F].all(1)]
         Z = zbuf(self.view.pixels(self.P) - .5, self.P[:, 1], T, 1024, 1024)
-        px = self.view.pixels(X).astype(int).clip(0, 1023)
-        z = Z[px[:, 1], px[:, 0]]
-        sunk = np.where(z < 1e8, X[:, 1] - (z - by), 0)
-        return X - [0, float(np.clip(np.percentile(sunk, 92), 0, most)), 0]
+
+        def surface(xz):
+            px = self.pixels(np.asarray(xz)).astype(int).clip(0, 1023)
+            z = Z[px[:, 1], px[:, 0]]
+            return np.where(z < 1e8, z, np.nan)
+        for m in self.marks['tusks']:
+            y, x = np.nonzero(m)
+            if len(x) < 30:
+                continue
+            o = tusk.outline(self.c.head_metres(np.c_[x + .5, y + .5]), 1 / self.view.scale)
+            made = tusk.build(o, surface)
+            if made is None:
+                continue
+            V, T_, ends = made
+            lip = self.G['lower_lip' if o['long'][1] > 0 else 'upper_lip']
+            j = lip[cKDTree(self.P[lip]).query(ends[0])[1]]
+            out.append((V, T_, self.D[:, j], ends))
+        return out
 
     def even_border(self, keep):
         """GNM's squares end in teeth like a saw's. Their tips are drawn onto one smooth line, still on the scan."""
@@ -1005,6 +1057,7 @@ class Fit:
     def save(self):
         c, F, keep = self.c, self.F, self.patch()
         P = self.even_border(keep)
+        self.D = self.fade_to_the_side(P, self.D, keep)
         used, f = np.unique(F[keep], return_inverse=True)
         f = f.reshape(-1, 3)
         # the scan's face without its middle, a few millimetres short of the new one's border
@@ -1026,10 +1079,10 @@ class Fit:
         RV, RT = big_pieces(self.out_of_eyes(self.V, front, self.clear + .0016), rest, 1500)      # wide faces once it is reduced
         out = dict(self.pieces)
         tusks, own = self.tusk_pieces(), self.own_lids(P) if self.cartoon else []
-        tv = [v for v, _, _ in tusks + own]
+        tv = [q[0] for q in tusks + own]
         out.update(talk_V=P[used].astype(np.float32), talk_T=f.astype(np.int32), talk_ids=used.astype(np.int32),
                    talk_border=np.searchsorted(used, self.border).astype(np.int32), rest_V=RV.astype(np.float32), rest_T=RT.astype(np.int32))
-        for i, (v, t, _) in enumerate(tusks):
+        for i, (v, t, *_) in enumerate(tusks):
             out[f'tusk{i}_V'], out[f'tusk{i}_T'] = v.astype(np.float32), t.astype(np.int32)
         for k in [k for k in out if k.startswith('lid')]:         # of an earlier run
             del out[k]
@@ -1057,7 +1110,7 @@ class Fit:
         ends, line = np.zeros((1024, 1024), np.uint8), np.asarray(self.marks['mouth'], float)
         cv2.polylines(ends, [np.round(along(line, np.linspace(0, 1, 100))).astype(np.int32)], False, 1, 13)
         lid = np.max([np.linalg.norm(self.D[self.names.index(f'eyes_closed_{s}')], axis=1) for s in 'lr' if f'eyes_closed_{s}' in self.names] or [np.zeros(len(P))], 0)
-        c.save('face/openings.npz', eyes=wide(self.marks['eye_masks'], 7), tusks=wide(self.marks['tusks'], 9), corners=ends,
+        c.save('face/openings.npz', eyes=wide(self.marks['eye_masks'], 7), tusks=wide(self.marks['tusks'], 9), corners=ends, tusk_ends=np.array([q[3] for q in tusks]).reshape(-1, 2, 3),
                lips=np.concatenate([along(P[q], np.linspace(0, 1, 1500)) for q in self.lips]), mouth_line=line, lip_radius=self.lip_radius, lining=self.inset('mouth_sock')[used],
                lids_V=P[used], lids=lid[used] / max(lid.max(), 1e-9), tusk=np.any([np.asarray(m) > 0 for m in self.marks['tusks']] or [ends * 0 > 1], 0).astype(np.uint8))
         out.update(balls=np.array([[*C, r] for C, r in self.eyes.values()]), talk_lining=self.inset('eye_sockets', 'mouth_sock')[used])
@@ -1065,7 +1118,7 @@ class Fit:
         c.save('body/pieces.npz', **out)
         # what rac face-rig takes: every GNM vertex where it now lies, tusks added at the end as skin
         every = np.concatenate([P, *tv])
-        D = np.concatenate([self.D, *[np.repeat(d[:, None], len(v), 1) for v, _, d in tusks], *[d for _, _, d in own]], 1)
+        D = np.concatenate([self.D, *[np.repeat(d[:, None], len(v), 1) for v, _, d, _ in tusks], *[d for _, _, d in own]], 1)
         new = {k: z[k] for k in z.files}
         new.update(rest=to_gltf(every).astype(np.float32), base=to_gltf(every).astype(np.float32), neutral=to_gltf(every).astype(np.float32),
                    delta=to_gltf(D).astype(np.float32), joints=np.array([to_gltf(self.J[str(n)]) for n in z['joint_names']], np.float32),

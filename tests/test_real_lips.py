@@ -8,6 +8,7 @@ import pytest
 np = pytest.importorskip("numpy")
 pytest.importorskip("scipy")
 pytest.importorskip("cv2")
+pytest.importorskip("numba")                              # these steps need it; CI has no use for it
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/drawn_character"))
 
 import face  # noqa: E402
