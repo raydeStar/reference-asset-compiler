@@ -10,8 +10,6 @@ pytest.importorskip("scipy")
 pytest.importorskip("cv2")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/drawn_character"))
 
-import face  # noqa: E402
-import paint  # noqa: E402
 import tusk  # noqa: E402
 
 DOT = .0005
@@ -64,6 +62,8 @@ def test_its_root_goes_into_the_lip_and_its_front_has_no_edge():
 
 
 def test_a_tusk_is_ivory_and_darker_at_its_root():
+    pytest.importorskip('numba')                          # this step needs it; CI has no use for it
+    import paint
     ends = np.array([[[0, 0, 0], [0, 0, .02]], [[.1, 0, 0], [.1, 0, .02]]])
     P = np.array([[0, 0, .001], [0, 0, .010], [0, 0, .019], [.1, 0, .001], [.1, 0, .019]])
     c = paint.ivory(P, ends, np.array([.9, .85, .75]))
@@ -100,6 +100,8 @@ def cheek_and_teeth(room):
 
 
 def test_back_teeth_stay_inside_the_cheeks_in_every_expression():
+    pytest.importorskip('numba')                          # this step needs it; CI has no use for it
+    import face
     me, P, D = cheek_and_teeth(room=.003)
     Q, E = face.Fit.teeth_in_cheeks(me, P.copy(), D)
     t = me.G['upper_teeth_and_gums']
@@ -110,12 +112,16 @@ def test_back_teeth_stay_inside_the_cheeks_in_every_expression():
 
 
 def test_teeth_with_room_enough_are_left_alone():
+    pytest.importorskip('numba')                          # this step needs it; CI has no use for it
+    import face
     me, P, D = cheek_and_teeth(room=.014)
     Q, E = face.Fit.teeth_in_cheeks(me, P.copy(), D)
     assert np.abs(Q - P).max() < 1e-9 and np.abs(E - D).max() < 1e-9
 
 
 def test_a_smile_dies_away_at_the_side_but_a_jaw_does_not():
+    pytest.importorskip('numba')                          # this step needs it; CI has no use for it
+    import face
     me, P, D = cheek_and_teeth(room=.014)
     n = int(me.inset('skin').sum())
     me.names, me.G['mouth_sock'] = ['smile', 'cheek_suck', 'jaw_drop'], np.array([n])
