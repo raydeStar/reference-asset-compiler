@@ -37,7 +37,7 @@ escalations are retained verbatim so nobody repeats them. Start with
 - [BODY_FIT.md](BODY_FIT.md) — `rac body-fit`: check a rig's joints against a human body fitted inside the mesh, and correct the wrong ones. CPU only, any engine.
 - [BODY_LIVE.md](BODY_LIVE.md) — `rac body-live`: a local page where a webcam drives a rigged character's body, hands and face, or just the face when that is all it sees; it can record a take as an animation. `rac live-finish` first repairs a neck, lips or eyes that only go wrong in motion.
 - [RAIDER_POLISH_REPLAY.md](RAIDER_POLISH_REPLAY.md) - exact Raider replay and the boundary between shared stages and artistic decisions.
-- [DRAWN_CHARACTER.md](DRAWN_CHARACTER.md) — one command from a front drawing to a painted character with real hands, for background people who do not talk; what to look at after each step.
+- [DRAWN_CHARACTER.md](DRAWN_CHARACTER.md) — one command from a front drawing to a painted character with real hands: people, cartoon people and creatures, with a talking face if you ask for one; what to look at after each step.
 - [MATCH_ARTWORK.md](MATCH_ARTWORK.md) — `rac match-artwork` fits a finished character to its drawing, paints it from that drawing, and shows artwork / before / after with self-explaining checks; face shapes, rigs and animations carried through.
 - [PAINT_MATCH.md](PAINT_MATCH.md) — `rac paint-match` grades garment textures to colours measured on the authority artwork (or to another material as seen); geometry and other maps untouched.
 - [GAME_WEIGHT.md](GAME_WEIGHT.md) — `rac game-weight` reduces a finished many-part character to a game budget, part by part: morphs and seams kept on the face, garments re-baked, card hair's UVs held.

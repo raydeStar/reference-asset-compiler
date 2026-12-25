@@ -13,7 +13,7 @@ import codes as codes_
 import cv2
 import ears
 import numpy as np
-from common import (CLOTH, HAIR, SKIN, Character, at_neckline, averaging, backdrop_mask, big_pieces, coarse, graph, islands, look, normals,
+from common import (CLOTH, CORES, HAIR, SKIN, Character, at_neckline, averaging, backdrop_mask, big_pieces, coarse, graph, islands, look, normals,
                     settle, vote, vp, zbuf)
 from scipy import ndimage
 from scipy.sparse.csgraph import connected_components
@@ -451,7 +451,7 @@ def label_head(c, segs):
     rough = np.linalg.norm(Q - P, axis=1)
     tree, n3, thin = cKDTree(P[::3]), N[::3], np.zeros(len(P), bool)
     for dep in (.0025, .004, .0055, .007):              # strands: the far side is a few millimetres behind
-        d, j = tree.query(P - N * dep, workers=-1)
+        d, j = tree.query(P - N * dep, workers=CORES)
         thin |= (d < .0012) & ((n3[j] * N).sum(1) < -.6)
     thin = thin.astype(float)
     for _ in range(25):
@@ -474,7 +474,7 @@ def label_head(c, segs):
     A[cheek, SKIN] += .3
     A[(thin < .3) & (P[:, 2] < hz(1.43)), HAIR] = 0
     l0 = settle(A, g, 60)
-    hd, _ = cKDTree(P[l0 == HAIR][::20]).query(P, workers=-1)
+    hd, _ = cKDTree(P[l0 == HAIR][::20]).query(P, workers=CORES)
     ear = (ax > .062 * r) & (ax < .10 * r) & (P[:, 2] > hz(1.475)) & (P[:, 2] < hz(1.545)) & (Y > -.03 * r) & (Y < .045 * r)
     ear |= foot > 0
     A[foot > .5] = [0, 3., 0, 0]
@@ -487,7 +487,7 @@ def label_head(c, segs):
     side = segs['front'][int(y0):int(y1)]
     if (side[:, int(x0):] == HAIR).sum() + (side[:, :int(2 * F.translation[0] - x0)] == HAIR).sum() > 1500:
         strands |= ~smooth & (ax > .066 * r) & (P[:, 2] > hz(1.425)) & (P[:, 2] < hz(1.478))
-    dc, _ = cKDTree(P[l0 == CLOTH][::20]).query(P, workers=-1)
+    dc, _ = cKDTree(P[l0 == CLOTH][::20]).query(P, workers=CORES)
     collar = (dc < .010) & (P[:, 2] < max(tops) + .003)     # a collar is thin and two-sided like a strand
     A[strands & ~collar] = [0, 0, 3., 0]
     A[collar, HAIR] = 0
@@ -495,7 +495,7 @@ def label_head(c, segs):
     A[ridge, HAIR] += .8
     lab = settle(A, g, 60)
     no = lab == 0
-    _, j = cKDTree(P[~no]).query(P[no], workers=-1)
+    _, j = cKDTree(P[~no]).query(P[no], workers=CORES)
     lab[no] = lab[~no][j]
     o = np.eye(4)[lab]
     for _ in range(45):                                 # one clean hairline at the temples
@@ -870,7 +870,7 @@ def label_body(c, segs, hP, hl):
     # round the neck the close-up decides
     low = max(hz(1.30), c.joint('l_shoulder')[1]) if c.creature else hz(1.30)      # a big head's scale would reach his elbows
     hi = np.flatnonzero(zz > low)
-    _, j = cKDTree(hP[::2]).query(P[hi], workers=-1)
+    _, j = cKDTree(hP[::2]).query(P[hi], workers=CORES)
     h2 = hl[::2][j]
     q = np.where(h2 == SKIN, 1, np.where(h2 == HAIR, 2, 0))
     q[(P[hi, 2] > hz(1.41)) & (h2 != CLOTH)] = 2

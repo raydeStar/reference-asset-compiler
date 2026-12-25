@@ -1,7 +1,9 @@
 name: tests
 
 on:
+  # A pull request tests its branch already; testing every push to it as well only did the same work twice.
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -29,6 +31,6 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      - run: python -m pip install -e ".[dev,tools]"
+      - run: python -m pip install -e ".[dev,tools,drawn,polish]"
       # Use the matrix interpreter, with the exact same sequence as verify.ps1.
       - run: python scripts/verify.py --wheel-dir dist

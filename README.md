@@ -29,6 +29,14 @@ and some scenery from a separate asset pack.*
 
 These are on `main`, after the [v0.5.0 release](https://github.com/raydeStar/reference-asset-compiler/releases/tag/v0.5.0).
 
+### Go from a drawing to a painted character
+
+One command takes a front drawing, better with a side and a back, to a character with
+real fingers, painted cloth, leather, metal and skin, ready for either rig route. It
+works on people, cartoon people and creatures, and one line in its file gives it a
+talking face. The scan and any missing view need the GPU; the rest runs on the CPU.
+[Guide](docs/DRAWN_CHARACTER.md)
+
 ### Bring a character back to its drawing
 
 ![Remora's drawing, her model before, and her model after match-artwork](docs/images/showcase-2026-12/remora-match-artwork.jpg)

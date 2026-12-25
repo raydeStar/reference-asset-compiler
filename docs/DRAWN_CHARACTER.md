@@ -62,7 +62,11 @@ python scripts\drawn_character\build.py work\porter\character.json --until views
 
 **Stop and look at `ref/`.** Is it the same person in the same clothes in every picture? A wrong picture becomes wrong
 geometry. The `map-*.png` pictures are the same views in flat colours, one colour per line of `materials`: red, green,
-blue, yellow, magenta, cyan. Each garment must be one colour all over. Then:
+blue, yellow, magenta, cyan. Each garment must be one colour all over.
+
+To try out the words in `describe`, `make_views.py ... --only left --quick` draws a picture in about 11 seconds in place of
+60 to 90. Do not build from quick pictures: the hair turns glossy, cloth changes colour, and a coded picture can come back
+at another size than the drawing. Draw the ones you keep again without `--quick`. Then:
 
 ```powershell
 python scripts\drawn_character\build.py work\porter\character.json --from scan
@@ -127,6 +131,31 @@ of its own, with the drawn foot, tip, width and lean, and its root in the lip. T
 room for them in some expression. None of this has a setting. What the drawing cannot tell with the mouth shut is what the teeth look like:
 `"teeth": "pointed"` in the character file draws every tooth to a tip, for goblins and other biters.
 
+## Production finish
+
+```json
+"finish": "production"
+```
+
+No picture sees the inside of a boot, an inner trouser seam or the back of an apron, so `paint` can only run the nearest
+colour into them. For a hero, or anyone the player gets close to, the `gaps` step has the picture model paint those spots
+on the finished model. Not every material gains by it: leather, suede, canvas and denim get back their seams and edges;
+soft cloth such as a linen shirt only turns blotchy, so it keeps its own paint. Everything the drawings did see stays as
+it was. Without this line the step does nothing.
+
+It changes little at a distance. Look at `scratch/gaps.jpg`, before over after. Pictures that moved the figure, or came
+back in other colours, are refused by themselves, and `scratch/gaps.log` says which. A part of a picture that disagrees
+with what the drawings show close by, like an apron drawn too long, is left out. To choose the garments yourself, name
+them: `"settings": {"gaps": ["the boots with their laces and soles"]}`. To take everything back:
+
+```powershell
+python scripts\drawn_character\fill_gaps.py work\porter\character.json --undo
+```
+
+A picture takes about 20 seconds with `Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors` in ComfyUI's `loras`
+folder, about 2 minutes without. The paint is the picture model's idea of what is there: two boots may not match stitch
+for stitch, and the straight back is never repainted, because the model draws the front of the clothes there.
+
 ## How heavy it is
 
 `reduce` keeps the finished model inside the triangle budget of its tier (`profiles/triangle-budgets.json`): 80,000 for a
@@ -135,15 +164,18 @@ give up the same share. `scratch/reduce.log` has the count. It stops when a tier
 
 ## What it needs
 
+`python -m pip install -e ".[drawn]"`, PyTorch with torchvision for the point finder, Blender 5, and:
+
 | Variable | Points at | Used by |
 |---|---|---|
-| `RAC_COMFY_ROOT` | ComfyUI with the Qwen-Image-Edit-2511 weights (about 18 GB of card memory) | `views` |
+| `RAC_COMFY_ROOT` | ComfyUI with the Qwen-Image-Edit-2511 weights (about 18 GB of card memory) | `views`, `gaps` |
 | `RAC_LEGACY_ROOT` | the studio tree of [AI_STAGES_SETUP.md](AI_STAGES_SETUP.md) (about 10 GB of card memory) | `scan`, sharpening |
 | `RAC_DWPOSE_MODEL` | `dw-ll_ucoco_384_bs5.torchscript.pt` | `measure`, `fit` |
 | `RAC_GNM_PYTHON`, `RAC_GNM_ROOT`, `GNM_CACHE_DIR` | GNM, see [BODY_FIT.md](BODY_FIT.md) | `pieces`, only for a talking face |
 | `RAC_HUMAN_TEMPLATE` | an hm08 template from `scripts/blender/export_human_template.py`; use `--gender 1` for a man, `0` for a woman | `label`, `pieces` |
 
-The scans wait their turn on the workstation's GPU reservation. Everything after them runs on the CPU, about 6 minutes.
+The scans wait their turn on the workstation's GPU reservation. Everything after them runs on the CPU: about 7 minutes for a creature with
+a talking face on a 24-core computer, half of it painting. `gaps` is the exception, it draws pictures on the GPU.
 You can draw the views elsewhere and drop them into `ref/`; pictures that exist are kept.
 
 ## When something looks wrong
@@ -183,6 +215,7 @@ How a common fault looks on the model, and where it comes from:
 | Blue or white glints on the back teeth in the game | Wet teeth mirror the sky, which should not reach in there | `teeth_look` in `game-review.json`: a talking face starts at roughness 0.7, specular 0.15 |
 | Teeth come out through a cheek | A wide mouth, and a cheek an expression draws in | `face` draws the back teeth in and says how far (`FACE back teeth drawn in to`). Under 80% the mouth in `face-marks.jpg` is likely too wide |
 | A tusk is missing, or an odd lump | Too few white points on the mouth line | It must be outlined in light blue in `face-marks.jpg`; draw it whiter or larger |
+| The inside of the boots or legs is a smear | No picture sees it | `"finish": "production"` |
 | A crease from the nostril to the mouth corner | A person's smile line squeezed between a wide nose and a wide mouth | `face` lays such skin down on the scan and says how much (`points stood off the scan`). If one stays, compare it with the scan in `face-fit.jpg` |
 | Raised brows or a frown hardly show | Big eyes or a wide mouth, moved only as far as a person's | `face` makes them as large as the features and lists them (`moved more:`) |
 | A frown is still a grin | The mouth was drawn smiling, and a person's frown is too small to undo it | `face` measures the drawn grin (`drawn with a grin`) and bends the whole mouth out of it for a frown and puckered lips |
@@ -207,13 +240,14 @@ Optional settings go under `"settings"` in the character file:
 | `ears` | `template` | `scan` keeps the scan's ears; with `face_points` that is the default |
 | `hands` | `template` | `scan` keeps the scan's hands, for gloves and claws; with `face_points` that is the default |
 | `outfit_texture` | 8192 | Size of the outfit's pictures; 4096 for a small card |
+| `gaps` | the leather, suede, canvas and denim ones | Garments the `gaps` step paints |
 | `teeth` | `human` | `pointed` draws every tooth of a talking face to a tip |
 | `palms` | `as drawn` | `flat` keeps the template's palm square to the viewer |
 
 ## Known limits
 
 - Without `"face": "talking"` the eyes are painted on.
-- Strips no picture sees (inside of the arms, under an apron's edge) are filled from the cloth beside them, not drawn.
+- Strips no picture sees (inside of the arms, under an apron's edge) are filled from the cloth beside them, not drawn, unless `finish` is `production`.
 - The hands and ears are the template's shape at the drawing's size. Gloves and rings are not modelled.
 - One smooth surface runs from skin to cloth. A collar or cuff has thickness, but nothing is modelled under the clothes.
 - Long skirts, capes and hair over the shoulders are untested.

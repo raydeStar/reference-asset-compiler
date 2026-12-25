@@ -11,7 +11,9 @@ import sys
 
 import cv2
 import numpy as np
-from common import CLOTH, HAIR, SKIN, Character, at_neckline, averaging, big_pieces, compact, graph, head_rules, islands, look, normals, zbuf
+from common import CLOTH, CORES, HAIR, SKIN, Character, at_neckline, averaging, big_pieces, compact, graph, head_rules, islands, look, normals, zbuf
+from joblib import Parallel, delayed
+from joblib.externals.loky import get_reusable_executor
 from reference_asset_compiler import template_hands as th
 from scipy import sparse
 from scipy.interpolate import RBFInterpolator
@@ -150,14 +152,15 @@ def onto_body(c, P, T, B, BT):
     near = np.flatnonzero(in_ < .10)
     pick = near[np.abs(in_[near]) < .012]
     pick = np.random.default_rng(1).choice(pick, min(4000, len(pick)), replace=False)
-    d, j = cKDTree(np.c_[B, NB * .02]).query(np.c_[P[pick], N[pick] * .02], workers=-1)
+    d, j = cKDTree(np.c_[B, NB * .02]).query(np.c_[P[pick], N[pick] * .02], workers=CORES)
     o = B[j] - P[pick]
     ok = (np.linalg.norm(o, axis=1) < .06) & ((NB[j] * N[pick]).sum(1) > .6)
     o = (o * NB[j]).sum(1, keepdims=True) * NB[j]    # towards or away from the shirt, never along it
     print('collar moves mm', np.percentile(np.linalg.norm(o[ok], axis=1) * 1000, [5, 50, 95]).round(1), 'join at', round(zs, 3), round(xs, 3))
     rb = RBFInterpolator(P[pick][ok], o[ok], kernel='linear', smoothing=.1, neighbors=150)
-    mv = np.concatenate([rb(q) for q in np.array_split(P[near], 30)])
-    _, jj = cKDTree(P[near]).query(P[near], k=24, workers=-1)
+    mv = np.concatenate(Parallel(CORES)(delayed(rb)(q) for q in np.array_split(P[near], 30)))      # a small system for every point: each core takes a share
+    get_reusable_executor().shutdown(wait=True)      # or its helpers hold this step's log open after it has ended
+    _, jj = cKDTree(P[near]).query(P[near], k=24, workers=CORES)
     mv = mv[jj].mean(1)[jj].mean(1)
     w = np.clip(1 - (in_[near] - .008) / .09, 0, 1)
     P = P.copy()
@@ -324,7 +327,7 @@ def no_lip(P, T, H, cell=.0008, over=.0015):
     px = np.round((P[low][:, :2] - at) / cell).astype(int).clip(0, size - 1)
     out = inside[px[:, 1], px[:, 0]] == 0
     edge = np.concatenate([r[:, 0] for r in ring]) * cell + at
-    d, j = cKDTree(edge).query(P[low][:, :2], workers=-1)
+    d, j = cKDTree(edge).query(P[low][:, :2], workers=CORES)
     far = out & (d > over)
     P = P.copy()
     away = (P[low[far]][:, :2] - edge[j[far]]) / d[far][:, None]
@@ -370,7 +373,7 @@ def calm(c, P, T, skin, z):
     for s in 'lr':
         if f'ear_{s}_V' in z:
             e = z[f'ear_{s}_e'] > .6
-            d, _ = cKDTree(z[f'ear_{s}_V'][e]).query(P, workers=-1, distance_upper_bound=.02)
+            d, _ = cKDTree(z[f'ear_{s}_V'][e]).query(P, workers=CORES, distance_upper_bound=.02)
             w *= np.clip((d - .0015) / .004, 0, 1)
     # and across the back, where the two scans disagree most, ease the join
     zs, xs, _ = z['join']
@@ -394,7 +397,7 @@ def cut_up(c):
             A.append(np.ones(e.sum()))
             S.append(z[f'ear_{s}_V'][e].astype(float))
             L.append(np.full(e.sum(), SKIN))
-    _, j = cKDTree(np.concatenate(S)).query(P, workers=-1)
+    _, j = cKDTree(np.concatenate(S)).query(P, workers=CORES)
     lab, sure = np.concatenate(L)[j], np.concatenate(A)[j]
     order = np.array([0, 1, 2, 0])                                 # skin, hair, cloth -> 1, 2, 0
     lab = islands(order[lab], graph(T, len(P)), (1500, 700, 1500))

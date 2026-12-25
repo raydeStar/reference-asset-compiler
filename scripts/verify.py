@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def checks(wheel_directory: Path):
     return [
-        ("contract tests", [sys.executable, "-m", "pytest"]),
+        ("contract tests", [sys.executable, "scripts/run_tests.py"]),
         ("lint", [sys.executable, "-m", "ruff", "check", "src", "tests", "scripts"]),
         ("stage syntax", [sys.executable, "scripts/check_stage_syntax.py"]),
         ("wheel build", [sys.executable, "-m", "pip", "wheel", ".", "--no-deps",

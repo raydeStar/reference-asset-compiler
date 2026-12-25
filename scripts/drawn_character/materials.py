@@ -9,7 +9,7 @@ import copy
 
 import cv2
 import numpy as np
-from common import SURFACES, normals, texels, zbuf
+from common import CORES, SURFACES, normals, texels, zbuf
 from numba import njit, prange
 from scipy import ndimage
 from scipy.spatial import cKDTree
@@ -42,7 +42,7 @@ def tile(kind, threads=32, seed=3):
         p = rng.random((m, 2)) * n
         q = np.concatenate([p + [dx * n, dy * n] for dx in (-1, 0, 1) for dy in (-1, 0, 1)])
         y, x = np.mgrid[:n, :n]
-        d, _ = cKDTree(q).query(np.stack([x.ravel(), y.ravel()], 1), k=2, workers=-1)
+        d, _ = cKDTree(q).query(np.stack([x.ravel(), y.ravel()], 1), k=2, workers=CORES)
         cell = n / threads
         if kind == 'grain':                                           # pebbles with creases between
             z = np.clip((d[:, 1] - d[:, 0]) / cell / .35, 0, 1).reshape(n, n) ** .7 * (1 + .12 * slub)
@@ -176,7 +176,7 @@ def enlarged(z, small, big):
     lost = share < .25
     if lost.any():
         # same side of the surface: a fold's other face is as near, and may be in the dark
-        d, j = cKDTree(np.c_[small.P, small.N * .01]).query(np.c_[big.P[lost], big.N[lost] * .01], k=4, workers=-1)
+        d, j = cKDTree(np.c_[small.P, small.N * .01]).query(np.c_[big.P[lost], big.N[lost] * .01], k=4, workers=CORES)
         w = 1 / np.maximum(d, 1e-4)
         out[lost] = (z[small.ok][j] * w).sum(1) / w.sum(1)
     return np.clip(out, 0, 1)
@@ -209,7 +209,7 @@ def beside(P, votes, reach=.02):
     if len(sure) < 100:
         return out
     s = np.random.default_rng(4).permutation(sure)[:200000]
-    d, j = cKDTree(P[s]).query(P, workers=-1, distance_upper_bound=reach)
+    d, j = cKDTree(P[s]).query(P, workers=CORES, distance_upper_bound=reach)
     near = np.isfinite(d)
     out[near] = votes[s[j[near]]].argmax(1)
     return out
@@ -230,7 +230,7 @@ def over_the_shoulder(P, N, votes, ahead, shoulder, spill=.005):
     flat = [1, .05, .05]
     far = np.full((len(top), votes.shape[1]), np.inf)
     for q in np.flatnonzero(share > .03):
-        far[:, q] = cKDTree(P[sure[k == q]] * flat).query(P[top] * flat, workers=-1)[0]
+        far[:, q] = cKDTree(P[sure[k == q]] * flat).query(P[top] * flat, workers=CORES)[0]
     wrong = far[np.arange(len(top)), m[top]] > spill
     q = top[wrong]
     out[q] = 0
@@ -284,7 +284,7 @@ def worn(painter, sheet):
         s = rng.permutation(np.flatnonzero(got))[:300000]
         solid = np.array([not SURFACES[c.spec['materials'][k]][4] for k in names])
         s = s[solid[kind[s]]]                                          # an unseen patch is never a button
-        _, j = cKDTree(np.c_[sheet.P[s], sheet.N[s] * .01]).query(np.c_[sheet.P[~got], sheet.N[~got] * .01], workers=-1)
+        _, j = cKDTree(np.c_[sheet.P[s], sheet.N[s] * .01]).query(np.c_[sheet.P[~got], sheet.N[~got] * .01], workers=CORES)
         kind[~got] = kind[s[j]]
     return names, kind
 
@@ -305,8 +305,15 @@ def dots(painter, s):
             z = (np.clip(cv2.GaussianBlur(cv2.resize((own > 0).astype(np.float32), None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC), (0, 0), 4) * 4 - 1.5, 0, 1) * 255).astype(np.uint8)
         v = copy.copy(v)
         v.cls, v.soft_by = np.full(v.image.shape[:2], 3, np.uint8), {}
-        _, w = painter.look(v, s.P, s.N, (3,), tol=.006)
-        i = np.flatnonzero(w > .12)
+        near, at = cv2.dilate((z > 0).astype(np.uint8), np.ones((5, 5))), []
+        for q in np.array_split(np.arange(len(s.P)), len(s.P) // 1000000 + 1):      # the sheet has tens of millions of texels, a button a few thousand
+            x, y = np.floor(v.pixels(s.P[q]) * (z.shape[0] / v.image.shape[0])).astype(int).T
+            at.append(q[near[y.clip(0, z.shape[0] - 1), x.clip(0, z.shape[1] - 1)] > 0])
+        at = np.concatenate(at)
+        if not len(at):
+            continue
+        _, w = painter.look(v, s.P[at], s.N[at], (3,), tol=.006)
+        i = at[w > .12]
         px = (v.pixels(s.P[i]) * (z.shape[0] / v.image.shape[0]) - .5).astype(np.float32)
         got[i] = np.maximum(got[i], np.concatenate([cv2.remap(z, a[:, :1], a[:, 1:], cv2.INTER_LINEAR)[:, 0] for a in np.array_split(px, len(i) // 30000 + 1)]) / 255.)
     return got
@@ -439,10 +446,10 @@ def unlit(P, N, col, face, leave, many=False):
     L = cv2.cvtColor(col[None], cv2.COLOR_RGB2LAB)[0]
     rng = np.random.default_rng(0)
     pick = rng.permutation(np.flatnonzero(~leave))[:80000]
-    _, j = cKDTree(P[pick]).query(P[pick], k=160, workers=-1)          # round about: a thumb's width
+    _, j = cKDTree(P[pick]).query(P[pick], k=160, workers=CORES)          # round about: a thumb's width
     around = np.median(L[pick][j], 1)
     around = around[j[:, :60]].mean(1)
-    _, j = cKDTree(P[pick]).query(P, k=4, workers=-1)
+    _, j = cKDTree(P[pick]).query(P, k=4, workers=CORES)
     usual = around[j].mean(1)
     # a glint is lighter and paler than the skin it sits on; stubble and brows are darker and are left alone
     up = np.clip(L[:, 0] - usual[:, 0], 0, None)

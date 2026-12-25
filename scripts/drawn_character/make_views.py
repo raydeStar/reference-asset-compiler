@@ -9,6 +9,7 @@ is better corrected than redrawn: --fix left "Remove the bow at the back of his 
 Needs RAC_COMFY_ROOT (a ComfyUI folder with python_embeded and the Qwen-Image-Edit-2511 weights).
 """
 import argparse
+import contextlib
 import json
 import os
 import subprocess
@@ -27,6 +28,7 @@ PORT = int(os.environ.get('RAC_VIEWS_PORT', 8199))
 BASE = f'http://127.0.0.1:{PORT}'
 MODELS = {'unet': 'qwen_image_edit_2511_fp8_e4m3fn.safetensors', 'clip': 'qwen_2.5_vl_7b_fp8_scaled.safetensors',
           'vae': 'qwen_image_vae.safetensors'}
+FAST = 'Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors'      # optional: 4 steps in place of 20
 
 
 FLAT = ('red', 'green', 'blue', 'yellow', 'magenta', 'cyan')      # one flat colour for each thing worn, in the file's order
@@ -104,18 +106,31 @@ def node(kind, **inputs):
     return {'class_type': kind, 'inputs': inputs}
 
 
-def draw(root, src, out, text, size, seed, steps):
-    name = uuid.uuid4().hex[:8] + '.png'
-    Image.open(src).convert('RGB').save(root / 'in' / name)
+def fast_name():
+    """The 4-step helper as ComfyUI lists it (a path below its loras folder), or None where it is not installed."""
+    found = json.load(urllib.request.urlopen(BASE + '/object_info/LoraLoaderModelOnly'))['LoraLoaderModelOnly']['input']['required']['lora_name'][0]
+    return next((n for n in found if n.replace('\\', '/').rsplit('/', 1)[-1] == FAST), None)
+
+
+def draw(root, src, out, text, size, seed, steps, fast=None):
+    """One picture from one or more others (`src`, a path or a list of them: "picture 1", "picture 2" in the text). `fast`: fast_name()."""
     g = {'u': node('UNETLoader', unet_name=MODELS['unet'], weight_dtype='default'),
          'c': node('CLIPLoader', clip_name=MODELS['clip'], type='qwen_image'), 'v': node('VAELoader', vae_name=MODELS['vae']),
-         'i': node('LoadImage', image=name), 's': node('ModelSamplingAuraFlow', model=['u', 0], shift=3.1),
+         's': node('ModelSamplingAuraFlow', model=['f' if fast else 'u', 0], shift=3.1),
          'n': node('CFGNorm', model=['s', 0], strength=1.0), 'e': node('EmptySD3LatentImage', width=size[0], height=size[1], batch_size=1)}
+    if fast:
+        g['f'] = node('LoraLoaderModelOnly', model=['u', 0], lora_name=fast, strength_model=1.0)
+    images = {}
+    for i, one in enumerate(src if isinstance(src, (list, tuple)) else [src]):
+        name = uuid.uuid4().hex[:8] + '.png'
+        Image.open(one).convert('RGB').save(root / 'in' / name)
+        g[f'i{i}'] = node('LoadImage', image=name)
+        images[f'image{i + 1}'] = [f'i{i}', 0]
     for k, t in (('p', text), ('q', '')):
-        g[k] = node('TextEncodeQwenImageEditPlus', clip=['c', 0], vae=['v', 0], prompt=t, image1=['i', 0])
+        g[k] = node('TextEncodeQwenImageEditPlus', clip=['c', 0], vae=['v', 0], prompt=t, **images)
         g[k + 'r'] = node('FluxKontextMultiReferenceLatentMethod', conditioning=[k, 0], reference_latents_method='index_timestep_zero')
-    g['k'] = node('KSampler', model=['n', 0], positive=['pr', 0], negative=['qr', 0], latent_image=['e', 0], seed=seed, steps=steps,
-                  cfg=4.0, sampler_name='euler', scheduler='simple', denoise=1.0)
+    g['k'] = node('KSampler', model=['n', 0], positive=['pr', 0], negative=['qr', 0], latent_image=['e', 0], seed=seed, steps=4 if fast else steps,
+                  cfg=1.0 if fast else 4.0, sampler_name='euler', scheduler='simple', denoise=1.0)
     g['d'] = node('VAEDecode', samples=['k', 0], vae=['v', 0])
     g['o'] = node('SaveImage', images=['d', 0], filename_prefix='v')
     req = urllib.request.Request(BASE + '/prompt', json.dumps({'prompt': g}).encode(), {'Content-Type': 'application/json'})
@@ -136,6 +151,36 @@ def draw(root, src, out, text, size, seed, steps):
     raise SystemExit(f'{out.name}: no picture after 20 minutes')
 
 
+@contextlib.contextmanager
+def server(work):
+    """The picture server, for as long as the `with` lasts; gives the folder draw() works in. Hold the GPU reservation first."""
+    comfy = Path(os.environ['RAC_COMFY_ROOT'])
+    root = Path(work) / 'views-server'
+    for n in ('in', 'out', 'temp', 'user'):
+        (root / n).mkdir(parents=True, exist_ok=True)
+    with open(root / 'server.log', 'w') as log:
+        proc = subprocess.Popen(
+            [str(comfy / 'python_embeded/python.exe'), '-s', str(comfy / 'ComfyUI/main.py'), '--port', str(PORT), '--listen', '127.0.0.1',
+             '--disable-all-custom-nodes', '--disable-auto-launch', '--preview-method', 'none', '--reserve-vram', '2',
+             '--input-directory', str(root / 'in'), '--output-directory', str(root / 'out'), '--temp-directory', str(root / 'temp'),
+             '--user-directory', str(root / 'user')], cwd=comfy, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            for _ in range(180):
+                if proc.poll() is not None:
+                    raise SystemExit(f'the picture server stopped; see {root / "server.log"}')
+                try:
+                    urllib.request.urlopen(BASE + '/system_stats', timeout=2)
+                    break
+                except OSError:
+                    time.sleep(1)
+            else:
+                raise SystemExit('the picture server did not start in 3 minutes')
+            yield root
+        finally:
+            proc.terminate()
+            proc.wait(30)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('character')
@@ -143,6 +188,7 @@ def main():
     p.add_argument('--fix', nargs=2, metavar=('PICTURE', 'CHANGE'), help='change one thing in a finished picture')
     p.add_argument('--seed', type=int, default=42)
     p.add_argument('--steps', type=int, default=20)
+    p.add_argument('--quick', action='store_true', help='4 steps, 11 s a picture, with the Lightning helper: to try out words, not to build from')
     p.add_argument('--holding-gpu', action='store_true', help=argparse.SUPPRESS)
     a = p.parse_args()
     path = Path(a.character).resolve()
@@ -163,38 +209,18 @@ def main():
     if not a.holding_gpu:   # queue for the card first, so nothing else is squeezed out
         sys.exit(subprocess.call([sys.executable, str(HERE.parents[1] / 'src/reference_asset_compiler/gpu_reservation.py'), '18000',
                                   sys.executable, *sys.argv, '--holding-gpu']))
-    comfy = Path(os.environ['RAC_COMFY_ROOT'])
-    root = work / 'views-server'
-    for n in ('in', 'out', 'temp', 'user'):
-        (root / n).mkdir(parents=True, exist_ok=True)
-    with open(root / 'server.log', 'w') as log:
-        server = subprocess.Popen(
-            [str(comfy / 'python_embeded/python.exe'), '-s', str(comfy / 'ComfyUI/main.py'), '--port', str(PORT), '--listen', '127.0.0.1',
-             '--disable-all-custom-nodes', '--disable-auto-launch', '--preview-method', 'none', '--reserve-vram', '2',
-             '--input-directory', str(root / 'in'), '--output-directory', str(root / 'out'), '--temp-directory', str(root / 'temp'),
-             '--user-directory', str(root / 'user')], cwd=comfy, stdout=log, stderr=subprocess.STDOUT)
-        try:
-            for _ in range(180):
-                if server.poll() is not None:
-                    raise SystemExit(f'the picture server stopped; see {root / "server.log"}')
-                try:
-                    urllib.request.urlopen(BASE + '/system_stats', timeout=2)
-                    break
-                except OSError:
-                    time.sleep(1)
-            else:
-                raise SystemExit('the picture server did not start in 3 minutes')
-            for k, (src, size, text) in todo.items():
-                out = start = work / 'ref' / f'{k}.png'
-                if out.exists():
-                    n = 1
-                    while out.with_name(f'{k}-old{n}.png').exists():
-                        n += 1
-                    start = out.rename(out.with_name(f'{k}-old{n}.png'))
-                draw(root, start if src == k else work / 'ref' / f'{src}.png', out, text, size, a.seed, a.steps)
-        finally:
-            server.terminate()
-            server.wait(30)
+    with server(work) as root:
+        fast = fast_name() if a.quick else None
+        if a.quick and not fast:
+            raise SystemExit(f'--quick needs {FAST} in the loras folder of ComfyUI')
+        for k, (src, size, text) in todo.items():
+            out = start = work / 'ref' / f'{k}.png'
+            if out.exists():
+                n = 1
+                while out.with_name(f'{k}-old{n}.png').exists():
+                    n += 1
+                start = out.rename(out.with_name(f'{k}-old{n}.png'))
+            draw(root, start if src == k else work / 'ref' / f'{src}.png', out, text, size, a.seed, a.steps, fast)
 
 
 if __name__ == '__main__':

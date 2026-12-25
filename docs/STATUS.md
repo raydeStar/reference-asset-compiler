@@ -2,7 +2,7 @@
 
 *Type: reference*
 
-Last updated: 2026-12-23. This file holds the current state only and is
+Last updated: 2026-12-25. This file holds the current state only and is
 rewritten in place. History is in [HANDOFF.md](HANDOFF.md) (append-only,
 dated); failures and retained lessons are in [DECISIONS.md](DECISIONS.md);
 scoped open work is in [AGENT_TASKS.md](AGENT_TASKS.md). The stage names below
@@ -16,7 +16,7 @@ truthfully reports 0 of 7 assets ready.
 Workstation cleanup receipts are in `work/space-review-20261216/Cleanup.md` and `work/space-review-20261216/phase2/Cleanup.md`.
 Both Ennix models and the lighting study passed hash checks.
 
-### Character stages added 2026-12-21 to 2026-12-23
+### Character stages added 2026-12-21 to 2026-12-25
 
 All are on `main`. No ledger approval changed. Details are in [HANDOFF.md](HANDOFF.md).
 
@@ -25,6 +25,7 @@ All are on `main`. No ledger approval changed. Details are in [HANDOFF.md](HANDO
 | [`rac match-artwork`](MATCH_ARTWORK.md) | The artist approved the Remora result (`work/match-artwork-20261222/run08`) | Her game build does not have this look; using it there needs a new rig and build |
 | [`rac body-live`](BODY_LIVE.md), `rac live-finish` | The artist approved the look | He retests turning and the tongue on his webcam |
 | [`rac body-fit`](BODY_FIT.md) | Default in both rig routes where GNM is set up | No corrected build has moved in a game or been passed |
+| [Drawing to character](DRAWN_CHARACTER.md) | Neighbor (CH-01.1) approved; Porter (CH-01.2) and the goblin, the first creature with a talking face, are built | The artist's review of Porter revision 8, Neighbor revision 7 and goblin revision 6 |
 | Ennix in The Aether Wars | V6 is the game's playable hero, installed at the artist's request | His review in play; the triangle budget failure (137,012) is not waived |
 | Remora V28 | Built with automatic hands, hips, climb and glider | Not reviewed in motion; V25 stays her passed build |
 

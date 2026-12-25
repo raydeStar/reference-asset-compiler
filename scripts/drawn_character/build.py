@@ -2,7 +2,8 @@
 
   python build.py <character.json> [--from STEP] [--until STEP] [--before old.glb]
 
-Steps: measure, views, scan, fit, label, pieces, reduce, paint, sheet. Two places to stop and look with your own eyes:
+Steps: measure, views, scan, fit, label, pieces, reduce, paint, gaps, sheet. `gaps` does something only for a character whose
+file says "finish": "production": it paints what no picture ever saw. Two places to stop and look with your own eyes:
 after `views` (is it the same person, with the same clothes, from every side?) and at the end (scratch/compare.jpg).
 docs/DRAWN_CHARACTER.md has the character file, the settings and what each step's picture should show.
 
@@ -13,7 +14,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from rac_env import find_blender  # noqa: E402
 
-STEPS = ('measure', 'views', 'scan', 'fit', 'label', 'pieces', 'reduce', 'paint', 'sheet')
+STEPS = ('measure', 'views', 'scan', 'fit', 'label', 'pieces', 'reduce', 'paint', 'gaps', 'sheet')
 
 
 def need(name):
@@ -43,8 +43,35 @@ def run(together, env, log):
             f.seek(0)
             out.write(f.read())
             f.close()
-            os.remove(f.name)
+            for _ in range(20):                        # a helper process of the command can hold its log a moment longer
+                try:
+                    os.remove(f.name)
+                    break
+                except PermissionError:
+                    time.sleep(.25)
     return bad
+
+
+def model_files(path, blend):
+    """The finished textures onto the model, and for a talking face its expressions."""
+    work, spec = path.parent, json.loads(path.read_text(encoding='utf-8'))
+    out = [blend('export_glb.py', str(work), str(work / 'character.glb'))]
+    if spec.get('face') == 'talking':                  # GNM's 68 expressions onto the finished model
+        to = work / 'face/rig'
+        parts = [x for p in ('skin=Skin', 'eyes=Eyes', 'upper_teeth=Teeth_upper', 'lower_teeth=Teeth_lower', 'tongue=Tongue') for x in ('--node', p)]
+        out.append([sys.executable, '-c', 'import shutil, sys; sys.path.insert(0, sys.argv.pop(1)); shutil.rmtree(sys.argv[3], ignore_errors=True); '
+                    'from reference_asset_compiler.cli import main; sys.exit(main())',
+                    str(HERE.parents[1] / 'src'), 'face-rig', str(work / 'character.glb'), str(to), '--shapes', str(work / 'face/fitted.npz'), '--placement',
+                    str(work / 'face/placement.json'), '--teeth-back-mm', '0', '--teeth-scale', '1', '--crown-mm', '12.5' if spec.get('teeth') == 'pointed' else '8.5', '--no-lid-paint', '--sewn', *parts])
+    return out
+
+
+def production(path):
+    """Whether the character file asks for the finish that has the gaps painted too."""
+    finish = json.loads(path.read_text(encoding='utf-8')).get('finish', 'standard')
+    if finish not in ('standard', 'production'):
+        raise SystemExit(f'{path.name}, finish: "{finish}" is not standard or production')
+    return finish == 'production'
 
 
 def commands(step, path, before):
@@ -72,16 +99,12 @@ def commands(step, path, before):
     if step == 'reduce':
         return [blend('reduce.py', str(work))]
     if step == 'paint':
-        out = [[py('paint.py', '--only', m) for m in ('Skin', 'Hair', 'Outfit')], blend('export_glb.py', str(work), str(work / 'character.glb'))]
-        spec = json.loads(path.read_text(encoding='utf-8'))
-        if spec.get('face') == 'talking':      # GNM's 68 expressions onto the finished model
-            to = work / 'face/rig'
-            shutil.rmtree(to, ignore_errors=True)
-            parts = [x for p in ('skin=Skin', 'eyes=Eyes', 'upper_teeth=Teeth_upper', 'lower_teeth=Teeth_lower', 'tongue=Tongue') for x in ('--node', p)]
-            out.append([sys.executable, '-c', 'import sys; sys.path.insert(0, sys.argv.pop(1)); from reference_asset_compiler.cli import main; sys.exit(main())',
-                        str(HERE.parents[1] / 'src'), 'face-rig', str(work / 'character.glb'), str(to), '--shapes', str(work / 'face/fitted.npz'), '--placement',
-                        str(work / 'face/placement.json'), '--teeth-back-mm', '0', '--teeth-scale', '1', '--crown-mm', '12.5' if spec.get('teeth') == 'pointed' else '8.5', '--no-lid-paint', '--sewn', *parts])
-        return out
+        return [[py('paint.py', '--only', m) for m in ('Skin', 'Hair', 'Outfit')], *model_files(path, blend)]
+    if step == 'gaps':
+        if not production(path):
+            return []
+        need('RAC_COMFY_ROOT')
+        return [py('fill_gaps.py'), py('paint.py', '--only', 'Outfit', '--surfaces-only'), *model_files(path, blend)]
     if step == 'sheet':
         out = py('sheet.py', str(work / 'character.glb'), str(work / 'scratch/compare.jpg'), *(['--before', before] if before else []))
         return [[out, py('faces.py')]] if json.loads(path.read_text(encoding='utf-8')).get('face') == 'talking' else [out]
@@ -125,6 +148,7 @@ def main():
     p.add_argument('--before', help='an earlier model of the same character, for the sheet')
     a = p.parse_args()
     path = Path(a.character).resolve()
+    production(path)                                   # a misspelt setting stops here, not an hour later
     for d in ('scratch', 'head', 'body', 'tex'):
         (path.parent / d).mkdir(exist_ok=True)
     made_up = not_drawn(json.loads(path.read_text(encoding='utf-8')))
@@ -134,7 +158,7 @@ def main():
     for step in STEPS[STEPS.index(a.first):STEPS.index(a.until) + 1]:
         start = time.time()
         env = dict(os.environ)
-        if step not in ('views', 'scan', 'measure'):
+        if step not in ('views', 'scan', 'measure', 'gaps'):
             env['CUDA_VISIBLE_DEVICES'] = ''           # these never need the card, so they never queue for it
         log = path.parent / f'scratch/{step}.log'
         log.write_text('')
