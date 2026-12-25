@@ -111,6 +111,7 @@ def recipe(path):
         out['notes'] = f'No drawing of the {not_drawn(spec)}: made up by a picture model.'
     if talking:
         out['face_bones'] = True
+        out['teeth_look'] = {'roughness': .7, 'specular': .15}     # wetter ones show the sky's blue at the back of the mouth
     if spec.get('face_points'):                         # no grown person: joints from the drawing, and no human body to check them with
         out.update(drawn_points='points.json', body_fit=False)
     return out

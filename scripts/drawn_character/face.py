@@ -18,6 +18,7 @@ from pathlib import Path
 import cv2
 import face_marks
 import lids as lids_
+import lips as lips_
 import numpy as np
 import teeth
 from common import Character, averaging, graph, normals, zbuf
@@ -91,6 +92,37 @@ def along(line, t):
     return np.stack([np.interp(t, s / s[-1], line[:, k]) for k in range(line.shape[1])], -1)
 
 
+def in_steps(src, dst, X, steps=10, eps=2e-4):
+    """The space round `src` bent so that it lands on `dst`: X where it goes, and how a small move of each point turns out.
+
+    In one go a wide smile under big eyes bends the cheek between them into folds. Many small bends, each hardly more than
+    nothing, cannot fold anything over."""
+    A = np.linalg.lstsq(np.c_[src, np.ones(len(src))], dst, rcond=None)[0]
+    fit = lambda p: np.c_[p, np.ones(len(p))] @ A  # noqa: E731
+    P = np.concatenate([fit(X)] + [fit(X + eps * e) for e in np.eye(3)])
+    a = fit(src)
+    for k in range(steps):
+        go = (dst - a) / (steps - k)
+        bend = RBFInterpolator(a, go, kernel='thin_plate_spline', smoothing=1e-7)
+        P = P + np.concatenate([bend(q) for q in np.array_split(P, 1 + len(P) // 90000)])
+        a = a + go
+    P = P.reshape(4, -1, 3)
+    return P[0], np.stack([(P[k] - P[0]) / eps for k in (1, 2, 3)], -1)
+
+
+def no_folds(P, go, T, least=.12, rounds=6):
+    """P moved by `go`, but for the points that would turn a triangle over or squeeze it to nothing: they stay."""
+    cross = lambda X: np.cross(X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]])  # noqa: E731
+    n0, k = cross(P), np.ones(len(P))
+    a0 = (n0 * n0).sum(1) + 1e-30
+    for i in range(rounds):
+        bad = (cross(P + k[:, None] * go) * n0).sum(1) < least * a0
+        if not bad.any():
+            break
+        k[np.unique(T[bad])] *= .4 if i < rounds - 2 else 0
+    return P + k[:, None] * go
+
+
 def share(line):
     s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
     return s / s[-1]
@@ -109,6 +141,13 @@ class Fit:
         self.names = [str(n) for n in z['names']]
         self.B, self.F, self.D = to_char(z['rest'].astype(float)), z['faces'].astype(int), to_char(z['delta'].astype(float))
         self.G = {k[2:]: z[k] for k in z.files if k.startswith('g_')}
+        # the rows of the lips behind the one where they touch belong inside the mouth: only that one goes on the drawn line
+        skin, lining = self.inset('skin'), self.inset('mouth_sock')
+        T = self.F[(skin | lining)[self.F].all(1)]
+        self.rows = lips_.rows(T, lining, chain)
+        self.G['lining'], self.G['mouth_sock'] = self.G['mouth_sock'], np.unique(np.concatenate([self.G['mouth_sock'], *self.rows[:lips_.MEET]]))
+        up, low = halves(self.B[:, [0, 2]], self.rows[lips_.MEET])
+        self.lips = (up, low) if self.inset('upper_lip')[up].sum() > self.inset('upper_lip')[low].sum() else (low, up)
         self.J = {str(n): to_char(p.astype(float)) for n, p in zip(z['joint_names'], z['joints'])}
         q = np.load(c.f('body/pieces.npz'))
         self.pieces = {k: q[k] for k in q.files}
@@ -216,26 +255,14 @@ class Fit:
                 self.pin.update(zip(path.tolist(), p))
                 add(B[path], p, f'lid {s} {len(self.used)}')
             self.rims[s] = lids[s]
-        lips = np.zeros(len(B), bool)
-        lips[np.intersect1d(F[sock[F].all(1)], F[~sock[F].all(1)])] = True
-        ring = max(chain(F, sock, lips), key=len)
+        ring = self.rows[lips_.MEET]
         self.rims['mouth'] = ring
         line = c.head_metres(k['mouth'])
-        for path, off in zip(halves(X, ring), (1, -1)):
-            t = share(B[path])
-            xz = along(line, t) + np.c_[0 * t, off * .0003 * np.sin(np.pi * t)]
-            p = self.lift(self.pixels(xz))
-            self.pin.update(zip(path.tolist(), p))
-            add(B[path], p, f'mouth {off}')
-        unit = k['unit'] / self.view.scale
-        for g, off, best in (('upper_lip', .045, np.argmax), ('lower_lip', -.055, np.argmin)):      # how full the lips are
-            v = self.G[g]
-            for t in (.2, .35, .5, .65, .8):
-                x = B[ring, 0].min() + t * np.ptp(B[ring, 0])
-                q = v[np.abs(B[v, 0] - x) < .003]
-                q = q[best(B[q, 2])]
-                xz = along(line, np.array([t])) + [[0, off * unit]]
-                add(B[q], self.lift(self.pixels(xz)), f'{g} {t}')
+        laid = self.lip_rows(line)
+        for n, q in enumerate(self.rows):
+            self.pin.update(zip(q.tolist(), laid[q]))
+            if n >= lips_.MEET:
+                add(B[q], laid[q], f'lip row {n}')
         # nose
         skin = self.inset('skin') & ~sockets & ~sock
         m = skin & (np.abs(B[:, 0]) < .004)
@@ -332,9 +359,7 @@ class Fit:
         src, dst = self.pairs()
         _, u = np.unique(src.round(5), axis=0, return_index=True)
         src, dst = src[u], dst[u]
-        bend = RBFInterpolator(src, dst, kernel='thin_plate_spline', smoothing=1e-7)
-        warp = lambda p: np.concatenate([bend(q) for q in np.array_split(p.reshape(-1, 3), 1 + p.size // 90000)]).reshape(p.shape)  # noqa: E731
-        P = warp(B)
+        P, J = in_steps(src, dst, B)
         skin, inner = self.inset('skin'), self.inset('eye_sockets', 'mouth_sock')
         pin = np.array(sorted(self.pin))
         P[pin] = np.array([self.pin[i] for i in pin])
@@ -354,6 +379,10 @@ class Fit:
         g = graph(F, len(B))
         M = averaging(g)
         part = self.near_face(P)
+        # the lips lie on the face already: pressing and evening out would draw the cheeks over the tips of a smile
+        _, t, d = lips_.nearest(self.c.head_metres(self.marks['mouth']), P[:, [0, 2]])
+        loose = np.clip((d / self.lip_radius - 3) / (1.5 + 4.5 * np.clip(2 - np.minimum(t, 1 - t) / .12, 0, 1)), 0, 1)
+        Fs = F[(skin & part)[F].all(1)]
         for rounds, reach in ((60, .03), (30, .02), (15, .012), (8, .008), (4, .006), (2, .005), (1, .004)):
             Pn = normals(P, F)
             d, j = tree.query(P, k=6, workers=-1)
@@ -370,11 +399,13 @@ class Fit:
                 q = np.maximum(M @ w, 1e-6)
                 to, w = (M @ (to * w[:, None])) / q[:, None], np.maximum(q * .98, use * 1.)
                 to[pin], w[pin] = 0, 1
-            P = self.untangle(P + to * (skin[:, None]), M, outer & part, tree, Sn)
+            P = self.untangle(no_folds(P, to * (skin * loose)[:, None], Fs), M, outer & part & (loose > .3), tree, Sn)
             Pn = normals(P, F)                              # and spreads evenly along the surface: a big smile leaves little cheek
             for _ in range(2 * rounds if reach > .006 else 0):
                 go = M @ P - P
-                P = P + ((outer & part) * .5)[:, None] * (go - (go * Pn).sum(1, keepdims=True) * Pn)
+                P = no_folds(P, ((outer & part) * .5 * loose)[:, None] * (go - (go * Pn).sum(1, keepdims=True) * Pn), Fs)
+        for _ in range(3):                                 # what still lies folded between the lips and the pressed cheek
+            P = self.untangle(P, M, outer & part & (loose < 1), tree, Sn)
         self.P = P
         P = self.out_of_eyes(P, skin & ~inner)
         if self.cartoon:
@@ -384,8 +415,9 @@ class Fit:
         d, _ = tree.query(P[outer & part])
         print('skin lies on the scan within mm (half, 95%)', (np.percentile(d, [50, 95]) * 1000).round(2))
         # every expression bent the same way
-        base = warp(B)
-        D = np.stack([warp(B + d) - base for d in self.D])
+        for _ in range(60):                                # as large as the face is there, not as the thin lips came out
+            J = (M @ J.reshape(-1, 9)).reshape(-1, 3, 3)
+        D = np.einsum('nij,knj->kni', J, self.D)
         # a mouth drawn smiling from ear to ear has little left to stretch: nothing moves further than the rest of the face would
         was, now = np.linalg.norm(self.D, axis=2), np.linalg.norm(D, axis=2)
         moves = skin & (was > .001)
@@ -397,7 +429,7 @@ class Fit:
         D = self.round_the_cheeks(P, self.pull_along(P, self.lips_meet(P, D, most / 1.15)))
         lid = skin & (np.min([np.linalg.norm(P - C, axis=1) - r for C, r in self.eyes.values()], 0) < .02)
         D = np.stack([self.out_of_eyes(P + d, lid) - P for d in D])
-        P, D = self.mouth_parts(P, D, warp)
+        P, D = self.mouth_parts(P, D)
         D = self.close(P, D, skin & ~inner)
         P, D = self.sockets(P, D)
         D = self.unfold(P, self.sealed_corners(P, self.stay_inside(P, D)))
@@ -415,6 +447,30 @@ class Fit:
         self.J['neck'], self.J['head'] = nk, np.array([self.mid, nk[1], c.chin_z + .02])
         self.P, self.D = P, D
         return self
+
+    def lip_rows(self, line):
+        """Lips with a body, whatever the scan has there: often no more than a scratch, and a tusk across it."""
+        px = self.view.pixels(self.V).astype(int).clip(0, 1023)
+        off = np.zeros((1024, 1024), bool)
+        for m in self.marks['tusks']:
+            off |= cv2.dilate(m.astype(np.uint8), np.ones((21, 21))) > 0
+        r = self.lip_radius = .024 * self.marks['unit'] / self.view.scale
+        S = self.V[(self.V[:, 1] < self.Z[px[:, 1], px[:, 0]] + .004) & ~off[px[:, 1], px[:, 0]]]
+        _, _, d = lips_.nearest(line, S[:, [0, 2]])
+        S = S[(d > 1.2 * r) & (d < 20 * r)]
+        _, i = np.unique((S / (.3 * r)).astype(int), axis=0, return_index=True)     # thinned out: it has to see across the mouth
+        S = S[i]
+        tree = cKDTree(S[:, [0, 2]])
+
+        def surface(xz):                                         # a plane through what lies round about
+            d, j = tree.query(xz, k=200, workers=-1)
+            w = np.exp(-(d / (2 * r)) ** 2) + 1e-6
+            A = np.concatenate([S[j][..., [0, 2]] - xz[:, None], np.ones((*j.shape, 1))], 2)
+            G = np.einsum('nki,nk,nkj->nij', A, w, A) + np.diag([1e-6, 1e-6, 1e-9])
+            return np.linalg.solve(G, np.einsum('nki,nk,nk->ni', A, w, S[j, 1])[..., None])[:, 2, 0]
+        print('FACE lips rolled over', round(1000 * r, 1), 'mm')
+        ups = [lips_.upper(self.B[:, [0, 2]], q, halves, self.inset('upper_lip')) for q in self.rows]
+        return lips_.lay(self.B, self.B, self.rows, ups, line, surface, r)
 
     def untangle(self, P, M, free, tree, Sn):
         """Skin squeezed into a crease, folded over itself, is let go until it lies flat again."""
@@ -580,7 +636,7 @@ class Fit:
     def lip_lines(self, P, D, n=200):
         """The upper and the lower lip's edge, evenly spaced, and how every expression moves it."""
         t, out = np.linspace(0, 1, n), []
-        for loop in halves(P[:, [0, 2]], self.rims['mouth']):
+        for loop in self.lips:
             s = share(P[loop])
             X = np.stack([np.interp(t, s, P[loop][:, i]) for i in range(3)], 1)
             E = np.stack([np.interp(t, s, e[loop][:, i]) for e in D for i in range(3)], 1)
@@ -628,7 +684,7 @@ class Fit:
             wide = np.interp(P[q, 2], z, [self.half_width(seg, h, sd) for h in z]) * .93
             room = np.maximum(wide - sd * (P[q, 0] - self.mid), 0)
             go = sd * D[:, q, 0]
-            most = .5 * room + 1e-6
+            most = .85 * room + 1e-6
             fit = np.where(go > 1e-6, most * np.tanh(go / most) / np.maximum(go, 1e-9), 1)
             t = np.where(sd * (P[q, 0] - self.mid) > 0, np.clip(fit, 0, 1), 1)
             out[:, q] = out[:, q] * np.stack([t, .5 + .5 * t, .5 + .5 * t], -1)
@@ -640,7 +696,7 @@ class Fit:
 
     def lips_meet(self, P, D, big):
         """Lips part only as far as GNM's own do in the same expression: a grin does not split a wide mouth at its corners."""
-        up, low = halves(P[:, [0, 2]], self.rims['mouth'])
+        up, low = self.lips
         tu, tl = share(P[up]), share(P[low])
         at = lambda t, s, X: np.stack([np.interp(t, s, X[:, i]) for i in range(3)], 1)  # noqa: E731
         rim = np.r_[up, low]
@@ -699,14 +755,14 @@ class Fit:
 
     def shut(self, P, by=.0008):
         """A closed mouth is closed: the lower lip's edge lies a hair above and behind the upper one's, so no teeth glint through."""
-        _, low = halves(P[:, [0, 2]], self.rims['mouth'])
+        _, low = self.lips
         g, j = cKDTree(P[low]).query(P)
         g[~self.inset('lower_lip', 'mouth_sock') & ~np.isin(np.arange(len(P)), low)] = 9
         t = np.sin(np.pi * np.clip(share(P[low]), 0, 1))[j] ** .5
         go = by * t * np.exp(-(g / .0025) ** 2)
         P = P + go[:, None] * [0, .6, 1]
         # towards the corners the lining keeps well behind the lips
-        up, low = halves(P[:, [0, 2]], self.rims['mouth'])
+        up, low = self.lips
         q = np.flatnonzero(self.inset('mouth_sock') & ~np.isin(np.arange(len(P)), np.r_[up, low]))
         g, j = cKDTree(P[up]).query(P[q])
         s = share(P[up])[j]
@@ -731,7 +787,7 @@ class Fit:
             out[:, q] = (1 - t)[:, None] * D[:, q] + t[:, None] * E[j].transpose(1, 0, 2)
         return out
 
-    def mouth_parts(self, P, D, warp):
+    def mouth_parts(self, P, D):
         """Teeth and tongue keep their shape: they are sized to the mouth, set behind the lips, and move with the jaw."""
         B, ring = self.B, self.rims['mouth']
         parts = np.concatenate([self.G[g] for g in ('upper_teeth_and_gums', 'lower_teeth_and_gums', 'tongue')])
@@ -804,7 +860,9 @@ class Fit:
         wide = ndimage.gaussian_filter1d(ndimage.median_filter(wide, 3, mode='nearest'), 1, mode='nearest')
         half = np.interp(P[:, 2], hs, np.clip(wide * .86, low, 1.5 * low))
         print('FACE goes in as wide as cm', (np.array([low, *np.clip(wide * .86, low, 1.5 * low)]) * 100).round(1))
-        ok = skin & self.near_face(P) & (far > .007) & ((d < .003) | opening[px[:, 1], px[:, 0]]) & (np.abs(P[:, 0] - self.mid) < .93 * half)
+        ends = P[[self.lips[0][0], self.lips[0][-1]]]                # a smile from ear to ear: enough cheek past its ends to take up a grin
+        cheek = (cKDTree(ends).query(P)[0] < 12 * self.lip_radius) & (d < .002)
+        ok = skin & self.near_face(P) & (far > .007) & ((d < .003) | opening[px[:, 1], px[:, 0]]) & (cheek | (np.abs(P[:, 0] - self.mid) < .93 * half))
         # nor where its faces came out squeezed: the scan's own skin is better there
         size = lambda Q: np.linalg.norm(np.cross(Q[F[:, 1]] - Q[F[:, 0]], Q[F[:, 2]] - Q[F[:, 0]]), axis=1)  # noqa: E731
         rate = size(P) / np.maximum(size(self.B), 1e-12)
@@ -818,7 +876,8 @@ class Fit:
         if self.cartoon:                                         # all round an eye this big: the scan's own lids are lumps against its ball
             d, _ = cKDTree(P[np.concatenate([self.rims[s] for s in 'rl'])]).query(P)
             ok |= skin & (d < .018) & (far > .004)
-        ok |= inner
+        _, _, d = lips_.nearest(c.head_metres(self.marks['mouth']), P[:, [0, 2]])
+        ok |= inner | skin & self.near_face(P) & (far > .004) & (d < 5 * self.lip_radius)
         ok[self.rims['mouth']] = ok[self.rims['l']] = ok[self.rims['r']] = True
         keep = ok[F].all(1) & skin[F].all(1)
         keep = self.one_piece(keep)
@@ -994,16 +1053,13 @@ class Fit:
                 print(f'FACE {name.lower()}: {n} pointed')
         eye.update(self.eyeballs())
         wide = lambda ms, k: cv2.dilate(np.any([np.asarray(m) > 0 for m in ms], 0).astype(np.uint8), np.ones((k, k))) if len(ms) else np.zeros((1024, 1024), np.uint8)  # noqa: E731
-        # the drawn line past the corners of the mouth: on skin that moves it would tear open with every word
+        # the drawn line of the mouth: the lips have a crease of their own, and on their fronts it would tear open with every word
         ends, line = np.zeros((1024, 1024), np.uint8), np.asarray(self.marks['mouth'], float)
-        for a, b in ((0, .16), (.84, 1)):
-            cv2.polylines(ends, [np.round(along(line, np.linspace(a, b, 20))).astype(np.int32)], False, 1, 11)
-        for p in (line[0], line[-1]):
-            cv2.circle(ends, tuple(int(v) for v in np.round(p)), 13, 1, -1)
+        cv2.polylines(ends, [np.round(along(line, np.linspace(0, 1, 100))).astype(np.int32)], False, 1, 13)
         lid = np.max([np.linalg.norm(self.D[self.names.index(f'eyes_closed_{s}')], axis=1) for s in 'lr' if f'eyes_closed_{s}' in self.names] or [np.zeros(len(P))], 0)
         c.save('face/openings.npz', eyes=wide(self.marks['eye_masks'], 7), tusks=wide(self.marks['tusks'], 9), corners=ends,
-               lips=np.concatenate([along(P[q], np.linspace(0, 1, 1500)) for q in halves(P[:, [0, 2]], self.rims['mouth'])]), mouth_line=line,
-               inside=P[self.inset('mouth_sock')], lids_V=P[used], lids=lid[used] / max(lid.max(), 1e-9), tusk=np.any([np.asarray(m) > 0 for m in self.marks['tusks']] or [ends * 0 > 1], 0).astype(np.uint8))
+               lips=np.concatenate([along(P[q], np.linspace(0, 1, 1500)) for q in self.lips]), mouth_line=line, lip_radius=self.lip_radius, lining=self.inset('mouth_sock')[used],
+               lids_V=P[used], lids=lid[used] / max(lid.max(), 1e-9), tusk=np.any([np.asarray(m) > 0 for m in self.marks['tusks']] or [ends * 0 > 1], 0).astype(np.uint8))
         out.update(balls=np.array([[*C, r] for C, r in self.eyes.values()]), talk_lining=self.inset('eye_sockets', 'mouth_sock')[used])
         c.save('face/parts.npz', **eye)
         c.save('body/pieces.npz', **out)

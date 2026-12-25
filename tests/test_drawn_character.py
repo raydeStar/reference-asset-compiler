@@ -403,6 +403,7 @@ def test_a_talking_face_is_rigged_after_the_paint(tmp_path, monkeypatch):
     last = build.commands('paint', f, None)[-1]
     assert 'face-rig' in last and str(tmp_path / 'face/fitted.npz') in last
     assert any('faces.py' in ' '.join(x) for x in build.commands('sheet', f, None)[0])
+    assert build.recipe(f)['teeth_look'] == {'roughness': .7, 'specular': .15}
 
 
 def test_a_lock_is_hair_only_where_there_is_a_forehead_behind_it():

@@ -135,6 +135,8 @@ def no_backdrop(image, mask, near=.10, deep=.012):
 
 
 class Painter:
+    wet = ()
+
     def __init__(self, c, size):
         self.c, self.n = c, size
         self.low, self.pieces = np.load(c.f('body/low.npz')), np.load(c.f('body/pieces.npz'))
@@ -657,7 +659,7 @@ class Painter:
                 w = np.exp(-(d2 - d2.min(1, keepdims=True)) / .02 ** 2)
                 col[lid[q]], wt[lid[q]] = w @ col[i] / w.sum(1, keepdims=True), 1
         if 'talk_V' in self.pieces:
-            self.mouth_line(P, col, wt, np.flatnonzero(f)[~self.tusk])
+            self.lips(P, col, wt, np.flatnonzero(f)[~self.tusk])
         for s in 'lr':
             q = is_('hand_' + s, 'arm_' + s)
             J, v = self.pieces[f'hand_{s}_J'], B['back']
@@ -730,18 +732,55 @@ class Painter:
             q = (q + (1 - q) * np.clip((P[:, 1] - back) / .02, 0, 1)) * (1 - sees)        # no line where the temples begin
             looks[i] = (looks[i][0], looks[i][1] * q, *looks[i][2:])
 
-    def mouth_line(self, P, col, wt, i, wide=.0011):
-        """The line a cartoon's mouth is drawn with, on the lips' very edge and on all behind it, whatever the mouth does."""
+    def lips(self, P, col, wt, i, tone=.25):
+        """The lips' own colour, the drawn line down in the crease where they touch, and wet dark red behind it."""
         z = np.load(self.c.f('face/openings.npz'))
-        v, line = self.head['front'], z['mouth_line'] * 2
+        v, line, r = self.head['front'], z['mouth_line'] * 2, float(z['lip_radius'])
         at = np.stack([np.interp(np.linspace(.1, .9, 200), np.linspace(0, 1, len(line)), line[:, q]) for q in (0, 1)], 1)
         near = (at[:, None] + [[0, q] for q in range(-8, 9)]).astype(int).clip(0, v.image.shape[0] - 1)
         C = v.image[near[..., 1], near[..., 0]]                         # the darkest across the drawn line, all along it
         dark = np.median(C[np.arange(len(C)), C.sum(2).argmin(1)], 0)
-        d, _ = cKDTree(z['lips']).query(P[i], workers=-1, distance_upper_bound=.004)
-        g, _ = cKDTree(z['inside']).query(P[i], workers=-1, distance_upper_bound=.001)
-        k = np.maximum(np.clip((wide - d) / (.4 * wide), 0, 1), np.isfinite(g))[:, None]
-        col[i], wt[i] = (1 - k) * col[i] + k * dark, np.maximum(wt[i], k[:, 0])
+        i = i[cKDTree(z['lips']).query(P[i], workers=-1, distance_upper_bound=.06)[0] < .06]
+        inside, g = self.in_the_mouth(P[i])
+        wet = .35 * dark + .65 * np.array([.34, .10, .11])
+        soft = lambda x: x * x * (3 - 2 * x)  # noqa: E731
+        # the drawings differ in where the line runs and shade its edges: the lips take the clean skin's colour from round them
+        ring = np.flatnonzero((g > 3.6) & (g < 6) & ~inside & (wt[i] > 0))
+        if len(ring):
+            light = col[i[ring]].sum(1)
+            ring = ring[light > np.percentile(light, 40)]               # no dimple, no shade under the nose
+            ring = ring[np.linspace(0, len(ring) - 1, min(len(ring), 6000)).astype(int)]
+            q = np.flatnonzero(g < 3.6)
+            d2, j = cKDTree(P[i[ring]]).query(P[i[q]], 60, workers=-1)
+            w = np.exp(-(d2 - d2[:, :1]) / r)
+            k = soft(np.clip((3.6 - g[q]) / .8, 0, 1))[:, None]
+            col[i[q]] = (1 - k) * col[i[q]] + k * (np.einsum('nk,nkc->nc', w, col[i[ring]][j]) / w.sum(1, keepdims=True))
+            wt[i[q]] = np.maximum(wt[i[q]], k[:, 0])
+        k = tone * soft(np.clip((3.2 - g) / 2, 0, 1))[:, None]
+        lip = col[i] * [.92, .80, .78]                                   # a little blood under whatever colour the skin has
+        out = (1 - k) * col[i] + k * lip
+        k = soft(np.clip((.6 - g) / .4, 0, 1))[:, None]
+        out = (1 - k) * out + k * (.6 * dark + .4 * wet)
+        k = np.where(inside, soft(np.clip(g / 1.5, 0, 1)), 0)[:, None]
+        out = np.where(inside[:, None], (1 - k) * (.6 * dark + .4 * wet) + k * wet, out)
+        col[i], wt[i] = out, np.where(inside | (g < .6), 1, wt[i])
+        self.wet = i[inside | (g < .6)]
+
+    def in_the_mouth(self, P):
+        """Which points are on the mouth's lining, not on the lip in front of it; and how far each is from where the lips
+        touch, in lip thicknesses."""
+        z = np.load(self.c.f('face/openings.npz'))
+        V, T = self.pieces['talk_V'].astype(float), self.pieces['talk_T']
+        inner = z['lining'][T].any(1)
+        d = [cKDTree(all_over(V, t, np.ones(len(V)))[0]).query(P, workers=-1)[0] for t in (T[inner], T[~inner])]
+        return (d[0] < d[1]) & (d[0] < .003), cKDTree(z['lips']).query(P, workers=-1)[0] / float(z['lip_radius'])
+
+    def by_the_lips(self, P, near=3., far=5.):
+        """1 on the lips of a mouth that opens and on what lies behind them, 0 on the rest of the face."""
+        z = np.load(self.c.f('face/openings.npz'))
+        g = cKDTree(z['lips']).query(P, workers=-1)[0] / float(z['lip_radius'])
+        inside = cKDTree(self.pieces['talk_V'][z['lining']]).query(P, workers=-1, distance_upper_bound=.004)[0] < .004
+        return np.where(inside, 1, np.clip((far - g) / (far - near), 0, 1))
 
     def openings(self, P, part, looks):
         """A face that talks has real eyes and a loose tusk: the drawing of them is not painted on the skin round them."""
@@ -828,6 +867,8 @@ class Painter:
         seen, need = np.flatnonzero(keep >= 1), np.flatnonzero(keep < 1)
         if self.kind is not None:
             seen = seen[~np.isin(self.kind[seen], self.metal)]
+        if self.kind is None and len(self.wet):                # a mouth's dark lining lies close under the jaw, and is no skin
+            seen = np.setdiff1d(seen, self.wet)
         if len(seen) < 100 or not len(need):
             return tex
         if self.calm and self.kind is None:                    # nor of a brow or a painted line it happens to lie beside
@@ -843,16 +884,25 @@ class Painter:
         calm = self.calm and self.kind is None
         tree, near, t = cKDTree(key(s)), np.zeros((len(need), 3), np.float32), np.zeros((len(need), 1), np.float32)
         every, back = need, None
+        few = s[:40000]; wide = cKDTree(key(few))  # noqa: E702
+        far = calm or self.kind is not None                    # what lies between takes the fill, which knows nothing of garments
         if calm:                                               # plain skin changes slowly: one answer for each little cell
             _, first, back = np.unique(np.c_[np.round(P[need] / .0008), np.round(N[need] * 1.5)].astype(np.int32), axis=0, return_index=True, return_inverse=True)
             need, back = need[first], back.reshape(-1)
             near, t = near[:len(need)], t[:len(need)]
         for i in range(0, len(need), 400000):                  # in slices: millions of texels at once do not fit every computer
             part = slice(i, i + 400000)
-            d, j = tree.query(key(need[part]), k=12, workers=-1, distance_upper_bound=.08 if calm else .03)
+            d, j = tree.query(key(need[part]), k=12, workers=-1, distance_upper_bound=.08 if far else .03)
             g = np.where(np.isfinite(d), 1 / (d + 2e-4), 0)
             near[part] = (C[s[np.minimum(j, len(s) - 1)]] * g[..., None]).sum(1) / np.maximum(g.sum(1), 1e-9)[:, None]
-            t[part, 0] = np.exp(-(np.minimum(d[:, 0], 1) / (.05 if calm else .010)) ** 2) * np.isfinite(d[:, 0])
+            t[part, 0] = np.exp(-(np.minimum(d[:, 0], 1) / (.05 if far else .010)) ** 2) * np.isfinite(d[:, 0])
+            if self.kind is not None:                          # further from it: a soft mix of what lies round about, not one spot drawn out into a patch
+                away = np.flatnonzero(np.isfinite(d[:, 0]) & (d[:, 0] > .004))
+                if len(away):
+                    e, j = wide.query(key(need[part][away]), k=min(60, len(few)), workers=-1)
+                    g = 1 / (e + .004) ** 2 * (kind[few[j]] == kind[need[part][away]][:, None])
+                    m = np.clip((d[away, :1] - .004) / .012, 0, 1) * (g.sum(1) > 0)[:, None]
+                    near[part.start + away] += m * ((C[few[j]] * g[..., None]).sum(1) / np.maximum(g.sum(1), 1e-9)[:, None] - near[part.start + away])
         if back is not None:
             need, near, t = every, near[back], t[back]
         k = keep[need][:, None]

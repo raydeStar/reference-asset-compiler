@@ -215,6 +215,29 @@ def beside(P, votes, reach=.02):
     return out
 
 
+def over_the_shoulder(P, N, votes, ahead, shoulder, spill=.005):
+    """The garments' votes, put right on top of the shoulders. Only the side pictures see there, and a brace as thin as a finger
+    lies all over the gentle slope. But what goes over a shoulder goes from front to back: it is no wider there than the
+    pictures from ahead and behind (`ahead`: their votes) show it."""
+    out, on, m = votes.copy(), P[:, 2] > shoulder - .08, votes.argmax(1)
+    sure = np.flatnonzero((ahead.max(1) > .25) & on)
+    top = np.flatnonzero((P[:, 2] > shoulder - .02) & (N[:, 2] > .3) & (ahead.max(1) < .25) & (votes.max(1) > 0))
+    if len(sure) < 100 or not len(top):
+        return out
+    sure = np.random.default_rng(5).permutation(sure)[:200000]
+    k = ahead[sure].argmax(1)
+    share = np.bincount(k, minlength=votes.shape[1]) / len(sure)       # a sliver of belt up here is a misread shadow
+    flat = [1, .05, .05]
+    far = np.full((len(top), votes.shape[1]), np.inf)
+    for q in np.flatnonzero(share > .03):
+        far[:, q] = cKDTree(P[sure[k == q]] * flat).query(P[top] * flat, workers=-1)[0]
+    wrong = far[np.arange(len(top)), m[top]] > spill
+    q = top[wrong]
+    out[q] = 0
+    out[q, far[wrong].argmin(1)] = np.maximum(votes[q].max(1), .03)
+    return out
+
+
 def worn(painter, sheet):
     """Which of the character file's materials each texel of the outfit is; -1 where nothing says."""
     c = painter.c
@@ -222,6 +245,7 @@ def worn(painter, sheet):
     if not names:
         return names, np.full(len(sheet.P), -1)
     votes, front = np.zeros((len(sheet.P), len(names)), np.float32), None
+    ahead = votes.copy()
     for n, v in painter.body.items():
         f = c.work / f'body/map-{n}.png'
         flip = n == 'right' and not f.exists()
@@ -248,8 +272,11 @@ def worn(painter, sheet):
             if front is not None and not SURFACES[c.spec['materials'][x]][4]:
                 add = add * np.where((front[i] >= 0) & (front[i] != m), 0, 1)
             votes[i, m] += add
+            if n in ('front', 'back'):
+                ahead[i, m] += add
         if n == 'front':
             front = np.where(sheet.N[:, 2] < .4, beside(sheet.P, votes), -1)       # over the shoulder the side sees best
+    votes = over_the_shoulder(sheet.P, sheet.N, votes, ahead, np.mean([c.joint(f'{s}_shoulder')[1] for s in 'lr']))
     got = votes.max(1) > .02
     kind = np.where(got, votes.argmax(1), -1)
     if got.any() and not got.all():
@@ -356,7 +383,12 @@ def skin(painter, sky, out, n=4096):
     lips, eyes = inside(range(48, 60)), inside(range(36, 42)) | inside(range(42, 48))
     if c.creature:                                                     # a stated mouth is a line, not two lips; and tusks are no skin
         lips = np.array([x.startswith('tusk') for x in painter.part_names['Skin']])[s.part]
-    col = unlit(P, N, col, face, eyes | lips, c.creature)
+    hidden = np.zeros(len(P), bool)
+    if 'talk_V' in painter.pieces:                                     # the mouth's dark lining, close behind the lips, is no shade on them
+        q = np.flatnonzero(face)
+        inside, g = painter.in_the_mouth(P[q])
+        hidden[q] = inside | (g < .7)
+    col = unlit(P, N, col, face, eyes | lips | hidden, c.creature)
     L = lightness(col[None])[0]
     low = s.soft(s.full(L), n / 90)[s.ok]
     dark = np.clip((low - L) / 14, 0, 1)                               # brows, lashes, stubble
@@ -377,6 +409,9 @@ def skin(painter, sky, out, n=4096):
         k = np.where(np.array([x.startswith('lid') for x in painter.part_names['Skin']])[s.part], 1, painter.eye_edge(P, .010, .022, False))[:, None]
         base[s.ok] = (1 - k) * base[s.ok] + k * [.5, .5, 1]
         eyes[:] = False
+    if 'talk_V' in painter.pieces:                                     # and round the mouth of the line drawn there, which is now two lips
+        k = np.where(face, painter.by_the_lips(P), 0)[:, None]
+        base[s.ok] = (1 - k) * base[s.ok] + k * [.5, .5, 1]
     wet = s.soft(s.full(eyes.astype(np.float32)), 2)[s.ok]
     rough = rough * (1 - wet) + .13 * wet
     s.save(out + 'Skin_C.jpg', col)

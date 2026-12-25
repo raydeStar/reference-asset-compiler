@@ -71,7 +71,24 @@ def mouth_line(im, at, unit):
         side[d] = np.array(line, float)
     out = np.concatenate([side[-1][::-1], side[1][1:]])
     out[:, 1] = ndimage.gaussian_filter1d(out[:, 1], 3)
-    return out
+    return without_ticks(out)
+
+
+def without_ticks(line, turn=18, within=.12):
+    """A smile is often drawn with a small tick across its end, for the dimple. That is cheek, not mouth: lips laid along it kink."""
+    for _ in range(2):                                           # one end, then the other
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
+        t = np.arange(0, 2 * within, .01)
+        at = np.stack([np.interp(t, s / s[-1], line[:, k]) for k in (0, 1)], 1)
+        way = np.gradient(at, axis=0)
+        a = np.unwrap(np.arctan2(way[:, 1], way[:, 0]))
+        k = t < within
+        off = np.abs(a - np.median(a[(t > .4 * within) & k])) > np.radians(turn)
+        cut = np.flatnonzero(off & k & (t < .6 * within))
+        if len(cut):
+            line = line[s / s[-1] > t[cut[-1]] + .005]
+        line = line[::-1]
+    return line
 
 
 def tusks(im, line, unit):
