@@ -302,14 +302,17 @@ $receipt.unreal = [ordered]@{ mesh = $import.mesh; retargeted = $import.retarget
 Save-Receipt
 if ($Through -eq 'unreal') { Write-Host "GAME_REVIEW_DONE through unreal: $out"; return }
 
+function Test-LevelLoaded([string] $Log) {
+    return (Test-Path -LiteralPath $Log) -and [bool](Select-String -LiteralPath $Log -SimpleMatch 'Bringing World' -Quiet)
+}
+
 function Get-GameFailure([string] $What, [System.Diagnostics.Process] $Game, [bool] $Ended, [string] $Log) {
     # why there are no pictures: the engine crashed, or it ran and never finished
     if (-not $Ended) { return "no $What within $CloseupTimeoutSeconds s; see $Log" }
     $said = @(if (Test-Path -LiteralPath $Log) { Select-String -LiteralPath $Log -Pattern '(Assertion failed: .*|Fatal error.*|Unhandled Exception.*)' })
-    $loaded = (Test-Path -LiteralPath $Log) -and (Select-String -LiteralPath $Log -SimpleMatch 'Bringing World' -Quiet)
     $why = if ($said) { $said[0].Matches[0].Value.Trim() } else { "exit code $($Game.ExitCode), no reason in the log" }
-    if (-not $loaded) {
-        return "Unreal stopped while it was starting, before it loaded the character: $why. Run the same command once more into a new folder with -ReuseFrom $out; if it stops again, see $Log"
+    if (-not (Test-LevelLoaded $Log)) {
+        return "Unreal stopped while it was starting, before it loaded the character, so the character is not to blame: $why. If it keeps happening, let other heavy work finish and run again into a new folder with -ReuseFrom $out. See $Log."
     }
     return "Unreal stopped after the level had loaded, so look at the character first: $why. See $Log"
 }
@@ -324,6 +327,16 @@ function Start-Game([string] $Mode, [string] $Log) {
         "-ExecCmds=`"t.MaxFPS 60,py $(Join-Path $repoRoot 'scripts\ue5\game_review_play.py')`"")
 }
 
+function Wait-Game([System.Diagnostics.Process] $Game, [string] $Done) {      # true when the game ended on its own without the file
+    $waited = 0
+    while (-not (Test-Path -LiteralPath $Done) -and -not (Test-Path -LiteralPath $errorFile) -and -not $Game.HasExited -and $waited -lt $CloseupTimeoutSeconds) {
+        Start-Sleep -Seconds 2; $waited += 2
+    }
+    $ended = $Game.HasExited -and -not (Test-Path -LiteralPath $Done)
+    if (-not $Game.WaitForExit(30000)) { Stop-Process -Id $Game.Id }      # only the game this script started
+    return $ended
+}
+
 $env:RAC_GAME_REVIEW_POSES = $(if ($Poses) { '1' } else { '0' })
 $env:RAC_GAME_REVIEW_MOTION = $(if ($Motion) { '1' } else { '0' })
 $env:RAC_GAME_REVIEW_FACE = $(if ($Face) { '1' } else { '0' })
@@ -332,27 +345,29 @@ if ($FaceLive) { $Play = $true }
 if ($Baseline) { $Motion = $true; $env:RAC_GAME_REVIEW_MOTION = '1' }
 $env:RAC_GAME_REVIEW_BASELINE = '0'
 if ($Motion -and $CloseupTimeoutSeconds -lt 900) { $CloseupTimeoutSeconds = 900 }      # ~20 clips x 8 frames
-$game = Start-Game 'closeups' (Join-Path $out 'logs\07-closeups-engine.log')
 $done = Join-Path $paths.closeups 'done.json'
 $errorFile = Join-Path $paths.unreal 'runtime-error.json'
-$waited = 0
-while (-not (Test-Path -LiteralPath $done) -and -not (Test-Path -LiteralPath $errorFile) -and -not $game.HasExited -and $waited -lt $CloseupTimeoutSeconds) {
-    Start-Sleep -Seconds 2; $waited += 2
+$gameLog = Join-Path $out 'logs\07-closeups-engine.log'
+$game = Start-Game 'closeups' $gameLog
+$ended = Wait-Game $game $done
+if ($ended -and -not (Test-LevelLoaded $gameLog)) {
+    # Seen twice on 5.8, both times on a busy computer: Unreal stops in its own shader compiler (NumPendingJobs) before it opens
+    # the level, and the next quiet start is fine. The cause is not known. Once more, said out loud and kept in the receipt.
+    $why = Get-GameFailure 'closeups' $game $ended $gameLog
+    Write-Warning "$why Starting it once more."
+    $receipt.engine_restarted = $why
+    Save-Receipt
+    [System.IO.File]::Move($gameLog, (Join-Path $out 'logs\07-closeups-engine-stopped.log'))
+    $game = Start-Game 'closeups' $gameLog
+    $ended = Wait-Game $game $done
 }
-$ended = $game.HasExited
-if (-not $game.WaitForExit(30000)) { Stop-Process -Id $game.Id }      # only the game this script started
 if (Test-Path -LiteralPath $errorFile) { throw "the in-game script failed: see $errorFile" }
-if (-not (Test-Path -LiteralPath $done)) { throw (Get-GameFailure 'closeups' $game $ended (Join-Path $out 'logs\07-closeups-engine.log')) }
+if (-not (Test-Path -LiteralPath $done)) { throw (Get-GameFailure 'closeups' $game $ended $gameLog) }
 if ($Baseline) {      # the game's own hero through the same clips, for the side-by-side
     $env:RAC_GAME_REVIEW_BASELINE = '1'
     $base = Start-Game 'closeups' (Join-Path $out 'logs\07-baseline-engine.log')
     $baseDone = Join-Path $paths.closeups 'baseline\done.json'
-    $waited = 0
-    while (-not (Test-Path -LiteralPath $baseDone) -and -not (Test-Path -LiteralPath $errorFile) -and -not $base.HasExited -and $waited -lt $CloseupTimeoutSeconds) {
-        Start-Sleep -Seconds 2; $waited += 2
-    }
-    $ended = $base.HasExited
-    if (-not $base.WaitForExit(30000)) { Stop-Process -Id $base.Id }      # only the game this script started
+    $ended = Wait-Game $base $baseDone
     $env:RAC_GAME_REVIEW_BASELINE = '0'
     if (Test-Path -LiteralPath $errorFile) { throw "the baseline in-game script failed: see $errorFile" }
     if (-not (Test-Path -LiteralPath $baseDone)) { throw (Get-GameFailure 'baseline' $base $ended (Join-Path $out 'logs\07-baseline-engine.log')) }
