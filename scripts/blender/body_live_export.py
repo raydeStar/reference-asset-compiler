@@ -1,11 +1,15 @@
 """Export a rigged character (skeleton plus face shapes) as one light GLB for `rac body-live`.
 
-    blender -b character_game.blend --python body_live_export.py -- out.glb [texture_px]
+    blender -b character_game.blend --python body_live_export.py -- out.glb [texture_px] [shine]
+
+`shine` (0 to 1, default as in the file) is how much skin and hair reflect: the page's studio light is brighter than a game's,
+and 0.35 keeps a cartoon's face from looking like wax.
 
 The source file is only read. The mesh is split by material so that only the parts the face moves carry face shapes:
 a browser keeps every shape of a part in graphics memory, and a whole body with 70 of them is hundreds of megabytes.
 """
 import json
+import re
 import sys
 
 import bpy
@@ -13,6 +17,14 @@ import numpy as np
 
 args = sys.argv[sys.argv.index("--") + 1:]
 out, size = args[0], int(args[1]) if len(args) > 1 else 2048
+if len(args) > 2:
+    for m in bpy.data.materials:
+        if m.node_tree and re.search(r"skin|hair|face|brow", m.name, re.I) and not re.search(r"teeth|tongue", m.name, re.I):
+            for n in m.node_tree.nodes:
+                if n.type == "BSDF_PRINCIPLED":
+                    for link in list(n.inputs["Specular IOR Level"].links):
+                        m.node_tree.links.remove(link)
+                    n.inputs["Specular IOR Level"].default_value = .5 * float(args[2])
 
 armature = next(o for o in bpy.data.objects if o.type == "ARMATURE")
 armature.data.pose_position = "REST"

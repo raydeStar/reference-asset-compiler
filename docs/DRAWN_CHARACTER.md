@@ -183,6 +183,10 @@ How a common fault looks on the model, and where it comes from:
 | Blue or white glints on the back teeth in the game | Wet teeth mirror the sky, which should not reach in there | `teeth_look` in `game-review.json`: a talking face starts at roughness 0.7, specular 0.15 |
 | Teeth come out through a cheek | A wide mouth, and a cheek an expression draws in | `face` draws the back teeth in and says how far (`FACE back teeth drawn in to`). Under 80% the mouth in `face-marks.jpg` is likely too wide |
 | A tusk is missing, or an odd lump | Too few white points on the mouth line | It must be outlined in light blue in `face-marks.jpg`; draw it whiter or larger |
+| A crease from the nostril to the mouth corner | A person's smile line squeezed between a wide nose and a wide mouth | `face` lays such skin down on the scan and says how much (`points stood off the scan`). If one stays, compare it with the scan in `face-fit.jpg` |
+| Raised brows or a frown hardly show | Big eyes or a wide mouth, moved only as far as a person's | `face` makes them as large as the features and lists them (`moved more:`) |
+| A frown is still a grin | The mouth was drawn smiling, and a person's frown is too small to undo it | `face` measures the drawn grin (`drawn with a grin`) and bends the whole mouth out of it for a frown and puckered lips |
+| A coloured nose turns to cheek colour before its edge | The modelled nose is wider than the drawn one | `paint` carries the nose's colour round to where the ball meets the cheek; its nostrils stay as drawn |
 | Specks down the side of a cheek in a smile | The moving face pinched against the still skin beside it | Smiles die away towards that edge. Look at the smile in `face-fit.jpg` |
 | A brace or strap spreads out on top of the shoulders | Only the side picture sees there, almost edge on | `paint` keeps it as wide as the front and back pictures show it; both must have it in their coded pictures |
 | A thin lip on the floor round the soles | The scan took the drawn floor shadow for a surface | Taken in by `pieces`; the log says how wide it was |

@@ -246,6 +246,25 @@ def _smooth(a, b, x):
     return t * t * (3 - 2 * t)
 
 
+def turned(ball, rotation):
+    """An eyeball (points about its centre) looking somewhere else. A cartoon's is so large that it is narrowed at the side to fit
+    under the temple: that narrow place belongs to the head and stays there while the ball turns, or its round side comes through
+    the skin. A whole ball, or one with a cornea, just turns."""
+    from scipy.spatial import cKDTree
+
+    far = np.maximum(np.linalg.norm(ball, axis=1), 1e-9)
+    out = ball @ rotation.T
+    whole = np.median(far)
+    if (far < .95 * whole).mean() < .02:
+        return out
+    whole = np.percentile(far, 90)
+    gap, j = cKDTree(ball / far[:, None]).query(out / far[:, None], k=4)
+    w = 1 / np.maximum(gap, 1e-6)
+    room = (far[j] * w).sum(1) / w.sum(1)
+    room += whole * np.clip((room / whole - .97) / .02, 0, 1)
+    return out * np.minimum(room / far, 1)[:, None]
+
+
 def _rotation(axis, degrees):
     a = np.radians(degrees)
     c, s = np.cos(a), np.sin(a)
@@ -802,7 +821,6 @@ def build(character, shapes, settings, registration=None, placement=None, named=
     gaze = {}
     centres = {}
     across, updown = settings["gaze"]
-    stretch = np.diag(scale) @ np.eye(3)
     for side in ("l", "r"):
         sel = (pe[:, 0] > middle) == (left_positive == (side == "l"))
         joint = joints["left_eye" if side == "l" else "right_eye"]
@@ -810,9 +828,8 @@ def build(character, shapes, settings, registration=None, placement=None, named=
         centres[side] = c.round(5).tolist()
         for look, axis, deg in (("left", (0, 1, 0), across), ("right", (0, 1, 0), -across),
                                 ("up", (1, 0, 0), -updown), ("down", (1, 0, 0), updown)):
-            r = stretch @ _rotation(axis, deg) @ np.linalg.inv(stretch)
             t = np.zeros_like(pe)
-            t[sel] = (pe[sel] - c) @ r.T + c - pe[sel]
+            t[sel] = turned(((pe[sel] - c) / scale), _rotation(axis, deg)) * scale + c - pe[sel]
             gaze["eyes_look_%s_%s" % (look, side)] = t
     m = world[i_eyes][:3, :3]
     _set_targets(doc, buf, i_eyes, {n: v @ np.linalg.inv(m).T for n, v in gaze.items()})

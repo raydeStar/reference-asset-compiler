@@ -407,6 +407,8 @@ class Fit:
                 P = no_folds(P, ((outer & part) * .5 * loose)[:, None] * (go - (go * Pn).sum(1, keepdims=True) * Pn), Fs)
         for _ in range(3):                                 # what still lies folded between the lips and the pressed cheek
             P = self.untangle(P, M, outer & part & (loose < 1), tree, Sn)
+        clear = np.min([np.linalg.norm(P - C, axis=1) - r for C, r in self.eyes.values()], 0) > .018        # the lids are seen to below
+        P = self.lay_down(P, M, outer & part & clear, loose, tree, S, Sn)
         self.P = P
         P = self.out_of_eyes(P, skin & ~inner)
         if self.cartoon:
@@ -427,6 +429,8 @@ class Fit:
         D *= np.minimum(most * was / np.maximum(now, 1e-9), 1)[..., None]
         side = most / 1.15 * (np.abs(self.D[..., 0]) + .1 * was)               # nor sideways, where a jaw only drops
         D[:, skin, 0] = np.clip(D[..., 0], -side, side)[:, skin]
+        D = self.as_large_as_the_features(D, M, loose)
+        D = self.against_the_drawing(P, D)
         D = self.round_the_cheeks(P, self.pull_along(P, self.lips_meet(P, D, most / 1.15)))
         lid = skin & (np.min([np.linalg.norm(P - C, axis=1) - r for C, r in self.eyes.values()], 0) < .02)
         D = np.stack([self.out_of_eyes(P + d, lid) - P for d in D])
@@ -492,6 +496,32 @@ class Fit:
             for _ in range(6):
                 P = P + w[:, None] * (M @ P - P)
         return P
+
+    def lay_down(self, P, M, free, loose, tree, S, Sn, off=.0015, rounds=80):
+        """Skin still propped off the scan: a person's smile line, squeezed between a wide nose and a wide mouth, stands as a ridge
+        that cannot sink without folding. There it spreads evenly over the scan instead, with a few rings round it."""
+        def rise(P):
+            _, j = tree.query(P, k=8, workers=-1)                   # over a few points: beside a nostril one alone jumps between nose and cheek
+            n = Sn[j].mean(1)
+            return ((P[:, None] - S[j]) * Sn[j]).sum(2).mean(1), n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+        far = free & (loose > .1) & (np.abs(rise(P)[0]) > off)
+        if not far.any():
+            return P
+        w = far.astype(float)
+        for _ in range(4):
+            w = np.maximum(w, .75 * (M @ w > .05))
+        w *= free
+        Q = P
+        for _ in range(rounds):
+            Q = Q + w[:, None] * (M @ Q - Q)
+            h, n = rise(Q)
+            Q = Q - (w * np.clip(h, -.004, .004))[:, None] * n
+        by = np.clip((loose - .1) / .7, 0, 1)                       # and passes gently into the lips, which keep their own shape
+        by = by * by * (3 - 2 * by) * (w > 0)
+        for _ in range(4):
+            by = np.where(free, M @ by, by)
+        print('FACE', int(far.sum()), 'points stood off the scan, now', int((far & (np.abs(rise(Q)[0]) > off)).sum()))
+        return P + by[:, None] * (Q - P)
 
     def even_rings(self, P, skin, margin=np.radians(12), near=.016):
         """GNM's lids belong to a narrow slit; round an eye this big their skin lay in folds and shards along the edge.
@@ -664,6 +694,92 @@ class Fit:
         k = np.exp(-(g.min(0) / size) ** 2)[None, :, None]
         out = D.copy()
         out[:, q] = k * E + (1 - k) * D[:, q]
+        return out
+
+    def as_large_as_the_features(self, D, M, loose, most=2.5):
+        """A brow lifted as far as a person's is lost over an eye four times as big: brows move by the size of the eyes, a frown and
+        puffed cheeks by the width of the mouth. On a person's face this changes nothing."""
+        skin = self.inset('skin')
+        far = lambda X: np.percentile(np.linalg.norm(X[skin], axis=1), 99.8)  # noqa: E731
+        ball = self.G['eyes'][self.B[self.G['eyes'], 0] > 0]
+        eye = np.mean([r for _, r in self.eyes.values()]) / sphere(self.B[ball])[1]
+        ring = self.rows[lips_.MEET]
+        mouth = np.ptp(self.c.head_metres(self.marks['mouth'])[:, 0]) / np.ptp(self.B[ring, 0])
+        if max(eye, mouth) < 1.5:
+            return D
+        D, said = D.copy(), {}
+        for k, n in enumerate(self.names):
+            if n.startswith('cheek_puff'):                  # one soft bulge: bent round a wide mouth it came out in ridges
+                for _ in range(40):
+                    D[k] += (loose * skin)[:, None] * (M @ D[k] - D[k])
+            size = 2.2 * eye if n.startswith('inner_brow') else .8 * eye if 'brow_raiser' in n else mouth if n.startswith('lip_corner_depressor') else .6 * mouth if n.startswith('cheek_puff') else 0
+            by = np.clip(size * far(self.D[k]) / max(far(D[k]), 1e-6), 1, 1.7 * most if n.startswith('inner_brow') else most) if size else 1
+            by = 1.5 if n.startswith('brow_lowerer') and eye >= 1.5 else 1.4 if n.startswith('lip_corner_puller') and mouth >= 1.5 else by
+            if by > 1.05:
+                D[k], said[n] = D[k] * by, round(float(by), 1)
+        print('FACE eyes', round(float(eye), 1), 'and mouth', round(float(mouth), 1), "times a person's; moved more:", said or 'nothing')
+        return D
+
+    def against_the_drawing(self, P, D):
+        """A character drawn with a grin and a scowl has to get out of them: a person's frown, added to a grin, is still a grin. A frown takes
+        the corners of a wide mouth below its middle, puckered lips draw them in and level, and raised brows stop short of the hair.
+        Both lips slide as one over the face, so nothing tears at the corners."""
+        c, out = self.c, D.copy()
+        skin = self.inset('skin', 'mouth_sock')
+        line = c.head_metres(self.marks['mouth'])
+        line = line[np.argsort(line[:, 0])]
+        half, mid = np.ptp(line[:, 0]) / 2, (line[0, 0] + line[-1, 0]) / 2
+        person = np.ptp(self.B[self.rows[lips_.MEET], 0]) / 2
+        seg = cv2.imread(c.f('head/seg-front.png'), 0) == 1
+        brow = np.flatnonzero([('brow_raiser' in n) for n in self.names])
+        if np.mean([r for _, r in self.eyes.values()]) > 1.5 * sphere(self.B[self.G['eyes'][self.B[self.G['eyes'], 0] > 0]])[1]:
+            top = c.head_metres(np.array([[512., np.percentile(np.nonzero(seg)[0], .5)]]))[0, 1]
+            room = .8 * np.maximum(top - P[:, 2], 0) + 1e-6
+            for k in brow:                                      # up to the hair and not through it
+                up = np.maximum(out[k][:, 2], 0)
+                out[k] *= np.where(up > 1e-6, room * np.tanh(up / room) / np.maximum(up, 1e-9), 1)[:, None] ** (skin[:, None])
+        if half < 1.5 * person:
+            return out
+        x = np.linspace(line[0, 0], line[-1, 0], 200)
+        curve = np.c_[x, np.interp(x, line[:, 0], line[:, 1])]
+        grin = max((curve[0, 1] + curve[-1, 1]) / 2 - curve[90:110, 1].mean(), 0)
+        g, j = cKDTree(curve).query(P[:, [0, 2]])
+        below = P[:, 2] < curve[j, 1]
+        near = np.exp(-(np.maximum(g - .05 * half, 0) / np.where(below, .55, .32) / half) ** 2) * skin * (P[:, 1] < np.percentile(P[self.rims['mouth'], 1], 95) + .5 * half)
+        lids = np.min([(np.linalg.norm(P - C, axis=1) - r) / r for C, r in self.eyes.values()], 0)
+        k = np.clip((lids - .12) / .6, 0, 1)
+        near *= k * k * (3 - 2 * k)                             # the lower lids stay on the eyes
+        t = np.clip((x[j] - mid) / half, -1, 1)
+        ends = np.clip((np.abs(t) - .15) / .85, 0, 1)
+        ends = ends * ends * (3 - 2 * ends)
+        px = self.view.pixels(self.V).astype(int).clip(0, 1023)
+        front = self.V[self.V[:, 1] < self.Z[px[:, 1], px[:, 0]] + .004]
+        front = front[np.abs(front[:, 2] - curve[:, 1].mean()) < 1.2 * half]
+        tree = cKDTree(front[:, [0, 2]])
+
+        def depth(X):
+            d, i = tree.query(X, k=16, workers=-1)
+            w = 1 / (d + .003)
+            return (front[i, 1] * w).sum(1) / w.sum(1)
+        q = np.flatnonzero(near > .01)
+        was, said = depth(P[q][:, [0, 2]]), []
+        for k, n in enumerate(self.names):
+            side = 1 if n[-1] == 'l' or n.startswith('lip_funneler_l') else -1
+            mine = np.clip(.5 + side * t / .5, 0, 1)
+            if n.startswith('lip_corner_depressor'):
+                go = np.stack([-side * .10 * half * ends, -(1.15 * grin + .05 * half) * ends], 1) * mine[:, None]
+            elif n.startswith(('lip_pucker', 'lip_funneler')):
+                part = 1 if n.startswith('lip_pucker') else .35     # four of them make one funnel, two a pucker
+                go = np.stack([-.40 * (np.clip(P[:, 0], x[0], x[-1]) - mid), -.75 * grin * ends], 1) * mine[:, None] * part
+            else:
+                continue
+            go = (go * near[:, None])[q]
+            y = np.clip(depth(P[q][:, [0, 2]] + go) - was, -np.linalg.norm(go, axis=1), np.linalg.norm(go, axis=1))
+            if n.startswith('lip_corner_depressor'):
+                out[k][q] *= (1 - near[q] * ends[q])[:, None]       # GNM's own only stretches such a mouth
+            out[k][q] += np.c_[go[:, 0], y, go[:, 1]]
+            said.append(n)
+        print(f'FACE drawn with a grin {100 * grin:.1f} cm deep; a frown and a pucker take it out')
         return out
 
     def round_the_cheeks(self, P, D):

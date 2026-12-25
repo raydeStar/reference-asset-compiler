@@ -42,6 +42,13 @@ To make a light GLB from a rigged `.blend` (the source is only read):
 blender -b character_game.blend --python scripts/blender/body_live_export.py -- character-live.glb
 ```
 
+Two numbers may follow the file name: the largest texture in pixels (2048) and how much skin and hair reflect, 0 to 1. The page's
+studio light is bright, so a face that looks like wax there wants about `4096 0.35`.
+
+A head much larger than a person's, a cartoon's for instance, is measured, and every shot is framed to show all of it.
+Such a face also plays larger: frowns, brows, sneers and puffed cheeks, which hardly score on a webcam, count for more.
+If that is still too little, raise **Expressiveness**; if a resting face twitches, press **Calibrate** with a relaxed one.
+
 ### Finish the neck and the expressions
 
 A character that looks right standing still can show faults once somebody moves it. One command looks for them:
@@ -140,9 +147,11 @@ face included. Any program that reads glTF plays it. The character's file itself
 | Wrong arm moves | the **Mirror** button | switch it |
 | The neck stretches when the head looks down | the head bone alone carries the bend | `rac live-finish` |
 | Smiles turn muddy | full light on top of cheeks that are already painted with shading | `rac live-finish` keeps about a third of the light's change |
+| The white of an eye shows beside the eye in a sideways look | an eyeball narrowed to fit under the temple took its narrow side along | build the face rig again; since 2026-12-24 that side stays with the head |
+| The face shines like wax | the page's light is stronger than a game's | export again with less shine (see above) |
 | A finger or hand holds still | the hand is too small or blurred to read | come closer or add light; it follows the wrist until it is found |
 
-Apart from the last two, these are faults of the character, not the page, and show in any engine. Check raised arms from behind and
+Apart from muddy smiles, the wax shine and a still finger, these are faults of the character, not the page, and show in any engine. Check raised arms from behind and
 closed eyes before calling a character finished.
 
 ## Limits

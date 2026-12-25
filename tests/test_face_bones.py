@@ -25,6 +25,19 @@ def test_gaze_locates_pivot_from_two_turns():
         eye_fit(rest, left, rotate(rest, centre + [0, .02, 0], [1, 2], -11))
 
 
+def test_gaze_pivot_when_part_of_the_ball_stays_narrow():
+    centre = np.array([.034, -.02, 1.62])
+    d = np.random.default_rng(3).normal(size=(600, 3))
+    rest = centre + d / np.linalg.norm(d, axis=1, keepdims=True) * .049
+    left, up = rotate(rest, centre, [0, 1], 16), rotate(rest, centre, [1, 2], -12)
+    side = rest[:, 0] > centre[0] + .035
+    for moved in (left, up):
+        moved[side] = centre + (moved[side] - centre) * .85
+    found, report = eye_fit(rest, left, up)
+    assert found == pytest.approx(centre, abs=2e-4)
+    assert report["yaw"]["degrees"] == pytest.approx(16, abs=.3)
+
+
 def test_jaw_recovers_partial_influence_and_refuses_translation():
     centre = np.array([.01, .03, 1.55])
     rest = centre + np.random.default_rng(8).normal(size=(60, 3)) * .015 - [0, .05, .01]

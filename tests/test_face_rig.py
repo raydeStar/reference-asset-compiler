@@ -248,6 +248,21 @@ def test_eye_gaze_rotates_each_eye_about_its_joint(built):
     assert left[pos[:, 0] > .01, 0].mean() > 0  # the front of the left eye turns to +x
 
 
+def test_an_eye_narrowed_at_the_side_keeps_that_side_with_the_head():
+    d = np.random.default_rng(1).normal(size=(4000, 3))
+    ball = d / np.linalg.norm(d, axis=1, keepdims=True)
+    a = np.radians(16)
+    turn = np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]])
+    assert np.allclose(face_rig.turned(ball, turn), ball @ turn.T)                        # a whole ball just turns
+    side = np.clip((ball[:, 0] - .75) / .15, 0, 1)
+    narrow = ball * (1 - .15 * side)[:, None]
+    out = face_rig.turned(narrow, turn)
+    there = out[:, 0] / np.linalg.norm(out, axis=1) > .93
+    assert there.sum() > 50 and np.linalg.norm(out[there], axis=1).max() < .88
+    front = (ball[:, 2] > .5) & ((ball @ turn.T)[:, 0] < .6) & (ball[:, 0] < .6)              # what shows between the lids
+    assert np.allclose(out[front], (narrow @ turn.T)[front], atol=.012)
+
+
 def test_extras_drive_the_page(built):
     (doc, _), report, _ = built
     rig = doc["extras"]["rac_face_rig"]

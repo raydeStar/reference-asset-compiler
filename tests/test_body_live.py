@@ -142,6 +142,8 @@ def test_arms_reaching_at_the_camera_and_a_resting_face():
     assert max(result["placed"]) < min(result["guessed"]) / 2, result       # the tracker alone is about 19 degrees off
     assert result["gaze"] < .02 and result["rest"] < .2 and result["smile"] == 1, result
     assert result["wide"] == 1 and result["blink"] == 0, result                # wide eyes, but never through a blink
+    quiet, frown, scowl, jaw = result["loud"]                                # a cartoon plays faint readings large, but not at rest
+    assert quiet == 0 and frown > .6 and scowl == 1 and jaw == .5, result
 
 
 def test_a_turned_body_is_turned_as_far_as_yours():
