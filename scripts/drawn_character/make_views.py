@@ -19,6 +19,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+import numpy as np
 from PIL import Image
 
 HERE = Path(__file__).resolve().parent
@@ -26,6 +27,35 @@ PORT = int(os.environ.get('RAC_VIEWS_PORT', 8199))
 BASE = f'http://127.0.0.1:{PORT}'
 MODELS = {'unet': 'qwen_image_edit_2511_fp8_e4m3fn.safetensors', 'clip': 'qwen_2.5_vl_7b_fp8_scaled.safetensors',
           'vae': 'qwen_image_vae.safetensors'}
+
+
+FLAT = ('red', 'green', 'blue', 'yellow', 'magenta', 'cyan')      # one flat colour for each thing worn, in the file's order
+
+
+def material_maps(spec, work):
+    """The same pictures again as flat colour codes, so each cloth, leather and metal can be given its own surface."""
+    worn = list(spec.get('materials') or {})
+    if len(worn) > len(FLAT):
+        raise SystemExit(f'materials: name at most {len(FLAT)} things worn, the largest first')
+    if not worn:
+        return {}
+    say = '. '.join(f'Paint {k} completely flat pure {FLAT[i]}' for i, k in enumerate(worn))
+    text = (f'Turn this picture into a flat colour-coded map with hard edges. {say}. Paint all skin and hair flat pure white. '
+            'No shading, no texture, no outlines, no gradients, only solid flat colours. The background is flat black. '
+            'Keep every outline, the pose, the size and the position exactly the same.')
+    return {f'map-{v}': (v, (1024, 1536), text) for v in ('front', 'left', 'right', 'back') if v != 'right' or spec['describe'].get('right')}
+
+
+def head_maps(spec):
+    """Skin, hair and clothes of the head pictures as flat colours, for a head whose colours do not tell them apart: a
+    creature's pink ears, a bald head, hair the colour of skin. Drawn when the character file has `face_points`."""
+    if not spec.get('face_points'):
+        return {}
+    text = ('Turn this picture into a flat colour-coded map with hard edges. Paint all bare skin, with the whole face, the eyes, the nose, the mouth, '
+            'the eyebrows, both ears inside and outside, and the neck, completely flat pure red. Paint all hair on the head completely flat pure blue. '
+            'Paint all clothes completely flat pure green. No shading, no texture, no outlines, no gradients, only solid flat colours. '
+            'The background is flat black. Keep every outline, the pose, the size and the position exactly the same.')
+    return {f'map-head-{v}': (f'head-{v}', (1024, 1024), text) for v in ('front', 'left', 'back')}
 
 
 def prompts(spec):
@@ -49,6 +79,25 @@ def prompts(spec):
     if d.get('right'):   # only when the two sides differ: a bow, a satchel, a patch
         out['right'] = ('front', (1024, 1536), side.format(w=who, s='right', t=d['right'], k=same))
     return out
+
+
+def cut_heads(spec, work):
+    """The head pictures of every side the artist drew (`drawn`) come from that drawing: a picture model given the chance
+    changes the expression and the hair. The head stands in the middle, at the front close-up's scale and height."""
+    x0, y0, side = json.loads((work / 'points.json').read_text())['head_box']
+    for v in spec.get('drawn', []):
+        out = work / 'ref' / f'head-{v}.png'
+        if out.exists():
+            continue
+        small, sharp = Image.open(work / 'ref' / f'{v}.png').convert('RGB'), work / 'scratch' / f'{v}4.png'
+        big = Image.open(sharp).convert('RGB') if sharp.exists() else small
+        k = big.width / small.width
+        if v != 'front':
+            a = np.asarray(small).astype(float)[y0:y0 + round(.62 * side)]
+            cols = np.flatnonzero((np.linalg.norm(a - a[:4].reshape(-1, 3).mean(0), axis=2) > 25).sum(0) > 4)
+            x0 = round((cols[0] + cols[-1] - side) / 2)
+        big.crop([round(q * k) for q in (x0, y0, x0 + side, y0 + side)]).resize((1024, 1024), Image.LANCZOS).save(out)
+        print(out.name, 'cut from the drawing')
 
 
 def node(kind, **inputs):
@@ -98,7 +147,9 @@ def main():
     a = p.parse_args()
     path = Path(a.character).resolve()
     spec, work = json.loads(path.read_text(encoding='utf-8')), path.parent
-    todo = {k: v for k, v in prompts(spec).items() if (k in a.only if a.only else not (work / 'ref' / f'{k}.png').exists())}
+    if spec.get('drawn') and (work / 'points.json').exists():
+        cut_heads(spec, work)
+    todo = {k: v for k, v in {**prompts(spec), **material_maps(spec, work), **head_maps(spec)}.items() if (k in a.only if a.only else not (work / 'ref' / f'{k}.png').exists())}
     if a.fix:
         name, change = a.fix
         src = work / 'ref' / f'{name}.png'

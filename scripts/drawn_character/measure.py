@@ -56,6 +56,80 @@ def tips(mask, wrist, knuckles):
     return c[i] - ax * 0, along[i], ax
 
 
+def spread(mask, wrist, elbow):
+    """A whole hand read from its outline alone, for hands no detector was taught (a goblin's, a glove's): 21 points or None.
+
+    From the middle of the palm the outline goes out to five tips and back in to the webs between them. The thumb is the end
+    one that leaves the hand nearest the wrist."""
+    ax = (wrist - elbow) / np.linalg.norm(wrist - elbow)
+    n = np.linalg.norm(wrist - elbow)
+    yy, xx = np.mgrid[:mask.shape[0], :mask.shape[1]]
+    al = (xx - wrist[0]) * ax[0] + (yy - wrist[1]) * ax[1]
+    off = np.abs((xx - wrist[0]) * -ax[1] + (yy - wrist[1]) * ax[0])
+    m = (mask & (al > -.1 * n) & (al < 1.9 * n) & (off < 1.1 * n)).astype(np.uint8)
+    cc = cv2.connectedComponents(m)[1]
+    at = cc[int(wrist[1]), int(wrist[0])]
+    if not at:
+        return None
+    m = (cc == at).astype(np.uint8)
+    k = 4
+    x0, y0, w, h = cv2.boundingRect(m)
+    big = (cv2.GaussianBlur(cv2.resize(m[y0:y0 + h, x0:x0 + w] * 255, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC), (0, 0), 3) > 127).astype(np.uint8)
+    big = cv2.copyMakeBorder(big, 4, 4, 4, 4, cv2.BORDER_CONSTANT)
+    d = cv2.distanceTransform(big, cv2.DIST_L2, 5)
+    _, thick, _, palm = cv2.minMaxLoc(d)
+    c = max(cv2.findContours(big, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], key=len)[:, 0].astype(float)
+    c = np.stack([gaussian_filter1d(c[:, i], 8, mode='wrap') for i in (0, 1)], 1)
+    palm = np.array(palm, float)
+    rad = np.linalg.norm(c - palm, axis=1)
+    start = int(((c - palm) @ ax).argmin())                       # begin at the wrist
+    c, rad = np.roll(c, -start, 0), np.roll(rad, -start)
+    i, info = find_peaks(rad, prominence=.18 * thick)
+    ok = (c[i] - palm) @ ax > -.6 * thick                         # the cut-off forearm's corners are not fingers
+    i, prom = i[ok], info['prominences'][ok]
+    if len(i) < 5:
+        return None
+    i = np.sort(i[np.argsort(-prom)[:5]])
+    if (c[i[0]] - palm) @ ax > (c[i[4]] - palm) @ ax:             # thumb first
+        c, rad, i = c[::-1], rad[::-1], np.sort(len(c) - 1 - i)
+    web = [i[q] + rad[i[q]:i[q + 1]].argmin() for q in range(4)]
+    tip, web = c[i], c[web]
+    wide = np.linalg.norm(web[3] - web[1]) / 2                    # one finger
+    side = (web[3] - web[1]) / np.linalg.norm(web[3] - web[1])
+    base = [web[0] * .5 + palm * .5, web[1] - side * wide / 2, (web[1] + web[2]) / 2, (web[2] + web[3]) / 2, web[3] + side * wide / 2]
+    out = np.zeros((21, 2))
+    out[0] = (np.asarray(wrist) - [x0, y0]) * k + 4
+    for f in range(5):
+        v = tip[f] - base[f]
+        root = base[f] - v * (.42 if f else .35)                  # a knuckle lies inside the palm, below the web
+        end = tip[f] - v / np.linalg.norm(v) * 6
+        for q, t in enumerate((0., *((.36, .68) if f else (.40, .70)), 1.)):
+            out[1 + 4 * f + q] = root + (end - root) * t
+    n = int(np.linalg.norm(c - web[0], axis=1).argmin()) - i[0]   # the thumb: along itself, then towards the wrist
+    mid = (web[0] + c[max(i[0] - n, 0)]) / 2
+    end = out[4].copy()
+    out[2] = mid + (mid - end) * .12
+    out[1] = out[2] * .5 + out[0] * .5
+    out[3] = out[2] * .45 + end * .55
+    return (out - 4) / k + [x0, y0]
+
+
+def stated(face, says):
+    """The 68 face points moved so that eyes, mouth and chin lie where the character file says: `face_points`."""
+    e = [np.array(says[k], float) for k in ('r_eye', 'l_eye')]   # his right eye is on the picture's left
+    mouth, chin = (np.array(says[k], float) for k in ('mouth', 'chin'))
+    if e[0][0] > e[1][0]:
+        e = e[::-1]
+    was = [face[36:42].mean(0), face[42:48].mean(0), face[48:60].mean(0), face[8]]
+    x = np.interp(face[:, 0], [was[0][0], was[1][0]], [e[0][0], e[1][0]])
+    k = (e[1][0] - e[0][0]) / max(was[1][0] - was[0][0], 1)
+    x = np.where(face[:, 0] < was[0][0], e[0][0] + (face[:, 0] - was[0][0]) * k, np.where(face[:, 0] > was[1][0], e[1][0] + (face[:, 0] - was[1][0]) * k, x))
+    rows, to = [was[0][1], was[2][1], was[3][1]], [(e[0][1] + e[1][1]) / 2, mouth[1], chin[1]]
+    up = (to[1] - to[0]) / max(rows[1] - rows[0], 1)
+    y = np.where(face[:, 1] < rows[0], to[0] + (face[:, 1] - rows[0]) * up, np.interp(face[:, 1], rows, to))
+    return np.stack([x, y], 1)
+
+
 def hand(model, im, mask, wrist, elbow, cols):
     a = wrist - elbow
     length = np.linalg.norm(a)
@@ -76,8 +150,15 @@ def hand(model, im, mask, wrist, elbow, cols):
     for q in (1, 2):
         if np.linalg.norm(kn[q] - line[q]) > .28 * np.linalg.norm(kn[3] - kn[0]):
             kn[q] = line[q]
-    ends, _, ax = tips(mask, h[0], kn)
+    ends, straight = np.zeros((0, 2)), np.linalg.norm(kn[3] - kn[0]) > .12 * length and (h[9] - wrist) @ a > .1 * length
+    if straight:                                                  # otherwise the detector saw no hand at all
+        ends, _, _ = tips(mask, h[0], kn)
     ok = len(ends) == 4
+    if not ok:
+        s = spread(mask, wrist, elbow)
+        if s is not None:
+            print('hand read from its outline alone')
+            return s, True
     if ok:
         for f in range(4):
             e = ends[f] - (ends[f] - kn[f]) / np.linalg.norm(ends[f] - kn[f]) * 1.5
@@ -130,9 +211,17 @@ def main():
     body = dict(zip(dw.NAMES, pts[:23]))
     face = pts[23:91]
     S = (box[3] + 1 - box[1]) / spec['height_m']
+    check = []
+    if spec.get('face_points'):
+        face = stated(face, spec['face_points'])
+    else:
+        t = (face[36:48, 1].mean() - box[1]) / max(face[8, 1] - box[1], 1)
+        if not .33 < t < .66:
+            check.append('FACE: the eyes were found %.0f%% of the way from the top of the head to the chin, where nobody has them. Give the drawing\'s '
+                         'pixels in the character file: "face_points": {"l_eye": [x, y], "r_eye": [x, y], "mouth": [x, y], "chin": [x, y]}' % (100 * t))
     out = {'schema': 'reference-asset-compiler.drawn-character-points.v1', 'size': list(im.size), 'px_per_m': S,
            'centre_x': (box[0] + box[2]) / 2, 'floor_y': box[3] + 1, 'box': box,
-           'body': {k: v.tolist() for k, v in body.items()}, 'face': face.tolist(), 'hands': {}, 'check': []}
+           'body': {k: v.tolist() for k, v in body.items()}, 'face': face.tolist(), 'hands': {}, 'check': check}
     for s, w, e, c in (('l', 'l_wrist', 'l_elbow', 91), ('r', 'r_wrist', 'r_elbow', 112)):
         h, ok = hand(model, im, mask, body[w], body[e], c)
         for i, q in (spec.get('hands') or {}).get(s, {}).items():
@@ -153,8 +242,10 @@ def main():
         h = np.array(out['hands'][s])
         c = h.mean(0)
         r = 95
-        v = cv2.resize(px[int(c[1] - r):int(c[1] + r), int(c[0] - r):int(c[0] + r), ::-1], (760, 760), interpolation=cv2.INTER_CUBIC)
-        q = ((h - c.astype(int) + r) * 4).astype(int)
+        r = max(95, int(np.abs(h - c).max() * 1.25))
+        v = cv2.copyMakeBorder(px[..., ::-1], r, r, r, r, cv2.BORDER_REPLICATE)[int(c[1]):int(c[1]) + 2 * r, int(c[0]):int(c[0]) + 2 * r]
+        v = cv2.resize(v, (760, 760), interpolation=cv2.INTER_CUBIC)
+        q = ((h - c.astype(int) + r) * 380 / r).astype(int)
         for f in range(5):
             cv2.polylines(v, [q[[0, *range(1 + 4 * f, 5 + 4 * f)]].reshape(-1, 1, 2)], False, (255, 90, 0), 2)
         for i, t in enumerate(q):
@@ -163,6 +254,8 @@ def main():
     b = px[..., ::-1].copy()
     for v in body.values():
         cv2.circle(b, tuple(int(z) for z in v), 7, (0, 220, 0), -1)
+    for v in face:
+        cv2.circle(b, tuple(int(z) for z in v), 3, (255, 0, 255), -1)
     cv2.rectangle(b, (x0, y0), (x0 + side, y0 + side), (0, 0, 255), 3)
     sheet.append(cv2.resize(b, (507, 760)))
     cv2.imwrite(str(work / 'scratch/points.jpg'), np.hstack(sheet))

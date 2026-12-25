@@ -158,12 +158,20 @@ def outside(points, normals, dense, height):
 
 
 def facing_forward(points, height):
-    """False when the character looks down -Z: the feet reach further that way from the ankles."""
+    """False when the character looks down -Z: the feet reach further that way from the lower legs.
+
+    The leg's middle is read where it is slimmest front to back, between ankle and knee. A big boot is as deep at the
+    ankle as at the sole, and its toe cap pulled the middle forward until a goblin seemed to stand back to front."""
     low = points[points[:, 1] < .035 * height]
-    ankle = points[(points[:, 1] > .06 * height) & (points[:, 1] < .09 * height)]
-    if len(low) < 20 or len(ankle) < 20:
+    slim, middle = np.inf, None
+    for share in np.arange(.06, .25, .02):
+        ring = points[(points[:, 1] > share * height) & (points[:, 1] < (share + .03) * height), 2]
+        if len(ring) >= 20:
+            near, far = np.percentile(ring, (2, 98))
+            if far - near < slim:
+                slim, middle = far - near, (near + far) / 2
+    if len(low) < 20 or middle is None:
         return True
-    middle = np.median(ankle[:, 2])
     return np.percentile(low[:, 2], 98) - middle >= middle - np.percentile(low[:, 2], 2)
 
 

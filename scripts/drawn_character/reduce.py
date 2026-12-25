@@ -6,16 +6,25 @@ Writes body/low.npz, body/low-parts.json, body/build.blend and tex/*_N.png. CPU 
 """
 import json
 import math
+import os
 import sys
 
 import bpy
 import numpy as np
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from sewing import loops, strip  # noqa: E402
+
 W = sys.argv[sys.argv.index('--') + 1]
-GROUPS = {'Skin': {'face': 9000, 'chest': 250, 'arm_l': 900, 'arm_r': 900, 'hand_l': 0, 'hand_r': 0},     # 0 keeps the template's
-          'Hair': {'hair': 17000}, 'Outfit': {'outfit': 20000, 'collar': 3600}}
+GROUPS = {'Skin': {'face': 14000, 'arm_l': 900, 'arm_r': 900, 'hand_l': 0, 'hand_r': 0},     # 0 keeps the template's
+          'Hair': {'hair': 17000}, 'Outfit': {'outfit': 26000}}
 SIZE = 4096
 z = np.load(W + '/body/pieces.npz')
+if 'hand_l_T' not in z:                              # the scan's own hands are part of the arms
+    GROUPS['Skin'].update(arm_l=6000, arm_r=6000)
+TALKS = 'talk_V' in z                                # face.py put a face in that can move
+if TALKS:
+    GROUPS['Skin'].update({k[:-2]: 0 for k in z.files if k.startswith('tusk') and k.endswith('_T')})
 bpy.ops.wm.read_factory_settings(use_empty=True)
 C, S = bpy.context, bpy.context.scene
 res, names = {}, {}
@@ -41,19 +50,134 @@ def mode(m):
     bpy.ops.object.mode_set(mode=m)
 
 
+def arrays(o):
+    m = o.data
+    m.calc_loop_triangles()
+    t = np.empty(len(m.loop_triangles) * 3, int)
+    m.loop_triangles.foreach_get('vertices', t)
+    return np.array([q.co for q in m.vertices]), t.reshape(-1, 3)
+
+
+def talking(target):
+    """The scan's face without its middle, reduced, and the face that can move sewn into the hole as it is."""
+    o = make('rest', '_lo')
+    only(o)
+    d = o.modifiers.new('d', 'DECIMATE')
+    d.ratio, d.use_collapse_triangulate = min(1, target / len(o.data.polygons)), True
+    bpy.ops.object.modifier_apply(modifier='d')
+    V, T = arrays(o)
+    bpy.data.objects.remove(o)
+    B, BT, ring = z['talk_V'].astype(float), z['talk_T'].astype(int), z['talk_border']
+    mid = B[ring].mean(0)
+
+    def gap(q):
+        return np.median([np.linalg.norm(B[ring] - p, axis=1).min() for p in V[q]])
+    holes = [q for q in loops(T) if len(q) > 20]
+    hole = min(holes, key=gap)
+    print('FACE hole', len(hole), 'points,', round(gap(hole) * 1000, 1), 'mm from the new border of', len(ring), '; others', [len(q) for q in holes if q is not hole])
+    ring = next(q for q in loops(BT) if set(q) == set(ring.tolist()) or len(np.intersect1d(q, ring)) > .9 * len(ring))
+    P, ring = np.concatenate([V, B]), ring + len(V)
+    # each open edge runs with its own face, so round one gap the two chains run opposite ways
+    S = strip(P, hole[::-1], ring)
+    f = np.cross(P[S[:, 1]] - P[S[:, 0]], P[S[:, 2]] - P[S[:, 0]])
+    out = P[S].mean(1) - mid
+    if (f * (out * [.2, 1, .2] + [0, -.02, 0])).sum() < 0:
+        S = S[:, ::-1]
+    T, n = np.concatenate([T, BT + len(V), S]), len(V)
+    if 'balls' in z:
+        lining = np.r_[np.zeros(n, bool), z['talk_lining']]
+        P = clear_of_balls(P, T[~lining[T].any(1)], z['balls'], np.load(W + '/face/parts.npz')['Eyes_V'].astype(float))
+    m = bpy.data.meshes.new('face_lo')
+    m.from_pydata(P.tolist(), [], T.tolist())
+    m.validate()
+    m.shade_smooth()
+    o = bpy.data.objects.new('face_lo', m)
+    C.scene.collection.objects.link(o)
+    print('FACE sewn with', len(S), 'faces, widest', round(np.linalg.norm(P[S] - np.roll(P[S], 1, 1), axis=2).max() * 1000, 1), 'mm;', len([q for q in loops(T) if len(q) > 8]), 'open edges left')
+    return o
+
+
+def clear_of_balls(P, T, balls, ball, clear=.0012, rounds=25):
+    """Points clear of a round eyeball are not enough: a wide face between them cuts through it. So look at points all over each face."""
+    k = np.array([(a, b, 6 - a - b) for a in range(7) for b in range(7 - a)]) / 6
+    P = P.copy()
+    for *C, r in balls:
+        C = np.array(C)
+        mine = ball[np.linalg.norm(ball - C, axis=1) < 1.05 * r] - C
+        size = np.linalg.norm(mine, axis=1)
+        way = mine / size[:, None]
+        t = T[(np.linalg.norm(P[T].mean(1) - C, axis=1) < 1.6 * r) & (P[T].mean(1)[:, 1] < C[1] + .4 * r)]
+        for i in range(rounds):
+            X = np.einsum('kj,tjd->tkd', k, P[t]) - C
+            far = np.linalg.norm(X, axis=2)
+            u = (X / far[..., None]).reshape(-1, 3)
+            near = np.concatenate([size[(q @ way.T).argmax(1)] for q in np.array_split(u, len(u) // 4000 + 1)]).reshape(far.shape)
+            short = near + clear - far
+            short[(short < 0) | (far < .6 * r)] = 0
+            if short.max() < 1e-4:
+                break
+            push = np.zeros(len(P))
+            np.maximum.at(push, t, (short[..., None] * np.minimum(k * 1.5, 1)).max(1))
+            q = np.flatnonzero(push)
+            u = P[q] - C
+            P[q] += u / np.linalg.norm(u, axis=1, keepdims=True) * push[q, None]
+        print('FACE skin cleared of an eyeball in', i + 1, 'rounds, still under it by mm', round(short.max() * 1000, 2))
+    return P
+
+
+def lowered(k, target):
+    if k == 'face' and TALKS:
+        return talking(9000)
+    o = make(k, '_lo')
+    if target:
+        only(o)
+        d = o.modifiers.new('d', 'DECIMATE')
+        d.ratio, d.use_collapse_triangulate = min(1, target / len(o.data.polygons)), True
+        bpy.ops.object.modifier_apply(modifier='d')
+    return o
+
+
+def rim(o):
+    """The open edges of a piece, as short segments, and the vertices on them."""
+    e = np.empty(len(o.data.edges) * 2, int)
+    o.data.edges.foreach_get('vertices', e)
+    t = np.concatenate([[(p.vertices[i], p.vertices[(i + 1) % len(p.vertices)]) for i in range(len(p.vertices))] for p in o.data.polygons])
+    k, n = np.unique(np.sort(t, 1), axis=0, return_counts=True)
+    v = np.empty(len(o.data.vertices) * 3)
+    o.data.vertices.foreach_get('co', v)
+    return v.reshape(-1, 3), k[n == 1]
+
+
+def close_gaps(mine, others):
+    """Reduced apart, two pieces no longer share their border exactly: put this one's border back onto the others'."""
+    V, e = rim(mine)
+    seg = np.concatenate([w[k] for w, k in map(rim, others) if len(k)])
+    a, d = seg[:, 0], seg[:, 1] - seg[:, 0]
+    moved = []
+    for i in np.unique(e):
+        t = np.clip(((V[i] - a) * d).sum(1) / np.maximum((d * d).sum(1), 1e-12), 0, 1)
+        p = a + t[:, None] * d
+        n = np.linalg.norm(p - V[i], axis=1)
+        j = n.argmin()
+        if n[j] < .006:
+            mine.data.vertices[int(i)].co = p[j]
+            moved.append(n[j])
+    print('GAPS', mine.name, len(moved), 'border points, at most mm', round(max(moved, default=0) * 1000, 2))
+
+
+LOW = {k: lowered(k, t) for g in GROUPS.values() for k, t in g.items() if k + '_T' in z and len(z[k + '_T'])}
+close_gaps(LOW['hair'], [LOW['outfit']])
+close_gaps(LOW['face'], [LOW['outfit'], LOW['hair']])
+for s in ('arm_l', 'arm_r'):
+    close_gaps(LOW[s], [LOW['outfit']])
+
 for M, parts in GROUPS.items():
     parts = {k: t for k, t in parts.items() if k + '_T' in z and len(z[k + '_T'])}
     names[M] = list(parts)
     low, high = [], []
     for i, (k, t) in enumerate(parts.items()):
         high.append(make(k, '_hi'))
-        o = make(k, '_lo')
-        n = len(o.data.polygons)
-        if t:
-            only(o)
-            d = o.modifiers.new('d', 'DECIMATE')
-            d.ratio, d.use_collapse_triangulate = min(1, t / n), True
-            bpy.ops.object.modifier_apply(modifier='d')
+        o = LOW[k]
         o.data.attributes.new('part', 'INT', 'FACE').data.foreach_set('value', [i] * len(o.data.polygons))
         low.append(o)
     for g in (low, high):

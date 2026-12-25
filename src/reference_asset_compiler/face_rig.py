@@ -63,6 +63,8 @@ def add_cli(commands) -> None:
     rig.add_argument("--teeth-scale", type=float, default=.94, help="Teeth width and depth")
     rig.add_argument("--keep-mouth-materials", action="store_true")
     rig.add_argument("--no-lid-paint", action="store_true")
+    rig.add_argument("--sewn", action="store_true",
+                     help="GNM's face is sewn into another skin: match only its own points and let close neighbours move alike")
     rig.add_argument("--mouth-paint", type=int, nargs=3, default=(86, 30, 26), metavar=("R", "G", "B"))
     rig.add_argument("--no-mouth-paint", action="store_true")
     rig.add_argument("--rest-label", default="Sculpted expression at rest")
@@ -321,7 +323,7 @@ def assign_roles(doc, buf, world, placed, groups, named):
     return roles
 
 
-def match_skin(reg_points, char_points, triangles, placed, groups):
+def match_skin(reg_points, char_points, triangles, placed, groups, reach=.025):
     """GNM vertex for each character skin vertex, or -1: exact first, then grown above the neck."""
     from scipy.spatial import cKDTree
 
@@ -355,7 +357,7 @@ def match_skin(reg_points, char_points, triangles, placed, groups):
             for g in known[1:]:
                 candidates &= set(gind[gptr[g]:gptr[g + 1]])
             candidates = [g for g in candidates if allowed[g] and not used[g]
-                          and np.linalg.norm(placed[g] - char_points[first[u]]) < .025]
+                          and np.linalg.norm(placed[g] - char_points[first[u]]) < reach]
             if len(candidates) == 1:
                 gw[u] = candidates[0]
                 used[candidates[0]] = True
@@ -370,8 +372,12 @@ def match_skin(reg_points, char_points, triangles, placed, groups):
                                  growth_floor_m=round(floor, 4))
 
 
-def fill(gw, weld, char_points, triangles, deltas, pin_height):
-    """Matched welded vertices carry GNM deltas; the rest relax smoothly to zero below the pin."""
+def fill(gw, weld, char_points, triangles, deltas, pin_height, sewn=False):
+    """Matched welded vertices carry GNM deltas; the rest relax smoothly to zero below the pin.
+
+    `sewn`: GNM's face sits in another skin, whose points lie anyhow along the seam. There close
+    neighbours must move alike, or the seam folds: the shorter an edge, the tighter it holds, and
+    the movement dies away within a few centimetres."""
     count = weld.max() + 1
     points = np.zeros((count, 3))
     points[weld] = char_points
@@ -383,10 +389,28 @@ def fill(gw, weld, char_points, triangles, deltas, pin_height):
     names = list(deltas)
     x = np.zeros((count, 3 * len(names)), np.float32)
     x[known] = np.concatenate([deltas[n][gw[known]] for n in names], 1)
-    for _ in range(400):
+    if sewn:
+        x[free] = _held_by_length(adj, points, x, free)
+    for _ in range(0 if sewn else 400):
         x[free] = (adj @ x)[free] / degree[free, None]
     out = {n: x[:, 3 * k:3 * k + 3].astype(float) for k, n in enumerate(names)}
     return out, dict(gnm=int(known.sum()), filled=int(free.sum()), pinned=int(pin.sum()))
+
+
+def _held_by_length(adj, points, x, free, reach=.04):
+    from scipy.sparse import coo_matrix, diags
+    from scipy.sparse.linalg import splu
+
+    e = adj.tocoo()
+    length = np.maximum(np.linalg.norm(points[e.row] - points[e.col], axis=1), 2e-4)
+    held = coo_matrix((1 / length, (e.row, e.col)), adj.shape).tocsr()
+    weight = np.asarray(held.sum(1)).ravel()
+    around = np.asarray(adj.sum(1)).ravel() / np.maximum(weight, 1e-9)       # a typical edge at each point
+    still = weight * (around / reach) ** 2 + 1e-9
+    system = (diags(weight + still) - held)[free][:, free]
+    known = x.copy()
+    known[free] = 0
+    return splu(system.tocsc()).solve((held @ known)[free].astype(float)).astype(np.float32)
 
 
 # ---------------------------------------------------------------- paint
@@ -453,7 +477,14 @@ def repaint(atlas, uv, triangles, points, deltas, weld, bag, lid, mouth_rgb):
         share = bag[triangles].mean(1)
         depth = points[:, 2].max() - points[triangles, 2].mean(1)
         a = np.zeros(face.shape, np.float32)
-        a[yy, xx] = np.clip(share[f] * 1.5 - .25, 0, 1)
+        q = uv[triangles[f]] * size - .5                     # along the lips' edge, not triangle by triangle: that leaves teeth
+        v, w, p = q[:, 1] - q[:, 0], q[:, 2] - q[:, 0], np.c_[xx, yy] - q[:, 0]
+        det = v[:, 0] * w[:, 1] - v[:, 1] * w[:, 0]
+        det = np.where(abs(det) > 1e-10, det, 1.0)
+        s = (p[:, 0] * w[:, 1] - p[:, 1] * w[:, 0]) / det
+        t = (v[:, 0] * p[:, 1] - v[:, 1] * p[:, 0]) / det
+        inside = bag[triangles[f]].astype(float)
+        a[yy, xx] = np.clip(((1 - s - t) * inside[:, 0] + s * inside[:, 1] + t * inside[:, 2]) * 3 - 1, 0, 1)
         a = gaussian_filter(a, 1.5) * (face >= 0)
         dz = np.zeros(face.shape, np.float32)
         dz[yy, xx] = depth[f]
@@ -467,6 +498,8 @@ def repaint(atlas, uv, triangles, points, deltas, weld, bag, lid, mouth_rgb):
 # ---------------------------------------------------------------- the teeth check
 
 def _first_hits(origins, direction, tri, max_t=.03):
+    """The first triangle each ray meets within max_t, or -1. All rays run one way, so neighbours are
+    asked together and only of the triangles that lie across their path."""
     v0 = tri[:, 0]
     e1, e2 = tri[:, 1] - v0, tri[:, 2] - v0
     p = np.cross(direction, e2)
@@ -474,15 +507,28 @@ def _first_hits(origins, direction, tri, max_t=.03):
     ok = np.abs(det) > 1e-14
     inv = np.where(ok, 1 / np.where(ok, det, 1), 0)
     best = np.full(len(origins), -1)
-    for s in range(0, len(origins), 128):
-        tv = origins[s:s + 128, None, :] - v0[None]
-        u = (tv * p[None]).sum(2) * inv
-        qv = np.cross(tv, e1[None])
-        v = (qv * direction).sum(2) * inv
-        t = (qv * e2[None]).sum(2) * inv
-        t = np.where(ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 1e-7) & (t < max_t), t, np.inf)
+    side = np.cross(direction, [0, 1., 0] if abs(direction[1]) < .9 else [1., 0, 0])
+    side /= np.linalg.norm(side)
+    frame = np.stack([side, np.cross(direction, side), direction], 1)
+    at, corners = origins @ frame, tri @ frame
+    low, high, slack = corners.min(1), corners.max(1), 1e-6
+    cell = np.floor((at[:, :2] - at[:, :2].min(0)) / .004).astype(int)
+    order = np.lexsort((cell[:, 0], cell[:, 1]))
+    for s in range(0, len(order), 32):
+        o = order[s:s + 32]
+        a, b = at[o].min(0) - slack, at[o].max(0) + slack
+        b[2] += max_t * np.linalg.norm(direction)
+        near = np.flatnonzero(ok & (low <= b).all(1) & (high >= a).all(1))
+        if not len(near):
+            continue
+        tv = origins[o, None, :] - v0[None, near]
+        u = (tv * p[None, near]).sum(2) * inv[near]
+        qv = np.cross(tv, e1[None, near])
+        v = (qv * direction).sum(2) * inv[near]
+        t = (qv * e2[None, near]).sum(2) * inv[near]
+        t = np.where((u >= 0) & (v >= 0) & (u + v <= 1) & (t > 1e-7) & (t < max_t), t, np.inf)
         i = t.argmin(1)
-        best[s:s + 128] = np.where(np.isfinite(t[np.arange(len(i)), i]), i, -1)
+        best[o] = np.where(np.isfinite(t[np.arange(len(i)), i]), near[i], -1)
     return best
 
 
@@ -626,9 +672,10 @@ def build(character, shapes, settings, registration=None, placement=None, named=
         raise ValueError("The registration skin does not have the character's vertices")
     triangles = _faces(doc, buf, skin_prim).astype(int)
     gw, weld, floor, report["skin_match"] = match_skin(reg_points, char_points, triangles,
-                                                       placed, groups)
+                                                       placed, groups, .003 if settings.get("sewn") else .025)
     pin = floor - .035
-    skin_deltas, report["skin_fill"] = fill(gw, weld, char_points, triangles, deltas, pin)
+    skin_deltas, report["skin_fill"] = fill(gw, weld, char_points, triangles, deltas, pin,
+                                                 bool(settings.get("sewn")))
     rot = world[i_skin][:3, :3]
     inverse = np.linalg.inv(rot)
 
@@ -853,6 +900,8 @@ def run(args: argparse.Namespace) -> dict:
                         keep_mouth_materials=args.keep_mouth_materials,
                         no_lid_paint=args.no_lid_paint, no_mouth_paint=args.no_mouth_paint,
                         mouth_paint=tuple(args.mouth_paint), rest_label=args.rest_label)
+        if getattr(args, "sewn", False):
+            settings["sewn"] = True
         report["settings"] = settings
         glb, built = build(character, _load_shapes(shapes_path), settings,
                            args.registration.resolve(strict=True) if args.registration else None,

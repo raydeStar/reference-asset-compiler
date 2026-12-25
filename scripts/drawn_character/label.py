@@ -9,9 +9,11 @@ crosses the forearm is fitted as a slanted ring. Look at scratch/seg.jpg, scratc
 import json
 import sys
 
+import codes as codes_
 import cv2
+import ears
 import numpy as np
-from common import (CLOTH, HAIR, SKIN, Character, averaging, backdrop_mask, big_pieces, coarse, graph, islands, look, normals,
+from common import (CLOTH, HAIR, SKIN, Character, at_neckline, averaging, backdrop_mask, big_pieces, coarse, graph, islands, look, normals,
                     settle, vote, vp, zbuf)
 from scipy import ndimage
 from scipy.sparse.csgraph import connected_components
@@ -118,15 +120,16 @@ def landmarks(f, b, guess, top, sole, k=3):
     return np.array(at + [sole], float), np.array(to + [sole], float)
 
 
-def into_front_frame(c, name, im, tx, front):
+def into_front_frame(c, name, im, tx, front, codes=None):
     """A side or back picture at the drawing's scale and floor, each row at the height the drawing shows it: by colour from the
-    side (where the hem and the boots begin), by outline from behind."""
+    side (where the hem and the boots begin), by outline from behind. `codes`, its colour-coded map, goes the same way."""
     h, w = im.shape[:2]
     step, tall = 4, lambda m: np.flatnonzero(m.any(1))[[0, -1]].astype(float)
     a, b = tall(backdrop_mask(front)), tall(backdrop_mask(im))
     k = (a[1] - a[0]) / (b[1] - b[0])                       # crown to sole, the one length every picture shares
     at = np.float32([[k, 0, w / 2 - tx * k], [0, k, a[0] - b[0] * k]])
     im = cv2.warpAffine(im, at, (w, h), flags=cv2.INTER_AREA, borderMode=cv2.BORDER_REPLICATE)
+    codes = None if codes is None else cv2.warpAffine(codes, at, (w, h), flags=cv2.INTER_NEAREST, borderMode=cv2.BORDER_REPLICATE)
     sil, fsil = backdrop_mask(im), backdrop_mask(front)
     x = np.arange(w)
     if name == 'back':
@@ -152,16 +155,22 @@ def into_front_frame(c, name, im, tx, front):
         rows_at = np.interp(np.arange(len(f)), np.r_[0, at, len(f)], np.r_[0, to, len(f)]) * step
     y = np.interp(np.arange(h), np.arange(len(f)) * step, rows_at).astype(np.float32)
     print('body', name, 'rows moved by px, at most', round(float(np.abs(y - np.arange(h)).max()), 1))
-    return cv2.remap(im, np.tile(np.arange(w, dtype=np.float32), (h, 1)), np.repeat(y[:, None], w, 1), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    return both(im, codes, np.tile(np.arange(w, dtype=np.float32), (h, 1)), np.repeat(y[:, None], w, 1))
 
 
-def same_foot(c, name, im, P):
+def both(im, codes, x, y):
+    """One warp for a picture and its colour codes."""
+    return (cv2.remap(im, x, y, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE),
+            None if codes is None else cv2.remap(codes, x, y, cv2.INTER_NEAREST, borderMode=cv2.BORDER_REPLICATE))
+
+
+def same_foot(c, name, im, P, codes=None):
     """The near foot stretched from toe to heel onto the body's own; a redrawn boot shorter than the drawing's paints a second toe."""
     h, w = im.shape[:2]
     H = c.spec['height_m']
     sole = P[(P[:, 0] * (1 if name == 'left' else -1) > 0) & (P[:, 2] < .02 * H)]
     if len(sole) < 50:
-        return im
+        return im, codes
     x = vp.View(name, im, c.S, np.eye(2), np.array([w / 2, c.floor])).pixels(sole)[:, 0]
     rows = backdrop_mask(im)[int(c.floor - .02 * H * c.S):int(c.floor - .006 * H * c.S)]
     cols = np.flatnonzero(rows.sum(0) > 3)                 # so near the floor only the near foot shows
@@ -169,12 +178,11 @@ def same_foot(c, name, im, P):
     k = (q - p) / (b - a)
     print('body', name, 'foot', round(float(b - a)), 'px long, drawn', int(q - p))
     if not .7 < k < 1.4:
-        return im
+        return im, codes
     up = (c.floor - np.arange(h)) / (H * c.S)
     t = np.clip((.13 - up) / .06, 0, 1)[:, None]            # whole over the foot, gone by the ankle
     X = np.arange(w)[None] * np.ones((h, 1))
-    return cv2.remap(im, ((1 - t) * X + t * (p + (X - a) * k)).astype(np.float32), np.repeat(np.arange(h, dtype=np.float32)[:, None], w, 1),
-                     cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    return both(im, codes, ((1 - t) * X + t * (p + (X - a) * k)).astype(np.float32), np.repeat(np.arange(h, dtype=np.float32)[:, None], w, 1))
 
 
 def same_outline(im, sil, front):
@@ -202,6 +210,73 @@ def one_shirt(q, highest):
     cloth = ((q == CLOTH) & (np.arange(SIZE)[:, None] > highest)).astype(np.uint8)
     m, lab = cv2.connectedComponents(cv2.dilate(cloth, np.ones((21, 21))))      # across the dark line under a collar
     return np.isin(lab, np.setdiff1d(np.unique(lab[SIZE - 60:]), 0)) & (cloth > 0)
+
+
+def other_brow(im, seg, brow, face):
+    """A lock of hair may touch one eyebrow and hide that it is one: it is where its twin's mirror image is, in its twin's colour."""
+    r, l = face[36:42].mean(0), face[42:48].mean(0)  # noqa: E741
+    lab = cv2.GaussianBlur(cv2.cvtColor(im, cv2.COLOR_BGR2LAB).astype(np.float32), (0, 0), 2)
+    out, eye = seg.copy(), np.linalg.norm(l - r)
+    n, cc = cv2.connectedComponents(brow.astype(np.uint8))
+    y, x = np.mgrid[:SIZE, :SIZE]
+    for i in range(1, n):
+        m = cc == i
+        at = np.array([x[m].mean(), y[m].mean()])
+        near, far = sorted((r, l), key=lambda e: np.linalg.norm(at - e))
+        if np.linalg.norm(at - near) > .8 * eye:
+            continue
+        twin = cv2.warpAffine(m[:, ::-1].astype(np.uint8), np.float32([[1, 0, far[0] - (SIZE - 1 - near[0])], [0, 1, far[1] - near[1]]]), (SIZE, SIZE))
+        zone = (cv2.dilate(twin, np.ones((int(.1 * eye) | 1,) * 2)) > 0) & (out == HAIR)
+        own, hair, skin = np.median(lab[m], 0), np.median(lab[(out == HAIR) & ~zone], 0), np.median(lab[(out == SKIN) & ~brow], 0)
+        off = [np.linalg.norm(lab - q, axis=2) for q in (own, skin, hair)]
+        like = zone & (np.minimum(off[0], off[1]) < off[2])
+        k, dd, st, _ = cv2.connectedComponentsWithStats(cv2.morphologyEx(like.astype(np.uint8), cv2.MORPH_OPEN, np.ones((7, 7))))
+        if k > 1:
+            j = 1 + st[1:, 4].argmax()
+            if st[j, 4] > .3 * m.sum():
+                out[(cv2.dilate((dd == j).astype(np.uint8), np.ones((9, 9))) > 0) & (out == HAIR)] = SKIN
+        m, dd, st, _ = cv2.connectedComponentsWithStats((out == HAIR).astype(np.uint8))      # crumbs of it left on the lid
+        out[(dd > 0) & (st[dd, 4] < .1 * st[1:, 4].max())] = SKIN
+    return out
+
+
+def hair_by_colour(im, seg, brow):
+    """A coded picture leaves out the dark hair inside a curl, and a lock beside an eyebrow passes for one. What has the hair's
+    colour and touches the hair is hair; the eyebrows' colour only counts as theirs below their upper edge."""
+    lab = cv2.GaussianBlur(cv2.cvtColor(im, cv2.COLOR_BGR2LAB).astype(np.float32), (0, 0), 1.5)
+
+    def tones(m, k):
+        q = lab[cv2.erode(m.astype(np.uint8), np.ones((7, 7))) > 0]
+        if len(q) < 50 * k:
+            return np.zeros((0, 3), np.float32)
+        cv2.setRNGSeed(1)
+        q = q[np.random.default_rng(0).permutation(len(q))[:20000]]
+        return cv2.kmeans(q, k, None, (3, 30, .5), 3, cv2.KMEANS_PP_CENTERS)[2]
+    y = np.mgrid[:len(seg), :seg.shape[1]][0]
+    low = y > (np.flatnonzero(brow.any(1)).min() if brow.any() else len(seg))
+    hair, skin, brows = tones(seg == HAIR, 5), tones((seg == SKIN) & ~brow & (cv2.dilate(brow.astype(np.uint8), np.ones((25, 25))) == 0), 6), tones(brow, 3)
+    if not len(hair) or not len(skin):
+        return seg
+    skin = skin[np.linalg.norm(skin[:, None] - hair, axis=2).min(1) > 18]          # skin tones that are not themselves missed hair
+    to = lambda q: np.min([np.linalg.norm(lab - t, axis=2) for t in q], 0) if len(q) else np.full(seg.shape, 1e9)  # noqa: E731
+    like = (to(hair) < to(skin)) & (~low | (to(hair) < to(brows))) & ((seg == HAIR) | (seg == SKIN))
+    like = cv2.morphologyEx(like.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5)))
+    _, cc = cv2.connectedComponents(np.where(seg == HAIR, 1, like).astype(np.uint8))
+    _, big, st, _ = cv2.connectedComponentsWithStats((seg == HAIR).astype(np.uint8))
+    main = big == 1 + st[1:, 4].argmax()
+    out = seg.copy()
+    out[(like > 0) & np.isin(cc, np.setdiff1d(np.unique(cc[main]), 0))] = HAIR
+    bare = (seg == HAIR) & (to(skin) < .9 * to(hair)) & (to(skin) < 35)            # and what has the skin's colour and touches the skin is skin
+    bare = cv2.morphologyEx(bare.astype(np.uint8), cv2.MORPH_OPEN, np.ones((7, 7)))
+    _, cc = cv2.connectedComponents(np.where(seg == SKIN, 1, bare).astype(np.uint8))
+    _, big, st, _ = cv2.connectedComponentsWithStats((seg == SKIN).astype(np.uint8))
+    out[(bare > 0) & np.isin(cc, np.setdiff1d(np.unique(cc[big == 1 + st[1:, 4].argmax()]), 0))] = SKIN
+    # crumbs left between the two
+    for k, other in ((HAIR, SKIN), (SKIN, HAIR)):
+        _, cc, st, _ = cv2.connectedComponentsWithStats((out == k).astype(np.uint8))
+        out[(cc > 0) & (st[cc, 4] < .003 * (seg == HAIR).sum())] = other
+    print(f'  corrected by its colours: {int(((out == HAIR) & (seg != HAIR)).sum())} px more hair, {int(((out == SKIN) & (seg != SKIN)).sum())} px more skin')
+    return out
 
 
 def segment(c):
@@ -256,6 +331,27 @@ def segment(c):
             if st[i, 1] > top + 1.1 * unit:
                 q[lab == i] = SKIN
         segs[n] = q
+    for n in ims:                                       # a coded picture of the head knows better than its colours
+        coded = cv2.imread(c.f(f'ref/map-head-{n}.png'))
+        if coded is None:
+            continue
+        k, off = codes_.over(np.ascontiguousarray(ims[n][..., ::-1]), coded[..., ::-1], ['skin', 'hair', 'cloth'])
+        print('head map', n, 'outline off by', f'{off:.1%}', '' if off < .08 else '- LOOK at scratch/seg.jpg; draw it again if the outlines differ')
+        q = np.array([0, SKIN, CLOTH, HAIR], np.uint8)[k]            # painted red, green, blue
+        _, (yy, xx) = ndimage.distance_transform_edt(q == 0, return_indices=True)
+        segs[n] = np.where(sils[n], q[yy, xx], 0).astype(np.uint8)
+        # eyebrows are painted on the face, not modelled as hair: a patch of hair with skin all round it is skin
+        m, lab, st, _ = cv2.connectedComponentsWithStats(cv2.morphologyEx((segs[n] == HAIR).astype(np.uint8), cv2.MORPH_OPEN, np.ones((9, 9))))
+        alone = np.zeros((SIZE, SIZE), bool)
+        for i in range(1, m):
+            ring = (cv2.dilate((lab == i).astype(np.uint8), np.ones((25, 25))) > 0) & (lab != i)
+            if st[i, 4] < .3 * st[1:, 4].max() and (segs[n][ring] == SKIN).mean() > .7:
+                segs[n][cv2.dilate((lab == i).astype(np.uint8), np.ones((15, 15))) > 0] = SKIN
+                alone |= lab == i
+        if n == 'front' and alone.any():
+            segs[n] = other_brow(ims[n], segs[n], alone, face)
+        if n == 'front' and c.creature:
+            segs[n] = hair_by_colour(ims[n], segs[n], alone)
     tint = np.array([[0, 0, 0], [150, 190, 255], [0, 160, 0], [40, 40, 220]], np.uint8)
     sheet = []
     for n in segs:
@@ -280,6 +376,48 @@ def big_part(m, g):
     return out
 
 
+def whole_ears(c, segs, P, T, view):
+    """Where the side picture shows an ear, the scan's is flattened and the template's is laid over the drawn one.
+
+    Returns the head without its own ears and, for each vertex, 1 under a new ear and between 0 and 1 just round it."""
+    r, hz, none = c.r, c.hz, np.zeros(len(P))
+    im = cv2.resize(cv2.imread(c.f('ref/head-left.png')), (SIZE, SIZE), interpolation=cv2.INTER_AREA)
+    cv2.imwrite(c.f('head/left.png'), im)
+    for f in ('head/ears.npz',):
+        if (c.work / f).exists():
+            (c.work / f).unlink()
+    nose = P[(np.abs(P[:, 0]) < .01 * r) & (P[:, 2] > hz(1.45)) & (P[:, 2] < hz(1.52)), 1].min()
+    at, tall = view.pixels(np.array([[0, nose + .1545 * r, hz(1.51)]]))[0], .062 * r * view.scale
+    zone = segs['left'][int(at[1] - .5 * tall):int(at[1] + .5 * tall), int(at[0] - .5 * tall):int(at[0] + .5 * tall)]
+    if c.opt('ears', 'scan' if c.creature else 'template') != 'template' or (zone == SKIN).mean() < .35:
+        print('ears: hidden by hair or switched off; the scan keeps its own')
+        return P, none
+    tpl = ears.template()
+    M, score, fit = ears.fit(im, segs['left'], at, tall, tpl)
+    seen = ears.drawn(c, segs['front'])
+    q = np.c_[tpl[0][tpl[2] > .5][:, 1:], np.ones((tpl[2] > .5).sum())] @ M.T
+    lobe = (view.translation[1] - q[:, 1].max()) / view.scale
+    rise = float(np.clip(seen[0] - lobe, -.02, .02)) if seen else 0.
+    print(f'ears: match {score:.2f}, {np.ptp(q[:, 1]) / view.scale * 100:.1f} cm tall, moved {rise * 1000:+.0f} mm to the front picture\'s height,',
+          f'standing out to {seen[1] * 100:.1f} cm' if seen else 'hidden from the front')
+    # the picture's ear goes where the head's ear is, for the labels and the paint alike
+    im = ears.shifted(im, fit[:2], fit[2], rise * view.scale)
+    segs['left'] = ears.shifted(segs['left'], fit[:2], fit[2], rise * view.scale, True)
+    cv2.imwrite(c.f('head/left.png'), im)
+    cv2.imwrite(c.f('head/seg-left.png'), segs['left'])
+    out, foot = {}, none.copy()
+    y, z = (q[:, 0] - view.translation[0]) / view.scale, (view.translation[1] - q[:, 1]) / view.scale + rise
+    ring = cv2.convexHull(np.stack([y, z], 1).astype(np.float32))
+    near = np.flatnonzero((np.abs(P[:, 0]) > .045 * r) & (np.abs(P[:, 1] - y.mean()) < .06 * r) & (np.abs(P[:, 2] - z.mean()) < .06 * r))
+    d = np.array([cv2.pointPolygonTest(ring, (float(a), float(b)), True) for a, b in P[near][:, 1:]])
+    foot[near] = np.clip(1 + d / .006, 0, 1)
+    P = ears.flatten(P, T, foot > 0)
+    for s, sg in (('l', 1), ('r', -1)):
+        out[s + '_V'], out[s + '_T'], out[s + '_e'] = ears.place(P, T, M, view, rise, seen[1] if seen else None, sg, tpl)
+    c.save('head/ears.npz', **out)
+    return P, foot
+
+
 def label_head(c, segs):
     z = np.load(c.f('head/placed.npz'))
     P, T = z['P'].astype(float), z['T']
@@ -293,9 +431,20 @@ def label_head(c, segs):
     vv, vt = coarse(P, T, .002)
     V['left'], err = vp.register_profile(V['left'], vv, vt, hz(1.52), hz(1.42))
     print('profile off by px', round(err, 2))
+    P, foot = whole_ears(c, segs, P, T, V['left'])
+    N = normals(P, T)
     json.dump({'front': [F.scale, *F.translation], **{n: [v.scale, *map(float, v.translation)] for n, v in V.items()}}, open(c.f('head/views.json'), 'w'))
     A = vote(P, N, T, [(F, segs['front'], 2.), (V['left'], segs['left'], 1.), (vp.mirrored(V['left']), segs['left'][:, ::-1], 1.),
                        (V['back'], segs['back'], 1.)], 4, .004)
+    if c.creature:                       # big ears hide the hair behind them, and never quite where the picture has them
+        A = behind_ears(c, segs, P, N, T, A, (F, V))
+    seen = A.sum(1)
+    if c.creature:                       # no human's proportions to go by: the coded pictures say it all
+        lab = settle(A, g, 60)
+        lab[locks(c, segs, P, N, F, g, lab)] = HAIR
+        lab = islands(lab, g, (6000, max(3000, int(.03 * (lab == SKIN).sum())), 1500, 6000))
+        lab[off_the_neck(P, lab, c.chin_z)] = CLOTH
+        return head_done(c, P, T, N, lab, seen)
     M, Q = averaging(g), P.copy()
     for _ in range(60):
         Q = M @ Q
@@ -327,6 +476,9 @@ def label_head(c, segs):
     l0 = settle(A, g, 60)
     hd, _ = cKDTree(P[l0 == HAIR][::20]).query(P, workers=-1)
     ear = (ax > .062 * r) & (ax < .10 * r) & (P[:, 2] > hz(1.475)) & (P[:, 2] < hz(1.545)) & (Y > -.03 * r) & (Y < .045 * r)
+    ear |= foot > 0
+    A[foot > .5] = [0, 3., 0, 0]
+    A[(foot > 0) & (foot <= .5), CLOTH] = 0
     up = (P[:, 2] > hz(1.40)) & (l0 != CLOTH)
     strands = up & ~ear & (thin > .5)
     # loose hair beside the jaw, only where the picture has some
@@ -357,7 +509,85 @@ def label_head(c, segs):
     for _ in range(6):
         ok |= (g @ ok.astype(np.float32)) > 0
     lab[(lab == SKIN) & ~ok & (P[:, 2] < max(tops) + .003) & (Y > -.12 * r)] = CLOTH
-    c.save('head/labelled.npz', P=P.astype(np.float32), T=T, l=lab)
+    return head_done(c, P, T, N, lab, seen)
+
+
+def off_the_neck(P, lab, chin):
+    """Skin that stands off the neck at its back and sides is the collar's rim: a drawn collar is rarely as high as the scan's."""
+    out, skin = np.zeros(len(P), bool), lab == SKIN
+    if not (lab == CLOTH).any():
+        return out
+    top = np.percentile(P[lab == CLOTH, 2], 99.5)
+    at = lambda z: skin & (np.abs(P[:, 2] - z) < .003)  # noqa: E731
+    levels = [(round(float(np.ptp(P[m, 0])), 3), -z) for z in np.linspace(top - .005, max(chin, top + .03), 15) if (m := at(z)).sum() > 100]
+    if not levels:
+        return out
+    z = -min(levels)[1]                                      # the neck where it is thinnest, clear of the collar
+    ring = P[at(z)]
+    mid = (ring.min(0) + ring.max(0)) / 2
+    way = lambda Q: np.arctan2(Q[:, 0] - mid[0], Q[:, 1] - mid[1])  # noqa: E731
+    far = lambda Q: np.hypot(Q[:, 0] - mid[0], Q[:, 1] - mid[1])  # noqa: E731
+    bins = np.linspace(-np.pi, np.pi, 37)
+    b = np.digitize(way(ring), bins) - 1
+    size = np.array([np.percentile(far(ring)[b == i], 20) if (b == i).sum() > 3 else np.nan for i in range(36)])
+    size = np.where(np.isfinite(size), size, np.nanmedian(size))
+    q = np.flatnonzero(skin & (P[:, 2] < z) & (P[:, 2] > top - .06) & (P[:, 1] > mid[1] - .3 * np.nanmedian(size)))
+    neck = size[(np.digitize(way(P[q]), bins) - 1).clip(0, 35)]
+    out[q] = far(P[q]) > neck + .005 + .3 * np.minimum(z - P[q, 2], .02)
+    print('collar rim taken for neck:', int(out.sum()), 'points')
+    return out
+
+
+def locks(c, segs, P, N, F, g=None, lab=None, lift=.011, least=800):
+    """Points of a lock that hangs clear of the brow. A scan's lock is never quite as long as the drawn one, and its tip and
+    underside would pass for skin; but skin has no second forehead behind it."""
+    k = 3                                                # pixels to a cell: a scan's points are not that close together
+    px = F.pixels(P)
+    i = np.flatnonzero(((px >= 0) & (px < SIZE)).all(1))
+    x, y = px[i].astype(int).T
+    w = SIZE // k + 1
+    cell = (y // k) * w + x // k
+    behind = np.full(w * w, -np.inf)
+    faces = N[i, 1] < -.3
+    np.maximum.at(behind, cell[faces], P[i][faces, 1])
+    behind = ndimage.minimum_filter(ndimage.maximum_filter(behind.reshape(w, w), 3), 3)
+    hair = segs['front'] == HAIR
+    away = cv2.distanceTransform((~hair).astype(np.uint8), cv2.DIST_L2, 5) / F.scale          # metres to the drawn hair
+    eyes = c.face[36:48, 1].min()                        # above the eyes only: a nose does stand out
+    near = (y < eyes) & (away[y, x] < .03) & (np.abs(x - c.face[27, 0]) < .9 * np.ptp(c.face[36:48, 0]))
+    out = np.zeros(len(P), bool)
+    out[i] = near & (P[i, 1] < behind[y // k, x // k] - lift)
+    if g is not None and lab is not None:                # a few points that touch the hair are a ledge along its edge, no lock
+        out &= lab != HAIR
+        i = np.flatnonzero(out)
+        n, cc = connected_components(g[i][:, i], directed=False)
+        out[i[np.bincount(cc)[cc] < least]] = False
+    print('a lock hangs over the brow:', int(out.sum()), 'points')
+    return out
+
+
+def behind_ears(c, segs, P, N, T, A, views):
+    """Votes again without the side picture's word on whatever its ears cover: that is the head beside and behind them."""
+    F, V = views
+    row = slice(*(int(F.pixels(np.array([[0, 0, c.metres(c.face[i])[1]]]))[0, 1]) for i in (39, 51)))     # eyes to mouth
+    skin, mid = segs['front'][row] == SKIN, int(F.translation[0])
+    run = [(~skin[:, mid:]).argmax(1), (~skin[:, :mid][:, ::-1]).argmax(1)]
+    wide = np.median(np.concatenate(run)) / F.scale                                   # half the face
+    ear = (np.abs(P[:, 0]) > 1.25 * wide) & (A[:, SKIN] > A[:, HAIR]) & (P[:, 2] > c.chin_z)
+    if ear.sum() < 500:
+        return A
+    y0, z0, z1 = np.percentile(P[ear, 1], 3), *np.percentile(P[ear, 2], [2, 98])
+    hid = (np.abs(P[:, 0]) < 1.15 * wide) & (P[:, 1] > y0 - .01) & (P[:, 2] > z0 + .1 * (z1 - z0)) & (P[:, 2] < z1 + .15 * (z1 - z0))
+    B = vote(P, N, T, [(F, segs['front'], 2.), (V['back'], segs['back'], 1.)], 4, .004)
+    print('head behind the ears:', int(hid.sum()), 'points left to the front and back pictures; face', round(wide * 200, 1), 'cm wide')
+    A = A.copy()
+    A[hid] = B[hid]
+    return A
+
+
+def head_done(c, P, T, N, lab, seen):
+    r, hz = c.r, c.hz
+    c.save('head/labelled.npz', P=P.astype(np.float32), T=T, l=lab, sure=np.minimum(seen, 1).astype(np.float32))
     print('head skin/hair/cloth', np.bincount(lab, minlength=4)[1:])
     look(P, N, np.array([(0, 0, 0), (255, 205, 170), (60, 170, 60), (200, 60, 50)])[lab], c.f('scratch/lab-head.jpg'),
          (-.18 * r, .18 * r, hz(1.33), hz(1.69)))
@@ -367,7 +597,8 @@ def label_head(c, segs):
 def hairy(c, rgb, models):
     """The hair in a body picture, down to the shoulders."""
     m = cv2.GaussianBlur(likely(rgb[..., ::-1], models)[HAIR - 1], (0, 0), 1.5) > .5
-    m[int((c.floor - c.hz(1.33) * c.S) * len(rgb) / c.points['size'][1]):] = False
+    low = c.chin_z - .01 if c.creature else c.hz(1.33)
+    m[int((c.floor - low * c.S) * len(rgb) / c.points['size'][1]):] = False
     return m & backdrop_mask(rgb)
 
 
@@ -426,6 +657,99 @@ def arm_models(c, rgb):
     return learn(im, seg)
 
 
+def material_codes(c, name, im):
+    """What each pixel of a body picture is made of: 1.. in the order of the character file's `materials`, 0 for skin and hair."""
+    made, coded = c.spec.get('materials') or {}, cv2.imread(c.f(f'ref/map-{name}.png'))
+    if not made or coded is None:
+        return None
+    k, off = codes_.over(np.ascontiguousarray(im), coded[..., ::-1], list(made))
+    print('materials', name, 'outline off by', f'{off:.1%}', '' if off < .08 else '- LOOK at scratch/materials.jpg: the coded picture is of another pose; draw it again')
+    return k
+
+
+def trace_metal(c, code, solid):
+    """Buttons and buckles outlined on the sharpened drawing: the coded picture only says about where they are."""
+    big = cv2.imread(c.f('scratch/front4.png'))
+    if code is None or all(solid) or big is None:
+        return
+    k = big.shape[0] / code.shape[0]
+    out = np.zeros(big.shape[:2], np.uint8)
+    n, cc, st, mid = cv2.connectedComponentsWithStats(np.isin(code, 1 + np.flatnonzero(~np.array(solid))).astype(np.uint8))
+    for i in range(1, n):
+        if st[i, 4] < 12:
+            continue
+        r = max(st[i, 2:4]) * .6 + 3
+        x0, y0 = (max(int(q), 0) for q in ((mid[i, 0] - 1.6 * r) * k, (mid[i, 1] - 1.6 * r) * k))
+        x1, y1 = int((mid[i, 0] + 1.6 * r) * k), int((mid[i, 1] + 1.6 * r) * k)
+        im = big[y0:y1, x0:x1].copy()
+        rough = cv2.warpAffine((cc == i).astype(np.uint8), np.float32([[k, 0, -x0], [0, k, -y0]]), im.shape[1::-1], flags=cv2.INTER_NEAREST)
+        inn, far = cv2.distanceTransform(rough, cv2.DIST_L2, 5), cv2.distanceTransform(1 - rough, cv2.DIST_L2, 5)
+        m = np.full(rough.shape, cv2.GC_PR_FGD, np.uint8)
+        m[far > 0], m[far > 2.5 * k], m[inn > .55 * inn.max()] = cv2.GC_PR_BGD, cv2.GC_BGD, cv2.GC_FGD
+        cv2.grabCut(im, m, None, np.zeros((1, 65)), np.zeros((1, 65)), 5, cv2.GC_INIT_WITH_MASK)
+        got = ndimage.binary_fill_holes(cv2.morphologyEx(np.isin(m, (1, 3)).astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5)))).astype(np.uint8)
+        if not .35 < got.sum() / rough.sum() < 1.7:             # the drawing does not part them: keep the middle of the coded dot
+            got = (inn > .15 * inn.max()).astype(np.uint8)
+        soft = cv2.GaussianBlur(got.astype(np.float32), (0, 0), 1.2 * k) > .5
+        out[y0:y1, x0:x1] |= soft.astype(np.uint8) * 255
+    cv2.imwrite(c.f('body/metal.png'), cv2.GaussianBlur(out, (0, 0), 1.5))
+    print('metal: outlined', n - 1, 'buttons and buckles')
+
+
+def neckline(c, front, code=None):
+    """Where an open shirt parts, from the drawing's own edge: metres from it, above 0 on skin, and how much to trust it.
+
+    Only the low, flat part of the opening is used. Higher up the collar stands off the neck and the shape says it better."""
+    S, up = c.S, 4
+    x0, x1 = int(c.cx - .11 * c.r * S), int(c.cx + .11 * c.r * S)
+    y0, y1 = int(c.floor - c.hz(1.43) * S), int(c.floor - c.hz(1.15) * S)
+    im = cv2.resize(np.ascontiguousarray(front[y0:y1, x0:x1]), None, fx=up, fy=up, interpolation=cv2.INTER_CUBIC)
+    h, w = im.shape[:2]
+    lab = cv2.GaussianBlur(cv2.cvtColor(im.astype(np.float32) / 255, cv2.COLOR_RGB2LAB), (0, 0), 1.5)
+    throat = lab[:int(.012 * c.r * S * up), int(w / 2 - .02 * S * up):int(w / 2 + .02 * S * up)].reshape(-1, 3)
+    own = np.median(throat, 0)
+    like = np.hypot(*((lab - own)[..., 1:] * [1, 1]).transpose(2, 0, 1)) + .25 * np.abs(lab[..., 0] - own[0])
+    m = np.full((h, w), cv2.GC_PR_BGD, np.uint8)
+    m[like < 12] = cv2.GC_PR_FGD
+    if code is not None:
+        k = cv2.resize(code[y0:y1, x0:x1], (w, h), interpolation=cv2.INTER_NEAREST)
+        m[cv2.erode((k > 0).astype(np.uint8), np.ones((25, 25))) > 0] = cv2.GC_BGD
+    if code is None:
+        m[like > np.clip(np.percentile(like[like > 12], 40) if (like > 12).any() else 99, 16, 30)] = cv2.GC_BGD
+    m[like < 6] = cv2.GC_FGD
+    m[int(.10 * c.r * S * up):][like[int(.10 * c.r * S * up):] < 6] = cv2.GC_PR_FGD      # far down it could be a tan shirt
+    if not (m == cv2.GC_FGD).any() or not np.isin(m, (cv2.GC_BGD, cv2.GC_PR_BGD)).any():
+        return None
+    cv2.grabCut(im[..., ::-1].copy(), m, None, np.zeros((1, 65)), np.zeros((1, 65)), 6, cv2.GC_INIT_WITH_MASK)
+    skin = np.isin(m, (1, 3)).astype(np.uint8)
+    skin = cv2.morphologyEx(skin, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15)))
+    _, cc = cv2.connectedComponents(skin)
+    top = cc[4, w // 3:-w // 3]
+    if not top.any():
+        return None
+    skin = ndimage.binary_fill_holes(cc == np.bincount(top[top > 0]).argmax())
+    tip = np.flatnonzero(skin.any(1)).max()
+    far = cv2.distanceTransform(skin.astype(np.uint8), cv2.DIST_L2, 5) - cv2.distanceTransform((~skin).astype(np.uint8), cv2.DIST_L2, 5)
+    far = cv2.GaussianBlur(far, (0, 0), 3) / up / S
+    trust = np.clip((.07 * c.r - (tip - np.arange(h)) / up / S) / (.025 * c.r), 0, 1)[:, None] * np.ones(w)
+    if tip > h - 4 or tip < 8:                               # no collar at all, or a bare chest: nothing to find here
+        trust[:] = 0
+    z_tip = (c.floor - y0 - tip / up) / S
+    print('open neck: skin down to', round(z_tip, 3), 'm, by the drawing')
+    see = im[..., ::-1].copy()
+    see[np.abs(far) < .4 / S] = (0, 255, 0)
+    cv2.imwrite(c.f('scratch/neckline.jpg'), see)
+    np.savez(c.f('body/neckline.npz'), far=far.astype(np.float32), trust=trust.astype(np.float32), at=np.array([x0, y0, up], float))
+    if code is not None:                                     # and the coded picture follows it
+        s = cv2.resize(far, (x1 - x0, y1 - y0), interpolation=cv2.INTER_AREA)
+        sub = code[y0:y1, x0:x1]
+        sub[s > 0] = 0
+        _, (yy, xx) = ndimage.distance_transform_edt(sub == 0, return_indices=True)
+        fill = (s <= 0) & (sub == 0) & backdrop_mask(front)[y0:y1, x0:x1].astype(bool)
+        sub[fill] = sub[yy, xx][fill]
+    return far
+
+
 def label_body(c, segs, hP, hl):
     r, hz, k = c.r, c.hz, c.k
     z = np.load(c.f('body/fit.npz'))
@@ -445,16 +769,19 @@ def label_body(c, segs, hP, hl):
     hP = hP + [0, shift, 0]
     front = np.asarray(cv2.imread(c.f('ref/front.png'))[..., ::-1])
     vv, vt = coarse(P, T, .004)
-    views, cams = {}, [c.front_view(front / 255.)]
+    views, cams, maps = {}, [c.front_view(front / 255.)], {'front': material_codes(c, 'front', front)}
     pics = [front]
     for n in ('left', 'right', 'back'):
         if n == 'right' and not (c.work / 'ref/right.png').exists():
             continue
         im = cv2.resize(cv2.imread(c.f(f'ref/{n}.png')), front.shape[1::-1], interpolation=cv2.INTER_AREA)[..., ::-1]
         v, q = vp.register_by_silhouette(n, im / 255., vv, vt, c.S)
-        im = into_front_frame(c, n, np.ascontiguousarray(im), float(v.translation[0]), front)
+        codes = material_codes(c, n, im)
+        im, codes = into_front_frame(c, n, np.ascontiguousarray(im), float(v.translation[0]), front, codes)
         if n != 'back':
-            im = same_foot(c, n, im, P)
+            im, codes = same_foot(c, n, im, P, codes)
+        if codes is not None:
+            maps[n] = codes
         cv2.imwrite(c.f(f'body/{n}.png'), im[..., ::-1])
         v = vp.View(n, im / 255., c.S, np.eye(2), np.array([im.shape[1] / 2, c.floor]))
         views[n] = [c.S, im.shape[1] / 2, c.floor, float(q)]
@@ -464,6 +791,35 @@ def label_body(c, segs, hP, hl):
     json.dump(views, open(c.f('body/views.json'), 'w'))
     models = arm_models(c, front)
     pic = [skin_picture(c, i, c.S, c.floor, c.cx, models) for i in pics]
+    maps = {n: m for n, m in maps.items() if m is not None}
+    solid, from_front = [m != 'metal' for m in (c.spec.get('materials') or {}).values()], None
+    for n, im, s_ in zip(['front', *views], pics, pic):
+        if n in maps:
+            im = np.ascontiguousarray(im)
+            bare = (s_ == 2) | hairy(c, im, models)
+            chin = int(c.floor - c.hz(1.42) * c.S)
+            bare[:chin] |= maps[n][:chin] == 0                       # above the collar the coded picture knows best
+            raw = maps[n]
+            maps[n], from_front = codes_.settle(im, raw, solid, bare, from_front, c.S)
+            maps[n] = codes_.own_colours(im, maps[n], solid)
+            low, r_ = int(c.floor - .1 * c.spec['height_m'] * c.S), int(.008 * c.S) | 1      # what lies round the soles is their shadow
+            maps[n][low:][cv2.dilate((raw[low:] > 0).astype(np.uint8), np.ones((r_, r_))) == 0] = 0
+            dots = cv2.dilate(np.isin(raw, [i + 1 for i, q in enumerate(solid) if not q]).astype(np.uint8), np.ones((5, 5))) > 0
+            if dots.any():                                           # a brass button on a green goblin is not a hole with his skin in it
+                _, (y_, x_) = ndimage.distance_transform_edt(maps[n] == 0, return_indices=True)
+                maps[n] = np.where(dots & (maps[n] == 0), maps[n][y_, x_], maps[n]).astype(np.uint8)
+            if n != 'front':                                         # its buttons apart, for paint.one_button
+                look_ = cv2.GaussianBlur(cv2.cvtColor(im.astype(np.float32) / 255, cv2.COLOR_RGB2LAB), (0, 0), 1.)
+                got = codes_.buttons(maps[n].copy(), raw, look_, maps[n] > 0, solid, .01)
+                cv2.imwrite(c.f(f'body/metal-{n}.png'), np.where(np.isin(got, [i + 1 for i, q in enumerate(solid) if not q]), got, 0))
+    neckline(c, front, maps.get('front'))
+    trace_metal(c, maps.get('front'), solid)
+    pal = np.array([[60, 60, 60], [60, 60, 255], [60, 220, 60], [255, 90, 70], [0, 255, 255], [255, 0, 255], [255, 255, 0]], np.uint8)
+    for n, m in maps.items():
+        cv2.imwrite(c.f(f'body/map-{n}.png'), m)
+    if maps:
+        see = dict(zip(['front', *views], pics))
+        cv2.imwrite(c.f('scratch/materials.jpg'), np.hstack([cv2.addWeighted(np.ascontiguousarray(see[n][..., ::-1]).astype(np.uint8), .5, pal[m], .5, 0) for n, m in maps.items()]))
     tint = np.array([[0, 0, 0], [40, 40, 200], [150, 190, 255]], np.uint8)
     cv2.imwrite(c.f('scratch/seg-body.jpg'), np.hstack([cv2.addWeighted(i[..., ::-1].astype(np.uint8), .5, tint[s], .5, 0) for i, s in zip(pics, pic)]))
     A = vote(P, N, T, [(v, s, 1.5 if v.name == 'front' else 1.) for v, s in zip(cams, pic)], 3, .006)
@@ -477,14 +833,19 @@ def label_body(c, segs, hP, hl):
         a = (wr - el) / ln
         rel = P - el
         al = rel @ a
-        q = (P[:, 0] * sd > .55 * abs(el[0])) & (al > -.4 * ln) & (np.abs(rel[:, 2] * a[0] - rel[:, 0] * a[2]) < .5 * ln)
-        near = q & (al > -.05) & (al < ln * 1.02)
+        # short sleeves: the drawing shows skin above the elbow, so the hem is looked for up there as well
+        sh = c.joint(f'{s}_shoulder')
+        line = c.points['body'][f'{s}_shoulder'] + np.linspace(.65, .95, 30)[:, None] * (np.array(c.points['body'][f'{s}_elbow']) - c.points['body'][f'{s}_shoulder'])
+        short = (pic[0][line[:, 1].astype(int), line[:, 0].astype(int)] == 2).mean() > .3
+        top = -.75 * np.linalg.norm(el[[0, 2]] - sh) if short else -.04
+        q = (P[:, 0] * sd > (.3 if short else .55) * abs(el[0])) & (al > min(-.4 * ln, top * 1.1)) & (np.abs(rel[:, 2] * a[0] - rel[:, 0] * a[2]) < .5 * ln)
+        near = q & (al > top - .01) & (al < ln * 1.02)
         cy = np.median(P[near & (al > .3 * ln), 1])
         rel[:, 1] -= cy
         e2 = np.cross(a, [0, 1., 0])
         th, rad = np.arctan2(rel @ e2, rel[:, 1]), np.linalg.norm(np.cross(rel, a), axis=1)
         seen = near & (A.sum(1) > .5) & (rad < .13 * k)
-        ts = np.linspace(-.04, ln, 121)
+        ts = np.linspace(top, ln, 121 if not short else 181)
         B = []
         for b in np.linspace(-np.pi, np.pi, 49)[:-1] + .065:
             m = seen & (np.abs(th - b) < .065)
@@ -507,13 +868,14 @@ def label_body(c, segs, hP, hl):
         lab[q], fr[q] = (al > lim)[q], (al - lim)[q]
         cuffs[s] = co.tolist()
     # round the neck the close-up decides
-    _, j = cKDTree(hP[::2]).query(P[zz > hz(1.30)], workers=-1)
-    hi = np.flatnonzero(zz > hz(1.30))
+    low = max(hz(1.30), c.joint('l_shoulder')[1]) if c.creature else hz(1.30)      # a big head's scale would reach his elbows
+    hi = np.flatnonzero(zz > low)
+    _, j = cKDTree(hP[::2]).query(P[hi], workers=-1)
     h2 = hl[::2][j]
     q = np.where(h2 == SKIN, 1, np.where(h2 == HAIR, 2, 0))
     q[(P[hi, 2] > hz(1.41)) & (h2 != CLOTH)] = 2
     q[P[hi, 2] > hz(1.475)] = 2
-    q[np.abs(P[hi, 0]) > .13 * r] = 0
+    q[(np.abs(P[hi, 0]) > .13 * r) & (P[hi, 2] < (c.chin_z if c.creature else np.inf))] = 0
     lab[hi] = q
     lab = islands(lab, g, 3000)
     F = cams[0]
@@ -527,6 +889,11 @@ def label_body(c, segs, hP, hl):
     s_ = m[(seg == SKIN) & vis]
     lab[s_] = np.where(zz[s_] > hz(1.41), 2, 1)
     lab[m[(seg == CLOTH) & vis & (lab[m] == 2) & (zz[m] < hz(1.45))]] = 0
+    # an open neck runs on below the close-up: there the drawing itself says where the shirt parts
+    if (c.work / 'body/neckline.npz').exists():
+        far, trust = at_neckline(c, P)
+        q = (trust > .5) & (P[:, 1] < mid) & (P[:, 1] < Z[np.clip(px[:, 1].astype(int), 0, len(Z) - 1), np.clip(px[:, 0].astype(int), 0, Z.shape[1] - 1)] + .006)
+        lab[q] = far[q] > 0
     lab = islands(lab, g, 150)
     c.save('body/labelled.npz', P=P.astype(np.float32), T=T, l=lab, fr=fr.astype(np.float32))
     print('body cloth/skin/head', np.bincount(lab, minlength=3))

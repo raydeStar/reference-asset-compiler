@@ -571,3 +571,19 @@ def test_game_review_reads_a_face_rig(built, tmp_path):
     assert not set(info["head_part_materials"]) & {m["name"] for m in doc["materials"]
                                                    if m["name"].startswith(skin)}
     assert game_review.face_rig_info(tmp_path / "missing.glb") is None
+
+
+def test_first_hits_finds_what_asking_every_triangle_finds():
+    rng = np.random.default_rng(0)
+    centres = rng.uniform(-.03, .03, (400, 1, 3))
+    tri = centres + rng.normal(0, .004, (400, 3, 3))
+    origins = rng.uniform(-.03, .03, (150, 3))
+    for direction in (np.array([0, 0, -1.]), np.array([.57, 0, -.82]), np.array([0, 1., 0])):
+        got = face_rig._first_hits(origins, direction, tri)
+        for o, g in zip(origins, got):                       # one ray and one triangle at a time
+            hits = {}
+            for k, (a, b, c) in enumerate(tri):
+                t, u, v = np.linalg.solve(np.stack([-direction, b - a, c - a], 1), o - a)
+                if u >= 0 and v >= 0 and u + v <= 1 and 1e-7 < t < .03:
+                    hits[k] = t
+            assert g == (min(hits, key=hits.get) if hits else -1)

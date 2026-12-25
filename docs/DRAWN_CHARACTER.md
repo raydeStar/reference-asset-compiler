@@ -2,9 +2,9 @@
 
 *Type: how-to*
 
-One approved front drawing goes in. A character with a scanned head and body, real fingers, and paint taken from the
-drawing comes out, ready for either rig route. It is for people you see up close but who do not talk: no live eyes, no
-speaking face. Two townsfolk were made with it, first by hand and then with these steps.
+One approved front drawing goes in. A character comes out with a scanned head and body, real fingers and ears, paint taken
+from the drawing, and cloth, leather, metal and skin that hold up from 30 cm away. It is ready for either rig route.
+Cartoon people and creatures work too, and one line in the character file gives any of them [a talking face](#a-talking-face).
 
 The drawing must show the whole person from the front in an A-pose, arms out, palms visible, on a plain light
 background, about 1024 x 1536.
@@ -26,9 +26,21 @@ work/porter/ref/front.png
   "head_back": "short wavy black hair tapering to the nape, both ears visible, cream collar",
   "left": "what is seen from the character's left side: hair, sleeve, apron, trousers, boots",
   "back": "what is seen from behind. Say what is NOT there too: a plain band, no bow"
+ },
+ "materials": {
+  "the shirt": "linen",
+  "the apron with its band, bow and strings": "canvas",
+  "the trousers": "denim",
+  "the boots with their laces and soles": "leather",
+  "the metal buttons, rivets and eyelets": "metal"
  }
 }
 ```
+
+`materials` lists what the person wears and what each thing is made of. Name everything that is worn, six things at most,
+and put small metal parts last. The surfaces are `linen`, `cotton`, `canvas`, `burlap`, `denim`, `wool`, `knit`, `silk`,
+`felt`, `leather`, `suede`, `wood` and `metal`. Do not list skin or hair. Without `materials` everything is painted but
+nothing has a weave, and parts of one garment can take the colour of another.
 
 Add `describe.right` only when the two sides differ (a bow, a satchel). Otherwise the left side is mirrored.
 
@@ -37,23 +49,67 @@ python scripts\drawn_character\build.py work\porter\character.json --until views
 ```
 
 **Stop and look at `ref/`.** Is it the same person in the same clothes in every picture? A wrong picture becomes wrong
-geometry. Then:
+geometry. The `map-*.png` pictures are the same views in flat colours, one colour per line of `materials`: red, green,
+blue, yellow, magenta, cyan. Each garment must be one colour all over. Then:
 
 ```powershell
 python scripts\drawn_character\build.py work\porter\character.json --from scan
 ```
 
 Open `scratch/compare.jpg`. The model is `character.glb`: metres, feet on the floor, facing the viewer, three materials
-(`Skin`, `Hair`, `Outfit`), about 58,000 triangles. Give it to [the game review road](GAME_REVIEW.md) or to
-`run_rig_candidate.ps1`. For the road, start from this:
+(`Skin`, `Hair`, `Outfit`), about 65,000 triangles. Each material has a colour, a relief and a response picture
+(occlusion, roughness, metal), 8192 for the outfit and 4096 for skin and hair, also in `tex/final/`.
 
-```json
-"skin_materials": ["Skin"], "hair_materials": ["Hair"],
-"bind": {"sleeve_hold_cm": 9, "upperarm_reach_cm": 9, "leg_split_cm": 7},
-"hair_look": {"shading": "default", "specular": 0.12, "roughness": 0.8, "albedo": 0.65}
+The build also writes `game-review.json`, the recipe for [the game review road](GAME_REVIEW.md): height, materials, sleeves
+and, for a creature, its joints from the drawing. It is written once; change it as you like.
+
+```powershell
+scripts\run_game_review.ps1 -Recipe work\porter\game-review.json -OutputDirectory work\porter\game-V1 -Through finish
 ```
 
-`leg_split_cm` is for an apron or skirt front that hangs past the crotch. Leave it out for trousers.
+`-Through finish` only rigs, on the processor, in about a minute. Look at `02-landmarks/overlay-front.png` there: each dot
+must lie in the joint it stands for. Then run it without `-Through` (add `-Face` for a talking face) for the game.
+For an apron or a skirt front that hangs past the crotch, put `"apron": true` in the character file before building.
+
+## A cartoon or a creature
+
+The face and hand finders were trained on people. A goblin's face they miss or put in the wrong place, so say where it is,
+in pixels of `ref/front.png`:
+
+```json
+"face_points": {"l_eye": [589, 318], "r_eye": [437, 320], "mouth": [520, 420], "chin": [515, 495]},
+"settings": {"ears": "scan"}
+```
+
+`l_` is the character's own left, on the right of the picture. The middle of each eye, the middle of the closed mouth line
+and the lowest point of the chin are enough; the outlines are traced from there. `measure` stops and asks for these when it
+finds no face. With `face_points` in the file nothing is measured by human proportions any more: the scan keeps its own
+hands and ears, and the head is laid on the drawing by its outline. Its skeleton comes from the drawing too: shoulders,
+elbows, wrists, every finger joint, knees and ankles. Placed by human shares, a goblin's shoulders were at eye level.
+
+If the artist also drew the side or the back, save it as `ref/left.png` (or `right`, `back`) and add `"drawn": ["front", "left"]`.
+A real drawing beats a made one. It must show the same pose at the same height as the front.
+
+## A talking face
+
+```json
+"face": "talking"
+```
+
+This needs GNM set up once, as [BODY_FIT.md](BODY_FIT.md) says; [FACE_RIG.md](FACE_RIG.md) has the expressions. GNM's face is
+bent onto the character's, sewn into the head, and given real eyeballs with the drawn irises, teeth, a tongue and 68
+expressions. The model with the expressions is `face/rig/character-face.glb`; `rac face-live` shows it moving with a webcam.
+
+| Look at | Good | If not |
+|---|---|---|
+| `scratch/face-marks.jpg` | A line round each eye opening, one along the mouth, one round each tusk | Correct `face_points` |
+| `scratch/face-points.jpg` | Dots on the brows, the sides of the nose, the lips and the jaw, none on an ear or a lock of hair | Correct `face_points`; hair over a brow is allowed |
+| `scratch/face-fit.jpg` | Resting, open mouth, blink, half blink, smile and pucker, each without holes round the eyes | The scan of the head is poor there: another `"scan_seed"` |
+| `scratch/faces.jpg` | The finished model in eight expressions: the smile shows teeth and no lining outside the lips, both eyes shut in the blink | Lining or inner lip outside the mouth: check the mouth line in `face-marks.jpg` first |
+
+A cartoon mouth already runs from cheek to cheek, so a full human grin has nowhere to go. The steps hold each expression to
+what the face has room for, let it follow the curve of the cheeks and take the skin beside the lips along. Eyeballs larger
+than a person's narrow behind the lids, or they would show through the temples. None of this has a setting.
 
 ## What it needs
 
@@ -62,7 +118,8 @@ Open `scratch/compare.jpg`. The model is `character.glb`: metres, feet on the fl
 | `RAC_COMFY_ROOT` | ComfyUI with the Qwen-Image-Edit-2511 weights (about 18 GB of card memory) | `views` |
 | `RAC_LEGACY_ROOT` | the studio tree of [AI_STAGES_SETUP.md](AI_STAGES_SETUP.md) (about 10 GB of card memory) | `scan`, sharpening |
 | `RAC_DWPOSE_MODEL` | `dw-ll_ucoco_384_bs5.torchscript.pt` | `measure`, `fit` |
-| `RAC_HUMAN_TEMPLATE` | an hm08 template from `scripts/blender/export_human_template.py`; use `--gender 1` for a man, `0` for a woman | `pieces` |
+| `RAC_GNM_PYTHON`, `RAC_GNM_ROOT`, `GNM_CACHE_DIR` | GNM, see [BODY_FIT.md](BODY_FIT.md) | `pieces`, only for a talking face |
+| `RAC_HUMAN_TEMPLATE` | an hm08 template from `scripts/blender/export_human_template.py`; use `--gender 1` for a man, `0` for a woman | `label`, `pieces` |
 
 The scans wait their turn on the workstation's GPU reservation. Everything after them runs on the CPU, about 6 minutes.
 You can draw the views elsewhere and drop them into `ref/`; pictures that exist are kept.
@@ -78,8 +135,30 @@ Each step leaves a picture. Look at the first one that is wrong, fix that step, 
 | `scan` | `candidates/*/candidate.glb` | Whole hands and feet, nothing fused | Fix the views first. Then another `"scan_seed"` |
 | `fit` | `scratch/fit.jpg` | The green outline lies on the drawing | A sleeve or hem far out means the scan differs from the drawing: rescan |
 | `label` | `scratch/seg.jpg`, `lab-head.jpg`, `lab-body.jpg` | Hair green, skin pink, cloth red; the cuff where the drawing has it | Usually hair or skin the colour of the cloth. See the note below |
+| `label` | `scratch/lab-head.jpg` | Whole ears, one on each side, at the height of the drawn ones | `"ears": "scan"` keeps the scan's own ears, for hair that hides them |
+| `label` | `scratch/neckline.jpg` | The green line follows the open collar down to the point of the V | Shirt and skin of one colour. List the shirt in `materials` and run again from `views` |
+| `label` | `scratch/materials.jpg`; `scratch/label.log` says how far each outline is off | Every garment one colour, edges on the drawing's edges | Over 8% off: delete that `ref/map-*.png` and run `--from views` to draw it again |
+| `pieces` | `scratch/lab-cut.jpg` | Smooth borders between skin, hair and cloth, no crumbs | Fix `label` first; the cut only follows it |
 | `label` | `body/left.png`, `right.png`, `back.png` beside `ref/front.png` | Waist, hem, boot tops and soles at the same height in all four; `scratch/label.log` lists the rows it matched | Redraw that view: a garment drawn much longer than in front cannot be matched |
 | `sheet` | `scratch/compare.jpg` | Matches the drawing in front, and plausible from the sides | Blurred: no picture sees that spot, or a view is out of line. Check `head/views.json` |
+
+How a common fault looks on the model, and where it comes from:
+
+| On the model | Cause | Do this |
+|---|---|---|
+| Cloth paint on the skin, or skin paint on the collar | The cut is not where the paint changes | Look at `lab-cut.jpg`, then `neckline.jpg` |
+| A patch of one garment has another garment's colour | It is missing from `materials`, or its coded picture is wrong | Look at `materials.jpg` |
+| Skin looks like plastic | The rig recipe sets its own skin roughness | Leave `skin_look` out: the skin brings its own |
+| Weave far too large | The height in `height_m` is wrong | Correct it; surfaces are in real millimetres |
+| A button there twice, or squeezed | It is missing from the coded picture of the side it faces | `metal` must list the buttons in `materials`; look for them in `scratch/materials.jpg` |
+| Pale patches at the soles | The shadow on the drawing's floor | `materials.jpg` must leave the shadow black; list the shoes in `materials` |
+| A strap or belt twice, or with a rim in a third garment's colour | The side picture has it a little elsewhere, or the coded picture blurred its edge | Both are corrected when the garments' colours differ clearly. Two browns are left as coded: redraw `ref/map-*.png` |
+| A creature's collar has a rim of skin | The scan's collar is higher than the drawn one | Corrected in `label`; the log says `collar rim taken for neck` |
+| Streaks on the lids when he blinks | A brow close above the eye painted onto the folded lid | Lids take the colour of the skin round the eye. If it shows, look at `scratch/faces.jpg` and give the brow's place in `face_points` |
+| A thin lip on the floor round the soles | The scan took the drawn floor shadow for a surface | Taken in by `pieces`; the log says how wide it was |
+| White or grey marks along a boot or an edge | The paper or the shadowed floor of a drawing counted as clothes | Trimmed off every picture by `paint`; clothes that are white all over keep all but their rim |
+| A small dark mark on a creature's face | A drawn eye, brow or lock lands beside the modelled one | Dropped in `paint` when it is small. A large one means a view is out of line |
+| Laces or seams drawn twice | Two views disagree about where they are | Redraw the side view |
 
 `label` learns the colours of skin, hair and cloth from each drawing. Skin and cloth of nearly the same colour are the
 hard case; the cuff is still found, because it is fitted as one slanted ring round the forearm.
@@ -91,11 +170,15 @@ Optional settings go under `"settings"` in the character file:
 | `cloth_colours` | 5 | How many cloth colours are matched between the drawing and the other pictures |
 | `seat_rounds` | 500 | How much the seat of the trousers is loosened; 0 keeps the scan's |
 | `bare_legs` | `false` | `true` for shorts or a skirt: skin-coloured parts below the hip are skin, not brown boots |
+| `ears` | `template` | `scan` keeps the scan's ears; with `face_points` that is the default |
+| `hands` | `template` | `scan` keeps the scan's hands, for gloves and claws; with `face_points` that is the default |
+| `outfit_texture` | 8192 | Size of the outfit's pictures; 4096 for a small card |
 | `palms` | `as drawn` | `flat` keeps the template's palm square to the viewer |
 
 ## Known limits
 
-- Eyes are painted on. For a speaking face use [FACE_RIG.md](FACE_RIG.md).
+- Without `"face": "talking"` the eyes are painted on.
 - Strips no picture sees (inside of the arms, under an apron's edge) are filled from the cloth beside them, not drawn.
-- The hands are the template's shape at the drawing's size. Gloves and rings are not modelled.
+- The hands and ears are the template's shape at the drawing's size. Gloves and rings are not modelled.
+- One smooth surface runs from skin to cloth. A collar or cuff has thickness, but nothing is modelled under the clothes.
 - Long skirts, capes and hair over the shoulders are untested.

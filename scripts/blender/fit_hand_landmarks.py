@@ -209,8 +209,14 @@ report = {'schema': 'reference-asset-compiler.hand-landmark-fit.v1', 'source_mes
           'hands': {}}
 fitted = {k: v.copy() for k, v in joints.items()}
 for side in ('l', 'r'):
+    if side in (land.get('fingers_from_drawing') or []):         # each finger is already where the drawing shows it
+        report['hands'][side] = {'kept': 'finger joints from the drawing'}
+        continue
     idx, fore = grow_hand(side)
     pts = co[idx]
+    if len(pts) < 50:
+        raise RuntimeError(f'hand_{side}: only {len(pts)} points of the model lie past the wrist joint. Look at the overlay '
+                           'pictures of the landmark step: the wrist is not on the wrist.')
     wrist = joints['hand_' + side]
     names = hand_names(side)
     # the hand's own surface, for inside/outside

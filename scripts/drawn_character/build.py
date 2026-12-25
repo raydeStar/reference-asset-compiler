@@ -7,10 +7,13 @@ after `views` (is it the same person, with the same clothes, from every side?) a
 docs/DRAWN_CHARACTER.md has the character file, the settings and what each step's picture should show.
 
 Environment: RAC_COMFY_ROOT (views), RAC_LEGACY_ROOT (scan, sharpening), RAC_DWPOSE_MODEL (dw-ll_ucoco_384_bs5.torchscript.pt),
-RAC_HUMAN_TEMPLATE (the hm08 template .npz the hands come from).
+RAC_HUMAN_TEMPLATE (the hm08 template .npz the hands and ears come from).
 """
 import argparse
+import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import time
@@ -30,28 +33,76 @@ def need(name):
     return v
 
 
+def run(together, env, log):
+    """Commands that do not depend on each other, side by side; their output goes to the log one after another."""
+    at = [open(f'{log}.{i}', 'w+', encoding='utf-8', errors='replace') for i in range(len(together))]
+    jobs = [subprocess.Popen(c, env=env, stdout=f, stderr=subprocess.STDOUT) for c, f in zip(together, at)]
+    bad = any([j.wait() for j in jobs])
+    with open(log, 'a', encoding='utf-8') as out:
+        for f in at:
+            f.seek(0)
+            out.write(f.read())
+            f.close()
+            os.remove(f.name)
+    return bad
+
+
 def commands(step, path, before):
+    """What to run, in order. A list of commands in place of one means side by side."""
     work, py = path.parent, lambda s, *a: [sys.executable, '-W', 'ignore', str(HERE / s), str(path), *a]
     blend = lambda s, *a: [str(find_blender()), '-b', '--factory-startup', '--python-exit-code', '1', '--python', str(HERE / s), '--', *a]  # noqa: E731
     if step == 'measure':
         out = []
-        if not (work / 'scratch/front4.png').exists():
-            studio = Path(need('RAC_LEGACY_ROOT'))
-            out.append([str(studio / '.venv-hy3d21/Scripts/python.exe'), str(HERE / 'sharpen.py'),
-                        str(studio / 'upstream/Hunyuan3D-2.1/hy3dpaint/ckpt/RealESRGAN_x4plus.pth'), str(work / 'ref/front.png'),
-                        str(work / 'scratch/front4.png')])
+        drawn = json.loads(path.read_text(encoding='utf-8')).get('drawn', [])
+        for v in dict.fromkeys(['front', *drawn]):
+            if not (work / f'scratch/{v}4.png').exists():
+                studio = Path(need('RAC_LEGACY_ROOT'))
+                out.append([sys.executable, str(HERE.parents[1] / 'src/reference_asset_compiler/gpu_reservation.py'), '5000',
+                            str(studio / '.venv-hy3d21/Scripts/python.exe'), str(HERE / 'sharpen.py'),
+                            str(studio / 'upstream/Hunyuan3D-2.1/hy3dpaint/ckpt/RealESRGAN_x4plus.pth'), str(work / f'ref/{v}.png'),
+                            str(work / f'scratch/{v}4.png')])
         return [*out, py('measure.py', '--model', need('RAC_DWPOSE_MODEL'))]
     if step == 'fit':
         return [py('measure.py', '--model', need('RAC_DWPOSE_MODEL'), '--back'), py('fit_scans.py', '--model', need('RAC_DWPOSE_MODEL'))]
+    if step == 'label':
+        need('RAC_HUMAN_TEMPLATE')
     if step == 'pieces':
         need('RAC_HUMAN_TEMPLATE')
+        return [py('pieces.py', '--prepare'), blend('fuse.py', str(work)), py('pieces.py'), py('face.py')]
     if step == 'reduce':
         return [blend('reduce.py', str(work))]
     if step == 'paint':
-        return [py('paint.py'), blend('export_glb.py', str(work), str(work / 'character.glb'))]
+        out = [[py('paint.py', '--only', m) for m in ('Skin', 'Hair', 'Outfit')], blend('export_glb.py', str(work), str(work / 'character.glb'))]
+        if json.loads(path.read_text(encoding='utf-8')).get('face') == 'talking':      # GNM's 68 expressions onto the finished model
+            to = work / 'face/rig'
+            shutil.rmtree(to, ignore_errors=True)
+            parts = [x for p in ('skin=Skin', 'eyes=Eyes', 'upper_teeth=Teeth_upper', 'lower_teeth=Teeth_lower', 'tongue=Tongue') for x in ('--node', p)]
+            out.append([sys.executable, '-c', 'import sys; sys.path.insert(0, sys.argv.pop(1)); from reference_asset_compiler.cli import main; sys.exit(main())',
+                        str(HERE.parents[1] / 'src'), 'face-rig', str(work / 'character.glb'), str(to), '--shapes', str(work / 'face/fitted.npz'), '--placement',
+                        str(work / 'face/placement.json'), '--teeth-back-mm', '0', '--teeth-scale', '1', '--no-lid-paint', '--sewn', *parts])
+        return out
     if step == 'sheet':
-        return [py('sheet.py', str(work / 'character.glb'), str(work / 'scratch/compare.jpg'), *(['--before', before] if before else []))]
+        out = py('sheet.py', str(work / 'character.glb'), str(work / 'scratch/compare.jpg'), *(['--before', before] if before else []))
+        return [[out, py('faces.py')]] if json.loads(path.read_text(encoding='utf-8')).get('face') == 'talking' else [out]
     return [py({'views': 'make_views.py'}.get(step, step + '.py'))]
+
+
+def recipe(path):
+    """The game review recipe for this character (docs/GAME_REVIEW.md), with what only this build knows filled in."""
+    spec, work = json.loads(path.read_text(encoding='utf-8')), path.parent
+    height, talking = spec['height_m'] * 100, spec.get('face') == 'talking'
+    hold = round(9 * height / 175)                      # cloth is held close to the arm in proportion to the wearer
+    name = ''.join(w[:1].upper() + w[1:] for w in re.split(r'[^A-Za-z0-9]+', spec.get('name') or work.name) if w)
+    out = {'schema': 'reference-asset-compiler.game-review-recipe.v1', 'name': name if name[:1].isalpha() else 'C' + name, 'version': 'V1',
+           'source': 'face/rig/character-face.glb' if talking else 'character.glb', 'height_cm': [round(height * .9), round(height * 1.1)],
+           'character_tier': 'hero', 'skin_materials': ['Skin'], 'hair_materials': ['Hair'],
+           'bind': {'sleeve_hold_cm': hold, 'upperarm_reach_cm': hold, **({'leg_split_cm': round(7 * height / 175)} if spec.get('apron') else {})},
+           'hair_look': {'shading': 'default', 'specular': .12, 'roughness': .8, 'albedo': .65}}
+    if talking:
+        out['face_bones'] = True
+    if spec.get('face_points'):                         # no grown person: joints from the drawing, and no human body to check them with
+        out.update(drawn_points='points.json', body_fit=False)
+    return out
 
 
 def main():
@@ -70,13 +121,16 @@ def main():
         if step not in ('views', 'scan', 'measure'):
             env['CUDA_VISIBLE_DEVICES'] = ''           # these never need the card, so they never queue for it
         log = path.parent / f'scratch/{step}.log'
-        with open(log, 'w', encoding='utf-8') as f:
-            for c in commands(step, path, a.before):
-                if subprocess.call(c, env=env, stdout=f, stderr=subprocess.STDOUT):
-                    f.flush()
-                    print(log.read_text(encoding='utf-8', errors='replace')[-2500:])
-                    raise SystemExit(f'stopped at {step}; the whole log is {log}')
+        log.write_text('')
+        for c in commands(step, path, a.before):
+            if run(c if isinstance(c[0], list) else [c], env, log):
+                print(log.read_text(encoding='utf-8', errors='replace')[-2500:])
+                raise SystemExit(f'stopped at {step}; the whole log is {log}')
         print(f'{step} {time.time() - start:.0f} s', flush=True)
+    to = path.parent / 'game-review.json'
+    if a.until == STEPS[-1] and not to.exists():        # an edited one is yours
+        to.write_text(json.dumps(recipe(path), indent=1), encoding='utf-8')
+        print(f'wrote {to}: the recipe for scripts/run_game_review.ps1')
 
 
 if __name__ == '__main__':

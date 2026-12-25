@@ -1,17 +1,19 @@
-"""The labelled scans -> pieces: outfit, forearms, chest behind the collar, face, hair, and template hands with real fingers.
+"""The two scans, a pair of drawn-to-measure ears and two template hands -> the pieces the game mesh is made of.
 
-  python pieces.py <character.json>
+  python pieces.py <character.json> --prepare      then fuse.py in Blender, then      python pieces.py <character.json>
 
-The close-up scan's collar lands on the body's shirt; pieces overlap by a few millimetres so no view sees between them.
-Hands are the MakeHuman hm08 template's (scripts/blender/export_human_template.py; RAC_HUMAN_TEMPLATE names the .npz): each
-finger bone turns and stretches onto the drawing's, and the wrist runs into the scan's own forearm.
+`--prepare` leans the head scan onto the body scan; fuse.py makes one closed surface of them; this then cuts that surface
+into outfit, hair, face and arms along smooth lines. Neighbours share their border exactly, so nothing shows between them.
+Writes body/pieces.npz and scratch/lab-cut.jpg.
 """
 import os
 import sys
 
+import cv2
 import numpy as np
-from common import CLOTH, HAIR, SKIN, Character, averaging, compact, graph, normals
+from common import CLOTH, HAIR, SKIN, Character, at_neckline, averaging, big_pieces, compact, graph, head_rules, islands, look, normals, zbuf
 from reference_asset_compiler import template_hands as th
+from scipy import sparse
 from scipy.interpolate import RBFInterpolator
 from scipy.spatial import cKDTree
 
@@ -20,24 +22,92 @@ BODY_VERTS = 13380        # hm08's own skin; the rest are helper shapes
 out = {}
 
 
-def piece(P, T, m, name, sink=None):
-    V = P if sink is None else P + sink
-    V, t, _ = compact(V, T[m[T].all(1)])
+def piece(P, T, m, name):
+    piece_of(P, T[m[T].all(1)], name)
+
+
+def piece_of(P, T, name):
+    V, t, _ = compact(P, T)
     out[name + '_V'], out[name + '_T'] = V.astype(np.float32), t
     print(name, len(V))
 
 
-def grow(m, T, P, rings, dist):
-    """The mask spread over the surface, and how far each vertex is from where it began."""
-    g, cur = graph(T, len(P)), m.copy()
-    for _ in range(rings):
-        cur |= (g @ cur.astype(np.float32)) > 0
-    d, _ = cKDTree(P[m][::3]).query(P, workers=-1, distance_upper_bound=dist * 1.5)
-    return (cur & (d < dist)) | m, np.where(m, 0, np.minimum(d, dist))
+def split(P, T, F):
+    """Cut the triangles where one class gives way to another, so a border is a smooth line and not a row of teeth.
+
+    F holds how strongly each vertex belongs to each class, smooth over the surface. Returns the mesh with the new vertices
+    and each triangle's class."""
+    F = F.copy()
+    kind = np.full(len(T), -1)
+    for k in range(F.shape[1] - 1):
+        d = F[:, k] - F[:, k + 1:].max(1)
+        live = kind < 0
+        e0 = np.abs(d)
+        # a vertex almost on the line goes onto it: no slivers
+        E = np.unique(np.sort(np.concatenate([T[live][:, [0, 1]], T[live][:, [1, 2]], T[live][:, [2, 0]]]), 1), axis=0)
+        X = E[d[E[:, 0]] * d[E[:, 1]] < 0]
+        t = e0[X[:, 0]] / (e0[X[:, 0]] + e0[X[:, 1]])
+        d[X[t < .12, 0]] = 0
+        d[X[t > .88, 1]] = 0
+        X = X[d[X[:, 0]] * d[X[:, 1]] < 0]
+        t = np.abs(d[X[:, 0]]) / (np.abs(d[X[:, 0]]) + np.abs(d[X[:, 1]]))
+        n = len(P)
+        P = np.concatenate([P, P[X[:, 0]] * (1 - t)[:, None] + P[X[:, 1]] * t[:, None]])
+        F = np.concatenate([F, F[X[:, 0]] * (1 - t)[:, None] + F[X[:, 1]] * t[:, None]])
+        d = np.r_[d, np.zeros(len(X))]
+        key = X[:, 0].astype(np.int64) * n + X[:, 1]                # sorted, as np.unique leaves them
+
+        def on(i, j):
+            q = np.minimum(i, j).astype(np.int64) * n + np.maximum(i, j)
+            at = np.minimum(np.searchsorted(key, q), max(len(key) - 1, 0))
+            return np.where(key[at] == q, n + at, -1) if len(key) else np.full(len(i), -1)
+        out_T, out_k = [T[~live]], [kind[~live]]
+        t0 = T[live]
+        m = np.stack([on(t0[:, i], t0[:, (i + 1) % 3]) for i in range(3)], 1)
+        c = (m >= 0).sum(1)
+        out_T.append(t0[c == 0])
+        for i in range(3):
+            u, v, w, a = t0[:, i], t0[:, (i + 1) % 3], t0[:, (i + 2) % 3], m[:, i]
+            q = (c == 1) & (a >= 0)                                # the line runs into the opposite corner
+            out_T += [np.stack([u, a, w], 1)[q], np.stack([a, v, w], 1)[q]]
+            q = (c == 2) & (m[:, (i + 1) % 3] < 0)                 # it crosses the two edges that meet at u
+            b_ = m[:, (i + 2) % 3]
+            out_T += [np.stack([u, a, b_], 1)[q], np.stack([a, v, w], 1)[q], np.stack([a, w, b_], 1)[q]]
+        new = np.concatenate(out_T[1:])
+        kind = np.r_[out_k[0], np.where(d[new].sum(1) > 0, k, -1)]
+        T = np.concatenate([out_T[0], new]).astype(np.int32)
+    kind[kind < 0] = F.shape[1] - 1
+    return P, T, kind
+
+
+def borders(P, T, lab, sure, classes, rounds=150, plain=12):
+    """Labels -> smooth class strengths whose borders settle into the creases, where cloth really meets skin.
+
+    Where no picture saw the surface (`sure` near 0: the inside of a collar) it follows what it is joined to without a crease."""
+    N = normals(P, T)
+    g = graph(T, len(P)).tocoo()
+    i, j = g.row, g.col
+    d = P[j] - P[i]
+    fold = np.einsum('ij,ij->i', N[i] - N[j], d) / (np.einsum('ij,ij->i', d, d) + 1e-12)    # above 0 in a crease, per metre
+    W = sparse.csr_matrix((np.exp(-np.clip(fold, 0, 600) / 60), (i, j)), g.shape)
+    M = sparse.diags(1 / np.maximum(np.asarray(W.sum(1)).ravel(), 1e-9)) @ W
+    X0 = np.eye(classes, dtype=np.float32)[lab]
+    M = M.astype(np.float32)
+    keep = (.002 + .06 * sure[:, None]).astype(np.float32)
+    X = X0 * (sure[:, None] > .2)
+    for _ in range(rounds):
+        X = (1 - keep) * (M @ X) + keep * X0 * (sure[:, None] > .2)
+    X /= X.sum(1, keepdims=True) + 1e-9
+    M = averaging(g.tocsr()).astype(np.float32)
+    for _ in range(plain):
+        X = M @ X
+    return X
 
 
 def drape(c, P, T, fr):
     """Trousers read skin tight at the seat in a scan: let the cloth hang. And taper the forearms, which come out round."""
+    if c.creature:                                                 # neither is so of a cartoon body, drawn round
+        return P
     k, hip = c.k, c.joint('l_hip')[1]
     M = averaging(graph(T, len(P)))
     seat = c.opt('seat_z', .846) * hip
@@ -66,55 +136,58 @@ def drape(c, P, T, fr):
     return P
 
 
-def head_pieces(c, P, T, lab, B, NB, lb):
-    r, hz = c.r, c.hz
-    n0 = (lab == HAIR) & (np.abs(P[:, 0]) < .045 * r) & (P[:, 2] < hz(1.545)) & (P[:, 1] < c.face_y)
-    lab = np.where(n0, SKIN, lab)
-    N = normals(P, T)
+def onto_body(c, P, T, B, BT):
+    """Where the close-up head meets the body scan it leans onto the body's own shirt. Returns the join too."""
+    N, NB = normals(P, T), normals(B, BT)
+    zs = P[:, 2].min() + .013
+    if c.creature:                                   # a big head's close-up shows his elbows too: it rules from the shoulders up
+        zs = max(zs, c.joint('l_shoulder')[1])
+    xs = np.percentile(np.abs(P[(P[:, 2] < zs + .01) & (P[:, 2] > zs - .02), 0]), 99.5) - .022
 
-    def inside(X):      # above this line: the close-up's collar and neck; below it the body's shirt
-        return np.minimum(X[:, 2] - hz(1.352), .128 * r - np.abs(X[:, 0]))
-    near = np.flatnonzero((lab != HAIR) & (P[:, 2] < hz(1.44)) & (inside(P) > -.012))
-    up = np.flatnonzero((B[:, 2] > hz(1.28)) & (B[:, 2] < hz(1.45)) & (lb != 2) & (np.abs(B[:, 0]) < .2 * r))
-    w = np.clip(1 - (inside(P[near]) - .004) / .030, 0, 1)
-    w = w * w * (3 - 2 * w)
-    band = near[(inside(P[near]) < .034) & (np.abs(N[near, 1]) > .35)]
-    band = np.random.default_rng(1).choice(band, min(2500, len(band)), replace=False)
-    Q, R = [], []
-    for sg in (-1, 1):
-        i, k = band[N[band, 1] * sg > .35], up[NB[up, 1] * sg > .2]
-        d, j = cKDTree(B[k][:, [0, 2]]).query(P[i][:, [0, 2]], k=4)
-        y = B[k][j, 1]
-        o = (y.min(1) if sg < 0 else y.max(1)) - P[i, 1]
-        ok = (d[:, 3] < .006) & (np.abs(o) < .04)
-        Q.append(P[i][ok]), R.append(o[ok])
-    Q, R = np.concatenate(Q), np.concatenate(R)
-    print('collar moves mm', np.percentile(R * 1000, [5, 50, 95]).round(1))
-    rb = RBFInterpolator(Q, R, kernel='linear', smoothing=.05, neighbors=200)
-    dy = np.concatenate([rb(q) for q in np.array_split(P[near], 30)])
-    _, jj = cKDTree(P[near]).query(P[near], k=24)
-    dy = dy[jj].mean(1)[jj].mean(1)
-    P[near, 1] += dy * w
-    N = normals(P, T)
-    P[near] += N[near][jj].mean(1) * (w * np.interp(inside(P[near]), [-.006, .004], [-.0012, .0009]))[:, None]
-    N = normals(P, T)
-    low = (inside(P) > -.006) | (P[:, 2] > hz(1.44))
-    skin = (lab == SKIN) & low
-    g, d = grow(skin, T, P, 30, .007)
-    g &= low & ((lab != CLOTH) | ((P[:, 2] < hz(1.44)) & (d < .0035)))     # further under, it comes out through a thin collar
-    piece(P, T, g, 'face', -N * np.where(skin, 0, np.clip(d / .003, 0, 1) * .0025)[:, None])
-    piece(P, T, grow(lab == HAIR, T, P, 2, .002)[0], 'hair')
-    piece(P, T, grow((lab == CLOTH) & low, T, P, 2, .002)[0], 'collar')
-    return inside
+    def inside(X):                                   # above 0 the head's scan rules, below it the body's
+        return np.minimum(X[:, 2] - zs, xs - np.abs(X[:, 0]))
+    in_ = inside(P)
+    near = np.flatnonzero(in_ < .10)
+    pick = near[np.abs(in_[near]) < .012]
+    pick = np.random.default_rng(1).choice(pick, min(4000, len(pick)), replace=False)
+    d, j = cKDTree(np.c_[B, NB * .02]).query(np.c_[P[pick], N[pick] * .02], workers=-1)
+    o = B[j] - P[pick]
+    ok = (np.linalg.norm(o, axis=1) < .06) & ((NB[j] * N[pick]).sum(1) > .6)
+    o = (o * NB[j]).sum(1, keepdims=True) * NB[j]    # towards or away from the shirt, never along it
+    print('collar moves mm', np.percentile(np.linalg.norm(o[ok], axis=1) * 1000, [5, 50, 95]).round(1), 'join at', round(zs, 3), round(xs, 3))
+    rb = RBFInterpolator(P[pick][ok], o[ok], kernel='linear', smoothing=.1, neighbors=150)
+    mv = np.concatenate([rb(q) for q in np.array_split(P[near], 30)])
+    _, jj = cKDTree(P[near]).query(P[near], k=24, workers=-1)
+    mv = mv[jj].mean(1)[jj].mean(1)
+    w = np.clip(1 - (in_[near] - .008) / .09, 0, 1)
+    P = P.copy()
+    P[near] += mv * (w * w * (3 - 2 * w))[:, None]
+    return P, (zs, xs, .012)
+
+
+def own_hands(c, B, fr):
+    """The scan keeps its hands (a creature's, a glove's): only where the drawn joints lie inside them, for the paint."""
+    wrists = []
+    for s, sd in (('l', 1), ('r', -1)):
+        a2, el = c.metres(c.points['hands'][s]), c.joint(f'{s}_elbow')
+        A = B[(fr > -.02) & (B[:, 0] * sd > .5 * abs(el[0]))]
+        d, j = cKDTree(A[:, [0, 2]]).query(a2, k=60)
+        y = A[j, 1]
+        out[f'hand_{s}_J'] = np.c_[a2[:, 0], (y.min(1) + y.max(1)) / 2, a2[:, 1]]
+        wrists.append((s, sd, el, a2[0], None))
+    return wrists
 
 
 def hands(c, B, N, T, fr):
+    if c.opt('hands', 'scan' if c.creature else 'template') == 'scan':
+        return own_hands(c, B, fr)
     path = os.environ.get('RAC_HUMAN_TEMPLATE')
     if not path:
         raise SystemExit('set RAC_HUMAN_TEMPLATE to the hm08 template (.npz from scripts/blender/export_human_template.py)')
     z = np.load(path, allow_pickle=True)
     ix = {str(x): i for i, x in enumerate(z['bone_names'])}
     tv, tw = z['verts'].astype(float), z['weights'].astype(float)
+    wrists = []
     for s, sd in (('l', 1), ('r', -1)):
         a2 = c.metres(c.points['hands'][s])
         m = th.hand_vertices(tv, tw, ix, s, .3, .07)
@@ -170,8 +243,14 @@ def hands(c, B, N, T, fr):
         al = (V[u][:, [0, 2]] - wa) @ ax
         bw = np.clip((-.004 - al) / .032, 0, 1)
         bw = (bw * bw * (3 - 2 * bw))[:, None]
-        _, jj = cKDTree(B[arm]).query(V[u], k=8)
-        under = B[arm][jj].mean(1) - N[arm][jj].mean(1) * (.0015 * np.clip((-al - .042) / .015, 0, 1))[:, None]
+        A, An = B[arm], N[arm]
+        ring = lambda X, Y: round_the_arm((Y[:, [0, 2]] - wa) @ ax, Y, X, wa, ax)  # noqa: E731
+        near_ = np.abs((A[:, [0, 2]] - wa) @ ax + .036) < .04
+        A, An = A[near_], An[near_]
+        d, jj = cKDTree(ring(A, A)).query(ring(V[u], V[u]), k=6)
+        g = 1 / (d + .02)
+        g = (g / g.sum(1, keepdims=True))[..., None]
+        under = (A[jj] * g).sum(1) - (An[jj] * g).sum(1) * (.0015 * np.clip((-al - .042) / .015, 0, 1))[:, None]
         V[u] = V[u] * (1 - bw) + under * bw
         use = np.zeros(len(V), bool)
         use[u] = al > -.064
@@ -181,8 +260,21 @@ def hands(c, B, N, T, fr):
         J3 = Q.copy()
         J3[:, [0, 2]] = a2
         out[f'hand_{s}_J'] = J3
-        cut = (arm & (((B[:, [0, 2]] - wa) @ ax) < -.036)) | ((fr > -.02) & (fr <= 0) & (B[:, 0] * sd > 0))
-        piece(B, T, cut, 'arm_' + s, -N * (np.clip(-fr / .004, 0, 1) * .004)[:, None])
+        wrists.append((s, sd, el, wa, ax))
+    return wrists
+
+
+def round_the_arm(al, X, body, wa, ax):
+    """Places on a forearm as height along it and direction round its own middle, so a thin wrist finds the whole outline."""
+    bl = (body[:, [0, 2]] - wa) @ ax
+    at = np.arange(-.08, .0201, .004)
+    u = np.c_[(body[:, [0, 2]] - wa) @ [-ax[1], ax[0]], body[:, 1]]
+    lo, hi = (np.array([[f(u[np.abs(bl - a) < .006, i]) if (np.abs(bl - a) < .006).sum() > 5 else np.nan for i in (0, 1)] for a in at]) for f in (np.min, np.max))
+    ok = np.isfinite(lo[:, 0])
+    x = np.c_[(X[:, [0, 2]] - wa) @ [-ax[1], ax[0]], X[:, 1]]
+    v = np.stack([(x[:, i] - np.interp(al, at[ok], (lo + hi)[ok, i] / 2)) / np.interp(al, at[ok], (hi - lo)[ok, i] / 2) for i in (0, 1)], 1)
+    v /= np.linalg.norm(v, axis=1, keepdims=True) + 1e-9
+    return np.c_[al / .02, v]
 
 
 def turned(c, s, a2, tgt, src):
@@ -208,22 +300,146 @@ def turned(c, s, a2, tgt, src):
     return out_
 
 
+def no_lip(P, T, H, cell=.0008, over=.0015):
+    """The body without the paper-thin lip a scan leaves round the soles, where the drawing has a shadow on the floor: what lies
+    lower than a hundredth of the height comes in to the outline a little further up."""
+    up, floor = .016 * H, P[:, 2].min()
+    tri = P[T[(P[T][..., 2].min(1) < floor + up) & (P[T][..., 2].max(1) >= floor + up)]]
+    low = np.flatnonzero(P[:, 2] < floor + .012 * H)
+    if not len(tri) or not len(low):
+        return P
+    s = tri[..., 2] - floor - up
+    q = [np.where((s[:, i] * s[:, j] < 0)[:, None], tri[:, i] + (tri[:, j] - tri[:, i]) * (s[:, i] / np.where(s[:, i] == s[:, j], 1, s[:, i] - s[:, j]))[:, None], np.nan)[:, :2]
+         for i, j in ((0, 1), (1, 2), (2, 0))]
+    at = P[low][:, :2].min(0) - 8 * cell
+    size = np.ceil((P[low][:, :2].max(0) - at) / cell).astype(int) + 8
+    im = np.zeros(size[::-1], np.uint8)
+    for e in np.stack(q, 1):
+        e = e[np.isfinite(e[:, 0])]
+        if len(e) == 2:
+            a, b = np.round((e - at) / cell).astype(int).tolist()
+            cv2.line(im, a, b, 1)
+    ring, _ = cv2.findContours(im, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    inside = cv2.drawContours(np.zeros_like(im), ring, -1, 1, -1)
+    px = np.round((P[low][:, :2] - at) / cell).astype(int).clip(0, size - 1)
+    out = inside[px[:, 1], px[:, 0]] == 0
+    edge = np.concatenate([r[:, 0] for r in ring]) * cell + at
+    d, j = cKDTree(edge).query(P[low][:, :2], workers=-1)
+    far = out & (d > over)
+    P = P.copy()
+    away = (P[low[far]][:, :2] - edge[j[far]]) / d[far][:, None]
+    P[low[far], :2] = edge[j[far]] + away * over
+    print(f'a lip round the soles, {1000 * d[far].max():.0f} mm wide at most, taken in' if far.any() else 'no lip round the soles')
+    return P
+
+
+def prepare(c):
+    h, b = np.load(c.f('head/labelled.npz')), np.load(c.f('body/labelled.npz'))
+    shift = np.array([0, float(np.load(c.f('head/shift.npy'))), 0])
+    P, HT, lab = h['P'].astype(float) + shift, h['T'], h['l']
+    r, hz = c.r, c.hz
+    nose = P[(np.abs(P[:, 0]) < .01 * r) & (P[:, 2] > hz(1.45)) & (P[:, 2] < hz(1.52)), 1].min()
+    if not c.creature:                                             # a lock may hang over a cartoon's brow
+        lab = np.where((lab == HAIR) & (np.abs(P[:, 0]) < .045 * r) & (P[:, 2] < hz(1.545)) & (P[:, 1] < nose + .1145 * r), SKIN, lab)
+    B, T, lb, fr = drape(c, b['P'].astype(float), b['T'], b['fr']), b['T'], b['l'], b['fr']
+    B = no_lip(B, T, np.ptp(B[:, 2]))
+    np.savez(c.f('body/clean.npz'), P=B.astype(np.float32), T=T, l=lb, fr=fr)
+    P, join = onto_body(c, P, HT, B, T)
+    d = {'body_V': B.astype(np.float32), 'body_T': T, 'head_V': P.astype(np.float32), 'head_T': HT, 'head_l': lab, 'head_s': h['sure'], 'join': np.array(join), 'chin': np.array(c.chin_z)}
+    if (c.work / 'head/ears.npz').exists():
+        e = np.load(c.f('head/ears.npz'))
+        for s in 'lr':
+            d[f'ear_{s}_V'], d[f'ear_{s}_T'], d[f'ear_{s}_e'] = (e[s + '_V'] + shift).astype(np.float32), e[s + '_T'], e[s + '_e']
+    np.savez(c.f('body/fuse-in.npz'), **d)
+
+
+def ease(P, T, w, rounds):
+    """Smooth the surface where w is above 0."""
+    i, P = np.flatnonzero(w > 0), P.copy()
+    M = averaging(graph(T, len(P)))[i].astype(np.float64)
+    for _ in range(rounds):
+        P[i] += (w[i] * .8)[:, None] * (M @ P - P[i])
+    return P
+
+
+def calm(c, P, T, skin, z):
+    """Beside and behind the ears a scan leaves crumbs of hair on the skin: smooth them away, ears and face untouched."""
+    w = np.clip((np.abs(P[:, 0]) / c.r - .045) / .012, 0, 1) * np.clip((P[:, 2] - c.hz(1.425)) / .01, 0, 1) * np.clip(skin * 2 - .6, 0, 1)
+    nape = (P[:, 1] > np.median(P[P[:, 2] > c.hz(1.5), 1])) & (P[:, 2] > c.hz(1.40))
+    w = np.maximum(w, nape * np.clip(skin * 2 - .6, 0, 1)) * ('ear_l_V' in z)                # a scan's own ears are left alone
+    for s in 'lr':
+        if f'ear_{s}_V' in z:
+            e = z[f'ear_{s}_e'] > .6
+            d, _ = cKDTree(z[f'ear_{s}_V'][e]).query(P, workers=-1, distance_upper_bound=.02)
+            w *= np.clip((d - .0015) / .004, 0, 1)
+    # and across the back, where the two scans disagree most, ease the join
+    zs, xs, _ = z['join']
+    behind = np.clip((P[:, 1] - np.median(P[P[:, 2] > c.hz(1.5), 1])) / .03, 0, 1)
+    w = np.maximum(w, behind * np.clip(1.4 - np.abs(np.minimum(P[:, 2] - zs, xs - np.abs(P[:, 0]))) / .02, 0, 1) * np.clip(1 - skin * 4, 0, 1))
+    return ease(P, T, w, 120)
+
+
+def cut_up(c):
+    z, f, b = np.load(c.f('body/fuse-in.npz')), np.load(c.f('body/fused.npz')), np.load(c.f('body/clean.npz'))
+    P, T = big_pieces(f['P'].astype(float), f['T'], 3000)
+    up = lambda X: head_rules(z, X) > 0  # noqa: E731
+    B, H = b['P'].astype(float), z['head_V'].astype(float)
+    # every point of the one surface asks the scan it came from
+    kb, kh = ~up(B) & (b['l'] != 2), up(H)
+    S, L = [B[kb], H[kh]], [np.where(b['l'][kb] == 1, SKIN, CLOTH), z['head_l'][kh]]
+    A = [np.clip((np.abs(b['fr'][kb]) - .012) / .015, 0, 1), z['head_s'][kh]]                     # a cuff's line is only known to a centimetre
+    for s in 'lr':
+        if f'ear_{s}_V' in z:
+            e = z[f'ear_{s}_e'] > .3
+            A.append(np.ones(e.sum()))
+            S.append(z[f'ear_{s}_V'][e].astype(float))
+            L.append(np.full(e.sum(), SKIN))
+    _, j = cKDTree(np.concatenate(S)).query(P, workers=-1)
+    lab, sure = np.concatenate(L)[j], np.concatenate(A)[j]
+    order = np.array([0, 1, 2, 0])                                 # skin, hair, cloth -> 1, 2, 0
+    lab = islands(order[lab], graph(T, len(P)), (1500, 700, 1500))
+    F = borders(P, T, lab, sure, 3)
+    if (c.work / 'body/neckline.npz').exists():                    # the drawn edge of an open shirt, to the point of the V
+        far, trust = at_neckline(c, P)
+        at, dep = np.c_[(P[:, 0] + .2) * 1000, (P[:, 2].max() - P[:, 2]) * 1000], P[:, 1] - P[:, 1].min()
+        Z = zbuf(at - .5, dep, T, int(at[:, 1].max()) + 2, 400)
+        x, y = np.clip(at[:, 0].astype(int), 0, 399), at[:, 1].astype(int)
+        w = trust * np.clip(2 - (dep - Z[y, x]) / .010, 0, 1)                 # what the viewer sees, ledges and their undersides too
+        s = np.clip(.5 + far / .012, 0, 1)
+        F = F * (1 - w[:, None]) + w[:, None] * np.stack([1 - s, s, 0 * s], 1)
+        P = ease(P, T, w * np.clip(far / .002, 0, 1), 500)                    # the scan's own, higher, collar edge is not on his chest
+    P = calm(c, P, T, F[:, 1], z)
+    P, T, kind = split(P, T, F)
+    N = normals(P, T)
+    for k, name in ((0, 'outfit'), (2, 'hair')):
+        piece_of(P, T[kind == k], name)
+    skin = T[kind == 1]
+    mid = P[skin].mean(1)
+    face = np.ones(len(skin), bool)
+    for s, sd, el, wa, ax in hands(c, B, normals(B, b['T']), b['T'], b['fr']):
+        if ax is None:                                              # his own hands: arm and hand stay one piece
+            arm = (mid[:, 0] * sd > .5 * abs(el[0])) & (mid[:, 2] < c.joint(f'{s}_shoulder')[1])
+            face &= ~arm
+            piece_of(P, skin[arm], 'arm_' + s)
+            continue
+        arm = (mid[:, 0] * sd > .5 * abs(el[0])) & (((mid[:, [0, 2]] - el) @ ax) > -.1)
+        face &= ~arm
+        al = ((P[:, [0, 2]] - wa) @ ax + .036) / .002                # up to just past the wrist, where the hand takes over
+        V, t, kk = split(P, skin[arm], np.stack([np.clip(.5 - al, 0, 1), np.clip(.5 + al, 0, 1)], 1))
+        piece_of(V, t[kk == 0], 'arm_' + s)
+    piece_of(P, skin[face], 'face')
+    look(P, N, np.array([(200, 60, 50), (255, 205, 170), (60, 170, 60)])[F_label(P, T, kind)], c.f('scratch/lab-cut.jpg'),
+         (-.18 * c.r, .18 * c.r, c.hz(1.30), c.hz(1.69)))
+    c.save('body/pieces.npz', **out)
+
+
+def F_label(P, T, kind):
+    lab = np.zeros(len(P), int)
+    for k in range(3):
+        lab[T[kind == k]] = k
+    return lab
+
+
 if __name__ == '__main__':
     c = Character(sys.argv[1])
-    h, b = np.load(c.f('head/labelled.npz')), np.load(c.f('body/labelled.npz'))
-    shift = float(np.load(c.f('head/shift.npy')))
-    P = h['P'].astype(float) + [0, shift, 0]
-    nose = P[(np.abs(P[:, 0]) < .01 * c.r) & (P[:, 2] > c.hz(1.45)) & (P[:, 2] < c.hz(1.52)), 1].min()
-    c.face_y = nose + .1145 * c.r
-    B, T, lb, fr = drape(c, b['P'].astype(float), b['T'], b['fr']), b['T'], b['l'], b['fr']
-    N = normals(B, T)
-    np.savez(c.f('body/clean.npz'), P=B.astype(np.float32), T=T, l=lb, fr=fr)
-    inside = head_pieces(c, P, h['T'], h['l'], B, N, lb)
-    keep = ~((inside(B) > .010) & (B[:, 2] < c.hz(1.5))) & (B[:, 2] < c.hz(1.45))
-    edge = np.clip((inside(B) + .002) / .010, 0, 1)
-    piece(B, T, grow((lb == 0) & keep, T, B, 1, .004)[0] & keep, 'outfit', -N * (edge * .0015)[:, None])
-    v = (lb == 1) & (B[:, 2] > c.hz(1.25)) & (np.abs(B[:, 0]) < .16 * c.r)
-    if v.sum() > 50:
-        piece(B, T, grow(v, T, B, 6, .012)[0] & keep, 'chest', -N * (np.where(v, 0, .002) + edge * .0015)[:, None])
-    hands(c, B, N, T, fr)
-    c.save('body/pieces.npz', **out)
+    prepare(c) if '--prepare' in sys.argv else cut_up(c)

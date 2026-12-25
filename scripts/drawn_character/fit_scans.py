@@ -36,9 +36,91 @@ def landmarks(model, img, box=None, pad=.15):
     return dw.run(model, im, box or dw.person_box(im), pad)
 
 
+def follow(G, at):
+    """Points at fractional grid places `at` (2, n) -> where the bent grid (nx, nz, 2) takes them."""
+    i = np.floor(at).astype(int)
+    f = at - i
+    return sum((G[i[0] + a, i[1] + b].T * np.abs(1 - a - f[0]) * np.abs(1 - b - f[1])).T for a in (0, 1) for b in (0, 1))
+
+
+def onto_outline(Q, T, art, counts, to_px, to_m, k):
+    """A scan's front view (x, z) stretched until its outline lies on the drawing's; `k` is pixels per 1.1 mm."""
+    h, w = art.shape
+    # a rough copy and a fine grid are bent round by round; every point follows the grid at the end
+    start, cell = Q, (Q.max(0) - Q.min(0)).max() / 160
+    lo = Q.min(0) - 2 * cell
+    n = np.ceil((Q.max(0) - lo) / cell).astype(int) + 3
+    G = lo + np.stack(np.meshgrid(np.arange(n[0]), np.arange(n[1]), indexing='ij'), -1).reshape(-1, 2) * cell
+    v, t = coarse(np.c_[Q[:, 0], np.zeros(len(Q)), Q[:, 1]], T, cell / 8)
+    Q, T = v[:, [0, 2]], np.unique(np.sort(t, 1), axis=0)
+
+    def filled(Q):
+        m = np.zeros((h, w), np.uint8)
+        p = np.round(to_px(Q) * 16).astype(np.int32)
+        for t in p[T]:
+            cv2.fillConvexPoly(m, t, 1, shift=4)
+        return m
+    pa, na = outline(art)
+    pa, na = pa[counts(pa)], na[counts(pa)]
+    yy, xx = np.mgrid[:h, :w]
+    judged = counts(np.c_[xx.ravel(), yy.ravel()]).reshape(h, w)
+    m, best = filled(Q), (0,)
+    for step, (reach, smooth) in enumerate(((60, 6e-3), (50, 3e-3), (40, 1.5e-3), (30, 8e-4), (22, 4e-4), (15, 2e-4), (10, 1e-4), (8, 1e-4))):
+        ps, ns = outline(m)
+        ps, ns = ps[counts(ps)], ns[counts(ps)]
+        # both ways: each scan edge to its nearest drawn edge that faces the same way, and each drawn edge to a scan edge,
+        # so a hem that is far off is still claimed
+        frm, to = [], []
+        for x, nx, y, ny, back in ((ps, ns, pa, na, False), (pa, na, ps, ns, True)):
+            _, j = cKDTree(np.c_[y, ny * 40]).query(np.c_[x, nx * 40])
+            ok = (np.linalg.norm(y[j] - x, axis=1) < reach * k) & ((ny[j] * nx).sum(1) > .8)
+            q = np.flatnonzero(ok)[::9]
+            frm.append(y[j][q] if back else x[q])
+            to.append(x[q] if back else y[j][q])
+        frm, to = np.concatenate(frm), np.concatenate(to)
+        _, q = np.unique(np.round(frm / 3), axis=0, return_index=True)
+        frm, to = frm[q], to[q]
+        # only edges pull, so the inside would balloon: points deep inside go along with the edges around them
+        inside = np.argwhere(cv2.distanceTransform(m, cv2.DIST_L2, 5)[::40, ::40] > 30 * k)[:, ::-1] * 40.
+        near = 1 / (((inside[:, None] - frm[None]) ** 2).sum(2) + 1)
+        frm, to = np.r_[frm, inside], np.r_[to, inside + near @ (to - frm) / near.sum(1)[:, None]]
+        s_, d_ = to_m(frm), to_m(to)
+        Q, G = np.split(spline(np.r_[Q, G], s_, d_, smooth), [len(Q)])
+        m = filled(Q)
+        overlap = (m & art & judged).sum() / ((m | art) & judged).sum()
+        print(step, 'overlap', overlap.round(4))
+        if overlap > best[0]:                          # the last, finest steps can start to chase the wrong edge
+            best = overlap, G, m
+    at = ((start - lo) / cell).T
+    return best[0], follow(best[1].reshape(*n, 2), at), best[2]
+
+
+def by_outline(c, P, T):
+    """A head no face detector knows (`face_points`): its scan laid on the close-up by outline alone. The close-up is the drawing."""
+    art = np.asarray(Image.open(c.f('ref/head-front.png')).convert('RGB').resize((1024, 1024), Image.LANCZOS))
+    cv2.imwrite(c.f('head/front.png'), art[..., ::-1])
+    ys = np.flatnonzero(backdrop_mask(art).sum(1) > 3)
+    F = c.head_view(None)
+    P = P * ((ys[-1] - ys[0]) / F.scale / np.ptp(P[:, 2]))        # near enough in metres; the outlines do the rest
+    vv, vt = coarse(P, T, .002 * c.r)
+    w, iou = vp.register_by_silhouette('front', vp.load_image(c.f('ref/head-front.png')), vv, vt, F.scale)
+    k = w.scale / F.scale
+    P = P * k + np.array([(w.translation[0] - F.translation[0]) / F.scale, 0, (F.translation[1] - w.translation[1]) / F.scale])
+    size = backdrop_mask(art).astype(np.uint8)
+    edge = lambda p: (p[:, 1] < 1000) & (p[:, 0] > 14) & (p[:, 0] < 1010)     # the picture's own border is no outline  # noqa: E731
+    _, Q, _ = onto_outline(P[:, [0, 2]], T, size, edge, lambda q: np.c_[F.translation[0] + q[:, 0] * F.scale, F.translation[1] - q[:, 1] * F.scale], c.head_metres, F.scale / 901.6)
+    P[:, [0, 2]] = Q
+    print('head by its outline: overlap', round(float(iou), 3), '' if iou > .93 else '- LOW: is the scan of this picture? see scratch/head-clay.png')
+    grey = clay(P, T, F, (1024, 1024))
+    cv2.imwrite(c.f('scratch/head-clay.png'), np.hstack([grey, cv2.addWeighted(grey, .5, art[..., ::-1], .5, 0)]))
+    return P
+
+
 def fit_head(c, model):
     z = np.load(c.f('head/raw.npz'))
     P, T = big_pieces(z['V'].astype(float), z['T'], 1500)
+    if c.creature:
+        return place_sides(c, by_outline(c, P, T), T)
     crop, art = (np.asarray(Image.open(c.f(f'ref/{n}.png')).convert('RGB').resize((1024, 1024), Image.LANCZOS)) for n in ('head-crop', 'head-front'))
     whole = (0, 0, 1024, 1024)
     want, got = (landmarks(model, a, whole, 0.)[0][23:91] for a in (crop, art))
@@ -70,7 +152,39 @@ def fit_head(c, model):
     near = fade > 0
     q = P[near][:, [0, 2]]
     P[near[:, None] & [True, False, True]] += ((spline(q, src[use], A[use], 2e-6) - q) * fade[near, None]).ravel()
-    vv, vt = coarse(P, T[(P[:, 2] > c.hz(1.36))[T].all(1)], .002)
+    place_sides(c, P, T)
+
+
+def by_profile(c, P, T):
+    """The artist drew the side as well: the scan's depth follows that outline, so nose, quiff and nape are the drawing's."""
+    F = c.head_view(None)
+    img = vp.load_image(c.f('ref/head-left.png'))
+    vv, vt = coarse(P, T, .002 * c.r)
+    w, _ = vp.register_by_silhouette('left', img, vv, vt, F.scale)
+    v = vp.View('left', img, w.scale, np.eye(2), np.asarray(w.translation, float))
+    size = img.shape[0]
+    art = backdrop_mask((np.asarray(img)[..., :3] * 255).astype(np.uint8)).astype(np.uint8)
+    f = 1024 / size
+    art = cv2.resize(art, (1024, 1024), interpolation=cv2.INTER_NEAREST)
+    p0 = v.pixels(np.zeros((1, 3)))[0]
+    d = (v.pixels(np.array([[0, 1., 0]]))[0] - p0)[0]           # pixels to a metre of depth, with its sign
+    to_px = lambda q: np.c_[(p0[0] + q[:, 0] * d) * f, (p0[1] - q[:, 1] * w.scale) * f]  # noqa: E731
+    to_m = lambda p: np.c_[(p[:, 0] / f - p0[0]) / d, (p0[1] - p[:, 1] / f) / w.scale]  # noqa: E731
+    edge = lambda p: (p[:, 1] < 1000) & (p[:, 0] > 14) & (p[:, 0] < 1010)  # noqa: E731
+    was = P[:, [1, 2]]
+    _, Q, _ = onto_outline(was, T, art, edge, to_px, to_m, w.scale * f / 901.6)
+    print('depth from the drawn side: moved mm, half and most', (np.percentile(np.abs(Q[:, 0] - was[:, 0]), [50, 99]) * 1000).round(1))
+    P = P.copy()
+    P[:, 1] = Q[:, 0]                                           # heights are the front drawing's
+    return P
+
+
+def place_sides(c, P, T):
+    """Where the side and back close-ups sit on the placed head."""
+    if c.creature and 'left' in (c.spec.get('drawn') or []):
+        P = by_profile(c, P, T)
+    low = P[:, 2].min() if c.creature else c.hz(1.36)      # a big head's pictures show the chest as well
+    vv, vt = coarse(P, T[(P[:, 2] >= low)[T].all(1)], .002)
     views, scale = {}, c.head_view(None).scale
     for n in ('left', 'back'):
         w, iou = vp.register_by_silhouette(n, vp.load_image(c.f(f'ref/head-{n}.png')), vv, vt, scale)
@@ -112,48 +226,15 @@ def fit_body(c, model):
     art = backdrop_mask(rgb).astype(np.uint8)
     S, k = c.S, c.S / 901.6
 
-    def filled(Q):
-        m = np.zeros((h, w), np.uint8)
-        p = np.round(np.c_[c.cx + Q[:, 0] * S, c.floor - Q[:, 1] * S] * 16).astype(np.int32)
-        for t in p[T]:
-            cv2.fillConvexPoly(m, t, 1, shift=4)
-        return m
     wrist = {q: np.array(c.points['body'][q + '_wrist']) for q in 'lr'}
     elbow = {q: np.array(c.points['body'][q + '_elbow']) for q in 'lr'}
 
     def counts(p):   # the head and the hands are replaced later: they pull nothing
         ok = p[:, 1] > c.floor - c.hz(1.40) * S
-        for q in 'lr':
+        for q in '' if c.opt('hands', 'scan' if c.creature else 'template') == 'scan' else 'lr':
             ok &= ~(((p - wrist[q]) @ (wrist[q] - elbow[q]) > 0) & (np.linalg.norm(p - wrist[q], axis=1) < 260 * k))
         return ok
-    pa, na = outline(art)
-    pa, na = pa[counts(pa)], na[counts(pa)]
-    yy, xx = np.mgrid[:h, :w]
-    judged = counts(np.c_[xx.ravel(), yy.ravel()]).reshape(h, w)
-    m, best = filled(Q), (0,)
-    for step, (reach, smooth) in enumerate(((60, 6e-3), (50, 3e-3), (40, 1.5e-3), (30, 8e-4), (22, 4e-4), (15, 2e-4), (10, 1e-4), (8, 1e-4))):
-        ps, ns = outline(m)
-        ps, ns = ps[counts(ps)], ns[counts(ps)]
-        # both ways: each scan edge to its nearest drawn edge that faces the same way, and each drawn edge to a scan edge,
-        # so a hem that is far off is still claimed
-        frm, to = [], []
-        for x, nx, y, ny, back in ((ps, ns, pa, na, False), (pa, na, ps, ns, True)):
-            _, j = cKDTree(np.c_[y, ny * 40]).query(np.c_[x, nx * 40])
-            ok = (np.linalg.norm(y[j] - x, axis=1) < reach * k) & ((ny[j] * nx).sum(1) > .8)
-            q = np.flatnonzero(ok)[::9]
-            frm.append(y[j][q] if back else x[q])
-            to.append(x[q] if back else y[j][q])
-        frm, to = np.concatenate(frm), np.concatenate(to)
-        _, q = np.unique(np.round(frm / 3), axis=0, return_index=True)
-        s_ = c.metres(frm[q])
-        d_ = s_ + (to[q] - frm[q]) / S * [1, -1]
-        Q = spline(Q, s_, d_, smooth)
-        m = filled(Q)
-        overlap = (m & art & judged).sum() / ((m | art) & judged).sum()
-        print(step, 'overlap', overlap.round(4))
-        if overlap > best[0]:                          # the last, finest steps can start to chase the wrong edge
-            best = overlap, Q, m
-    overlap, Q, m = best
+    overlap, Q, m = onto_outline(Q, T, art, counts, lambda q: np.c_[c.cx + q[:, 0] * S, c.floor - q[:, 1] * S], c.metres, k)
     P = np.c_[Q[:, 0], V[:, 1] * sc, Q[:, 1]]
     P[:, 2] -= np.percentile(P[:, 2], .05)
     # depth: the side picture's front and back edges, height by height

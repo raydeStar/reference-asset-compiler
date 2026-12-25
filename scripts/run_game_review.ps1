@@ -125,6 +125,9 @@ if ($job.neck_profile -and $job.neck_profile.wider_than_both_settings) {
         $job.neck_profile.peak_width_scale, $job.neck_profile.at_source_z_m)
 }
 if ($FaceLive -and -not $job.face_rig) { throw '-FaceLive needs a rac face-rig character (the recipe source has no face rig)' }
+if (-not $ReuseFrom -and -not (Test-Path -LiteralPath $job.manny_refpose)) {      # said now, not after ten minutes of rigging
+    throw "Manny's reference pose is missing ($($job.manny_refpose)). Dump it with the editor closed: UnrealEditor-Cmd.exe <project> -run=pythonscript -script=`"scripts\ue5\dump_manny_reference.py $(Split-Path $job.manny_refpose)`""
+}
 $paths = $job.paths
 $receipt.job = $jobPath
 $receipt.name = $job.name
@@ -147,12 +150,13 @@ if ($ReuseFrom) {
     Invoke-Blender '01-single' @('--python', (Join-Path $repoRoot 'scripts\blender\game_review_single_mesh.py'), '--', $jobPath)
 
     $rigLandmarks = @()
+    $drawn = @(if ($job.PSObject.Properties['drawn_points'] -and $job.drawn_points) { '--drawn-points', [string]$job.drawn_points })
     $armJoints = if ($job.PSObject.Properties['arm_joints']) { [string]$job.arm_joints } else { 'template' }
     $bodyFit = $job.PSObject.Properties['body_fit'] -and $job.body_fit
-    if ($job.hand_fit -or $bodyFit -or $armJoints -ne 'template') {
+    if ($job.hand_fit -or $bodyFit -or $drawn -or $armJoints -ne 'template') {
         $landDir = $paths.landmarks
-        Invoke-Blender '02a-landmarks' @('--python', (Join-Path $repoRoot 'scripts\blender\derive_humanoid_landmarks.py'), '--',
-            $paths.single, $landDir, '--profile', (Join-Path $repoRoot 'profiles\skeletons\ue5_manny.json'), '--arm-joints', $armJoints)
+        Invoke-Blender '02a-landmarks' (@('--python', (Join-Path $repoRoot 'scripts\blender\derive_humanoid_landmarks.py'), '--',
+            $paths.single, $landDir, '--profile', (Join-Path $repoRoot 'profiles\skeletons\ue5_manny.json'), '--arm-joints', $(if ($drawn) { 'template' } else { $armJoints })) + $drawn)
         $landmarksFile = Join-Path $landDir 'humanoid-landmarks.json'
         $derived = Read-Json $landmarksFile
         if ($derived.PSObject.Properties['arm_joints']) { $receipt.arm_joints = $derived.arm_joints; Save-Receipt }
@@ -218,12 +222,12 @@ if ($ReuseFrom) {
         $rigged = $paths.bound
         Save-Receipt
     }
-    if (-not (Test-Path -LiteralPath $job.manny_refpose)) {
+    if (-not (Test-Path -LiteralPath $job.manny_refpose)) {      # looked at before the rig too; it can go missing in between
         throw "Manny's reference pose is missing ($($job.manny_refpose)). Dump it with the editor closed: UnrealEditor-Cmd.exe <project> -run=pythonscript -script=`"scripts\ue5\dump_manny_reference.py $(Split-Path $job.manny_refpose)`""
     }
     New-Item -ItemType Directory -Force -Path (Split-Path $paths.manny) | Out-Null
-    Invoke-Logged -Step '03-manny' -Exe $blenderPath -Arguments @('--background', '--python-exit-code', '1', $rigged,
-        '--python', (Join-Path $repoRoot 'scripts\blender\manny_axes.py'), '--', $job.manny_refpose, $paths.manny)
+    Invoke-Logged -Step '03-manny' -Exe $blenderPath -Arguments (@('--background', '--python-exit-code', '1', $rigged,
+        '--python', (Join-Path $repoRoot 'scripts\blender\manny_axes.py'), '--', $job.manny_refpose, $paths.manny) + @(if ($drawn) { '--level-feet' }))
     $neckPng = Join-Path (Split-Path $paths.finish) 'neck-pose.png'
     Invoke-Logged -Step '04-finish' -Exe $blenderPath -Arguments @('--background', '--python-exit-code', '1', $paths.manny,
         '--python', (Join-Path $repoRoot 'scripts\blender\game_review_finish.py'), '--', $jobPath, $paths.finish, $neckPng)
@@ -298,6 +302,21 @@ $receipt.unreal = [ordered]@{ mesh = $import.mesh; retargeted = $import.retarget
 Save-Receipt
 if ($Through -eq 'unreal') { Write-Host "GAME_REVIEW_DONE through unreal: $out"; return }
 
+function Test-LevelLoaded([string] $Log) {
+    return (Test-Path -LiteralPath $Log) -and [bool](Select-String -LiteralPath $Log -SimpleMatch 'Bringing World' -Quiet)
+}
+
+function Get-GameFailure([string] $What, [System.Diagnostics.Process] $Game, [bool] $Ended, [string] $Log) {
+    # why there are no pictures: the engine crashed, or it ran and never finished
+    if (-not $Ended) { return "no $What within $CloseupTimeoutSeconds s; see $Log" }
+    $said = @(if (Test-Path -LiteralPath $Log) { Select-String -LiteralPath $Log -Pattern '(Assertion failed: .*|Fatal error.*|Unhandled Exception.*)' })
+    $why = if ($said) { $said[0].Matches[0].Value.Trim() } else { "exit code $($Game.ExitCode), no reason in the log" }
+    if (-not (Test-LevelLoaded $Log)) {
+        return "Unreal stopped while it was starting, before it loaded the character, so the character is not to blame: $why. If it keeps happening, let other heavy work finish and run again into a new folder with -ReuseFrom $out. See $Log."
+    }
+    return "Unreal stopped after the level had loaded, so look at the character first: $why. See $Log"
+}
+
 function Start-Game([string] $Mode, [string] $Log) {
     $env:RAC_GAME_REVIEW_MODE = $Mode
     $res = $job.unreal.resolution
@@ -308,6 +327,16 @@ function Start-Game([string] $Mode, [string] $Log) {
         "-ExecCmds=`"t.MaxFPS 60,py $(Join-Path $repoRoot 'scripts\ue5\game_review_play.py')`"")
 }
 
+function Wait-Game([System.Diagnostics.Process] $Game, [string] $Done) {      # true when the game ended on its own without the file
+    $waited = 0
+    while (-not (Test-Path -LiteralPath $Done) -and -not (Test-Path -LiteralPath $errorFile) -and -not $Game.HasExited -and $waited -lt $CloseupTimeoutSeconds) {
+        Start-Sleep -Seconds 2; $waited += 2
+    }
+    $ended = $Game.HasExited -and -not (Test-Path -LiteralPath $Done)
+    if (-not $Game.WaitForExit(30000)) { Stop-Process -Id $Game.Id }      # only the game this script started
+    return $ended
+}
+
 $env:RAC_GAME_REVIEW_POSES = $(if ($Poses) { '1' } else { '0' })
 $env:RAC_GAME_REVIEW_MOTION = $(if ($Motion) { '1' } else { '0' })
 $env:RAC_GAME_REVIEW_FACE = $(if ($Face) { '1' } else { '0' })
@@ -316,28 +345,32 @@ if ($FaceLive) { $Play = $true }
 if ($Baseline) { $Motion = $true; $env:RAC_GAME_REVIEW_MOTION = '1' }
 $env:RAC_GAME_REVIEW_BASELINE = '0'
 if ($Motion -and $CloseupTimeoutSeconds -lt 900) { $CloseupTimeoutSeconds = 900 }      # ~20 clips x 8 frames
-$game = Start-Game 'closeups' (Join-Path $out 'logs\07-closeups-engine.log')
 $done = Join-Path $paths.closeups 'done.json'
 $errorFile = Join-Path $paths.unreal 'runtime-error.json'
-$waited = 0
-while (-not (Test-Path -LiteralPath $done) -and -not (Test-Path -LiteralPath $errorFile) -and -not $game.HasExited -and $waited -lt $CloseupTimeoutSeconds) {
-    Start-Sleep -Seconds 2; $waited += 2
+$gameLog = Join-Path $out 'logs\07-closeups-engine.log'
+$game = Start-Game 'closeups' $gameLog
+$ended = Wait-Game $game $done
+if ($ended -and -not (Test-LevelLoaded $gameLog)) {
+    # Seen twice on 5.8, both times on a busy computer: Unreal stops in its own shader compiler (NumPendingJobs) before it opens
+    # the level, and the next quiet start is fine. The cause is not known. Once more, said out loud and kept in the receipt.
+    $why = Get-GameFailure 'closeups' $game $ended $gameLog
+    Write-Warning "$why Starting it once more."
+    $receipt.engine_restarted = $why
+    Save-Receipt
+    [System.IO.File]::Move($gameLog, (Join-Path $out 'logs\07-closeups-engine-stopped.log'))
+    $game = Start-Game 'closeups' $gameLog
+    $ended = Wait-Game $game $done
 }
-if (-not $game.WaitForExit(30000)) { Stop-Process -Id $game.Id }      # only the game this script started
 if (Test-Path -LiteralPath $errorFile) { throw "the in-game script failed: see $errorFile" }
-if (-not (Test-Path -LiteralPath $done)) { throw "no closeups within $CloseupTimeoutSeconds s; see logs\07-closeups-engine.log" }
+if (-not (Test-Path -LiteralPath $done)) { throw (Get-GameFailure 'closeups' $game $ended $gameLog) }
 if ($Baseline) {      # the game's own hero through the same clips, for the side-by-side
     $env:RAC_GAME_REVIEW_BASELINE = '1'
     $base = Start-Game 'closeups' (Join-Path $out 'logs\07-baseline-engine.log')
     $baseDone = Join-Path $paths.closeups 'baseline\done.json'
-    $waited = 0
-    while (-not (Test-Path -LiteralPath $baseDone) -and -not (Test-Path -LiteralPath $errorFile) -and -not $base.HasExited -and $waited -lt $CloseupTimeoutSeconds) {
-        Start-Sleep -Seconds 2; $waited += 2
-    }
-    if (-not $base.WaitForExit(30000)) { Stop-Process -Id $base.Id }      # only the game this script started
+    $ended = Wait-Game $base $baseDone
     $env:RAC_GAME_REVIEW_BASELINE = '0'
     if (Test-Path -LiteralPath $errorFile) { throw "the baseline in-game script failed: see $errorFile" }
-    if (-not (Test-Path -LiteralPath $baseDone)) { throw "no baseline within $CloseupTimeoutSeconds s; see logs\07-baseline-engine.log" }
+    if (-not (Test-Path -LiteralPath $baseDone)) { throw (Get-GameFailure 'baseline' $base $ended (Join-Path $out 'logs\07-baseline-engine.log')) }
 }
 $sheetArgs = @((Join-Path $PSScriptRoot 'game_review_sheet.py'), $out)
 if ($Compare) { $sheetArgs += @('--compare', (Get-FullPath($Compare))) }

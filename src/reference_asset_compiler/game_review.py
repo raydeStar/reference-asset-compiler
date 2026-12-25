@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 RECIPE_SCHEMA = "reference-asset-compiler.game-review-recipe.v1"
+DRAWN_POINTS_SCHEMA = "reference-asset-compiler.drawn-character-points.v1"
 JOB_SCHEMA = "reference-asset-compiler.game-review-job.v1"
 
 RIGID_HEAD_MATERIALS = ("hair", "scalp", "eyes", "Eye_Lashes", "Eye_Occlusion", "teeth", "tongue",
@@ -579,7 +580,7 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
     if recipe.get("schema") != RECIPE_SCHEMA:
         raise GameReviewError(f"recipe schema must be {RECIPE_SCHEMA}")
     known = {"schema", "name", "version", "source", "source_sha256", "skin_materials", "hair_materials", "bind",
-             "hand_fit", "arm_joints", "body_fit", "hair_motion", "face", "teeth_look", "closed_lids", "mouth",
+             "hand_fit", "arm_joints", "drawn_points", "body_fit", "hair_motion", "face", "teeth_look", "closed_lids", "mouth",
              "rigid_head_materials", "bake_morphs", "head_weights", "scatter_mask_m", "skin_look", "hair_look",
              "looks", "height_cm", "manny_refpose", "unreal", "character_tier", "coat", "reshape", "notes",
              "face_bones", "vertex_skin_materials", "portrait_fit", "clear_face_ink",
@@ -805,6 +806,9 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
     arm_joints = recipe.get("arm_joints", ARM_JOINTS_DEFAULT)
     if arm_joints not in ARM_JOINTS:
         raise GameReviewError(f"arm_joints must be one of {', '.join(ARM_JOINTS)}")
+    drawn = locate(recipe["drawn_points"], "drawn_points") if recipe.get("drawn_points") else None
+    if drawn and json.loads(drawn.read_text(encoding="utf-8-sig")).get("schema") != DRAWN_POINTS_SCHEMA:
+        raise GameReviewError(f"drawn_points must be the points.json of scripts/drawn_character ({DRAWN_POINTS_SCHEMA})")
     mask = recipe.get("scatter_mask_m", list(SCATTER_MASK_M))
     if (not isinstance(mask, list) or len(mask) != 2
             or not 0 <= _number(mask[0], "scatter_mask_m[0]", 0, 0.2) < _number(mask[1], "scatter_mask_m[1]", 0, 0.2)):
@@ -888,6 +892,8 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
             reshape, {"midline_x": 0., "head_y": 0., "neck_y": 0.}) if reshape else None,
         "hand_fit": hand_fit,
         "arm_joints": arm_joints,
+        "drawn_points": str(drawn) if drawn else None,
+        "drawn_points_sha256": sha256(drawn) if drawn else None,
         "body_fit": body_fit is True or (body_fit == "auto" and not why_not),
         "body_fit_required": body_fit is True,
         "body_fit_skipped": why_not if body_fit == "auto" else None,
@@ -976,6 +982,8 @@ def same_rig_inputs(job: dict[str, Any], earlier: dict[str, Any]) -> list[str]:
     # a job from before the setting existed was rigged with the template elbow and wrist
     if job.get("arm_joints", ARM_JOINTS[0]) != earlier.get("arm_joints", ARM_JOINTS[0]):
         differs.append("arm_joints")
+    if job.get("drawn_points_sha256") != earlier.get("drawn_points_sha256"):
+        differs.append("drawn_points")
     if job.get("body_fit", False) != earlier.get("body_fit", False):
         differs.append("body_fit")
     # a finish from before the setting still has the ink across the mouth
