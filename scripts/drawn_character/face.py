@@ -22,7 +22,7 @@ import lips as lips_
 import numpy as np
 import teeth
 import tusk
-from common import Character, averaging, graph, normals, zbuf
+from common import CORES, Character, averaging, graph, normals, zbuf
 from numba import njit
 from scipy import ndimage, sparse
 from scipy.interpolate import RBFInterpolator
@@ -386,7 +386,7 @@ class Fit:
         Fs = F[(skin & part)[F].all(1)]
         for rounds, reach in ((60, .03), (30, .02), (15, .012), (8, .008), (4, .006), (2, .005), (1, .004)):
             Pn = normals(P, F)
-            d, j = tree.query(P, k=6, workers=-1)
+            d, j = tree.query(P, k=6, workers=CORES)
             fits = np.einsum('ijk,ik->ij', Sn[j], Pn)
             d = np.where(fits > .3, d, 9)
             b = d.argmin(1)
@@ -469,7 +469,7 @@ class Fit:
         tree = cKDTree(S[:, [0, 2]])
 
         def surface(xz):                                         # a plane through what lies round about
-            d, j = tree.query(xz, k=200, workers=-1)
+            d, j = tree.query(xz, k=200, workers=CORES)
             w = np.exp(-(d / (2 * r)) ** 2) + 1e-6
             A = np.concatenate([S[j][..., [0, 2]] - xz[:, None], np.ones((*j.shape, 1))], 2)
             G = np.einsum('nki,nk,nkj->nij', A, w, A) + np.diag([1e-6, 1e-6, 1e-9])
@@ -483,7 +483,7 @@ class Fit:
         F = self.F[free[self.F].any(1)]
         for _ in range(12):
             f = np.cross(P[F[:, 1]] - P[F[:, 0]], P[F[:, 2]] - P[F[:, 0]])
-            _, j = tree.query(P[F].mean(1), k=4, workers=-1)
+            _, j = tree.query(P[F].mean(1), k=4, workers=CORES)
             to = Sn[j].mean(1)
             bad = (f * to).sum(1) < .15 * np.linalg.norm(f, axis=1) * np.linalg.norm(to, axis=1)
             if not bad.any():
@@ -501,7 +501,7 @@ class Fit:
         """Skin still propped off the scan: a person's smile line, squeezed between a wide nose and a wide mouth, stands as a ridge
         that cannot sink without folding. There it spreads evenly over the scan instead, with a few rings round it."""
         def rise(P):
-            _, j = tree.query(P, k=8, workers=-1)                   # over a few points: beside a nostril one alone jumps between nose and cheek
+            _, j = tree.query(P, k=8, workers=CORES)                   # over a few points: beside a nostril one alone jumps between nose and cheek
             n = Sn[j].mean(1)
             return ((P[:, None] - S[j]) * Sn[j]).sum(2).mean(1), n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
         far = free & (loose > .1) & (np.abs(rise(P)[0]) > off)
@@ -758,7 +758,7 @@ class Fit:
         tree = cKDTree(front[:, [0, 2]])
 
         def depth(X):
-            d, i = tree.query(X, k=16, workers=-1)
+            d, i = tree.query(X, k=16, workers=CORES)
             w = 1 / (d + .003)
             return (front[i, 1] * w).sum(1) / w.sum(1)
         q = np.flatnonzero(near > .01)
@@ -794,7 +794,7 @@ class Fit:
         tree = cKDTree(front[:, [0, 2]])
 
         def depth(X):
-            d, j = tree.query(X[:, [0, 2]], k=12, workers=-1)
+            d, j = tree.query(X[:, [0, 2]], k=12, workers=CORES)
             w = 1 / (d + .002)
             return (front[j, 1] * w).sum(1) / w.sum(1)
         was = depth(P[q])

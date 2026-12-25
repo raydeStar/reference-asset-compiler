@@ -5,6 +5,7 @@ Head sizes scale by the eyes-to-chin distance (`r`, 1.0 for the character the nu
 broad man's head gets its own limits instead of hers.
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -19,6 +20,7 @@ sys.path[:0] = [str(ROOT / 'src'), str(ROOT / 'scripts')]
 from reference_asset_compiler import view_projection as vp  # noqa: E402
 
 SKIN, HAIR, CLOTH = 1, 2, 3          # labels on the head and in its pictures
+CORES = max(1, min(8, (os.cpu_count() or 2) // 2))   # for searches and shared-out work: on a big search 32 threads took 2.5 times as long as 8
 EYES_TO_CHIN_M, CHIN_Z_M = .1065, 1.432   # the head the limits below were set on
 
 

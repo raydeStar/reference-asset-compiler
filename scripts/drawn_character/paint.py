@@ -7,14 +7,16 @@ in the filled areas is borrowed from the nearest painted cloth. No light is adde
 """
 import argparse
 import json
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import cv2
 import materials
 import numpy as np
-from common import CLOTH, HAIR, SKIN, Character, backdrop_mask, head_rules, normals, texels, vp, zbuf
+from common import CLOTH, CORES, HAIR, SKIN, Character, backdrop_mask, head_rules, normals, texels, vp, zbuf
 from label import arm_models, hairy, skin_picture
 from lids import ASIDE
+from numba import njit, prange
 from scipy import ndimage, sparse
 from scipy.interpolate import RBFInterpolator
 from scipy.sparse import csgraph
@@ -42,6 +44,37 @@ def lab(im):
     return cv2.cvtColor(im.astype(np.float32), cv2.COLOR_RGB2LAB)
 
 
+@njit(parallel=True, cache=True)
+def _soft_mean(X, P, C, r, least):
+    out = np.empty((len(X), 3))
+    for i in prange(len(X)):
+        near = np.float32(np.inf)
+        if least == 0:                                         # measured from the nearest, so that far away it does not come to nothing
+            for j in range(len(P)):
+                near = min(near, (X[i, 0] - P[j, 0]) ** 2 + (X[i, 1] - P[j, 1]) ** 2 + (X[i, 2] - P[j, 2]) ** 2)
+        else:
+            near = np.float32(0)
+        a, b, c, s = 0., 0., 0., 0.
+        for j in range(len(P)):
+            d2 = (X[i, 0] - P[j, 0]) ** 2 + (X[i, 1] - P[j, 1]) ** 2 + (X[i, 2] - P[j, 2]) ** 2
+            w = np.exp(-(d2 - near) / (r * r)) + least
+            a, b, c, s = a + w * C[j, 0], b + w * C[j, 1], c + w * C[j, 2], s + w
+        out[i, 0], out[i, 1], out[i, 2] = a / s, b / s, c / s
+    return out
+
+
+def soft_mean(X, P, C, r, least=0.):
+    """The colours C of the points P, averaged round each point of X with a reach of r metres. `least` is a weight they all have."""
+    return _soft_mean(X.astype(np.float32), P.astype(np.float32), C.astype(np.float32), float(r), float(least))
+
+
+def shared(tree, Q, k, reach=np.inf):
+    """tree.query, the points shared out in small slices: quicker than its own `workers` when there are many."""
+    with ThreadPoolExecutor(CORES) as pool:
+        got = list(pool.map(lambda q: tree.query(q, k=k, distance_upper_bound=reach), np.array_split(Q, len(Q) // 10000 + 1)))
+    return tuple(np.concatenate(a) for a in zip(*got))
+
+
 def no_glint(P, col, keep, near=250):
     """A crease between curls that no picture sees is filled from the hair beside it, but never lighter than the hair all round."""
     some, seen = np.flatnonzero(keep < 1), np.flatnonzero(keep >= 1)
@@ -50,9 +83,9 @@ def no_glint(P, col, keep, near=250):
     rng, L = np.random.default_rng(5), lab(col[None])[0]
     s = rng.permutation(seen)[:40000]
     _, first, back = np.unique(np.round(P[some] / .002).astype(np.int32), axis=0, return_index=True, return_inverse=True)
-    _, j = cKDTree(P[s]).query(P[some[first]], k=min(near, len(s)), workers=-1)
+    _, j = cKDTree(P[s]).query(P[some[first]], k=min(near, len(s)), workers=CORES)
     top = np.percentile(L[s, 0][j], 60, axis=1)
-    _, k = cKDTree(P[some[first]]).query(P[some[first]], k=min(12, len(first)), workers=-1)
+    _, k = cKDTree(P[some[first]]).query(P[some[first]], k=min(12, len(first)), workers=CORES)
     top = (top if k.ndim == 1 else top[k].mean(1))[back.reshape(-1)]
     over = np.maximum(L[some, 0] - top, 0)
     L[some, 0] -= (1 - keep[some]) * over * np.clip(over / 8, 0, 1)         # a little lighter is only a strand
@@ -488,12 +521,12 @@ class Painter:
         tree = cKDTree(key(both))
         some = np.flatnonzero(w > 0)
         pick = rng.permutation(some)[:60000]
-        far, j = tree.query(key(pick), k=min(near, len(both)), workers=-1)
+        far, j = tree.query(key(pick), k=min(near, len(both)), workers=CORES)
         d = np.median(off[j], 1)
         if self.calm and kind is None:                         # far from where both saw it: what holds for all of it
             usual = np.median(off, 0)
             d = usual + np.clip(d - usual, [-9, -5, -5], [9, 5, 5]) * np.exp(-(np.median(far, 1) / .03) ** 2)[:, None]
-            _, j = cKDTree(P[pick]).query(P[pick], k=min(80, len(pick)), workers=-1)
+            _, j = cKDTree(P[pick]).query(P[pick], k=min(80, len(pick)), workers=CORES)
             d = d[j].mean(1)[j[:, :30]].mean(1)
         if kind is not None:                                   # far from where both saw it: what holds for the whole garment
             t = np.exp(-(np.median(far, 1) / .05) ** 2)[:, None]
@@ -501,7 +534,7 @@ class Painter:
                 m, q = kind[both] == k, kind[pick] == k
                 usual = np.median(off[m], 0) if m.sum() > 50 else np.zeros(3)
                 d[q] = usual + np.clip(d[q] - usual, [-9, -5, -5], [9, 5, 5]) * t[q]      # a painted glint is not a colour
-        dist, j = cKDTree(key(pick)).query(key(some), k=4, workers=-1)
+        dist, j = cKDTree(key(pick)).query(key(some), k=4, workers=CORES)
         g = 1 / (dist + 1e-4)
         L[some] += np.clip((d[j] * g[..., None]).sum(1) / g.sum(1, keepdims=True), [-22, -12, -12], [22, 12, 12])
         return cv2.cvtColor(L[None].astype(np.float32), cv2.COLOR_LAB2RGB)[0].clip(0, 1)
@@ -523,13 +556,13 @@ class Painter:
         pick = every[w[every] > 0]
         near = min(200 if skin else 160, len(pick))
         at = every if skin else pick
-        d, j = cKDTree(key(pick)).query(key(at), k=near, workers=-1)
+        d, j = cKDTree(key(pick)).query(key(at), k=near, workers=CORES)
         g = (w[pick][j] + 1e-3) * (np.exp(-(d / .012) ** 2) + 1e-6 if skin else 1)
         mean = (col[pick][j] * g[..., None]).sum(1) / g.sum(1, keepdims=True)
-        _, k = cKDTree(P[every]).query(P[at], k=near, workers=-1)
+        _, k = cKDTree(P[every]).query(P[at], k=near, workers=CORES)
         seen = w[every][k].mean(1)
         to = np.arange(len(P)) if skin else some
-        d, j = cKDTree(key(at)).query(key(to), k=8 if skin else 5, workers=-1)
+        d, j = cKDTree(key(at)).query(key(to), k=8 if skin else 5, workers=CORES)
         g = 1 / (d + 1e-3)
         g /= g.sum(1, keepdims=True)
         low[to] = (mean[j] * g[..., None]).sum(1)
@@ -623,7 +656,7 @@ class Painter:
             self.one_face(P[f], N[f], L)
         for s in 'lr':
             if f'ear_{s}_V' in z:                              # fitted to the side picture: from the front its folds do not line up
-                d, _ = cKDTree(z[f'ear_{s}_V'][z[f'ear_{s}_e'] > .5]).query(P[f], workers=-1, distance_upper_bound=.012)
+                d, _ = cKDTree(z[f'ear_{s}_V'][z[f'ear_{s}_e'] > .5]).query(P[f], workers=CORES, distance_upper_bound=.012)
                 L[0] = L[0][0], L[0][1] * np.clip(d / .008, 0, 1), None
         L.append(self.look(B['front'], P[f], N[f], (SKIN,)))
         last = L[-1:]
@@ -643,14 +676,13 @@ class Painter:
             i, Q = np.flatnonzero(f), P[f]
             L = lab(col[i][None])[0]
             s = np.flatnonzero((wt[i] > .3) & (self.lid < .01) & ~self.tusk)
-            near = s[cKDTree(Q[self.lid > .1][::50]).query(Q[s], workers=-1, distance_upper_bound=.05)[0] < .05]
+            near = s[cKDTree(Q[self.lid > .1][::50]).query(Q[s], workers=CORES, distance_upper_bound=.05)[0] < .05]
             near = near[np.linalg.norm(L[near] - np.median(L[near], 0), axis=1) < 12]
             if len(near) > 500:
                 near = np.random.default_rng(3).permutation(near)[:4000]
                 j = np.flatnonzero(self.lid > (0 if 'lid_room' in self.pieces else .10))
                 k = np.clip((self.lid[j] - .10) / .14, 0, 1)[:, None]             # the brow itself hardly moves, and stays
-                soft = np.concatenate([(w := np.exp(-((q[:, None] - Q[near]) ** 2).sum(2) / .018 ** 2) + 1e-9) @ col[i[near]] / w.sum(1, keepdims=True)
-                                       for q in np.array_split(Q[j].astype(np.float32), len(j) // 4000 + 1)])
+                soft = soft_mean(Q[j], Q[near], col[i[near]], .018, 1e-9)
                 k = k.copy()
                 off = np.linalg.norm(L[j] - lab(soft[None])[0], axis=1)
                 if 'lid_room' in self.pieces:                             # what is left of a brow there goes, by degrees
@@ -662,13 +694,10 @@ class Painter:
         lid = np.flatnonzero(np.array([x.startswith('lid') for x in names])[part])
         if len(lid):                                           # a cartoon's own lids: no picture shows them, so the skin round the eye lends its colour
             i, Q = np.flatnonzero(f)[~self.tusk], P[lid] - [0, 0, ASIDE]
-            i = i[(wt[i] > .3) & (cKDTree(Q[::40]).query(P[i], workers=-1, distance_upper_bound=.03)[0] < .03)]
+            i = i[(wt[i] > .3) & (cKDTree(Q[::40]).query(P[i], workers=CORES, distance_upper_bound=.03)[0] < .03)]
             L = lab(col[i][None])[0]
             i = np.random.default_rng(3).permutation(i[np.linalg.norm(L - np.median(L, 0), axis=1) < 9])[:4000]
-            for q in np.array_split(np.arange(len(Q)), len(Q) // 4000 + 1):
-                d2 = ((Q[q, None].astype(np.float32) - P[i].astype(np.float32)) ** 2).sum(2)
-                w = np.exp(-(d2 - d2.min(1, keepdims=True)) / .02 ** 2)
-                col[lid[q]], wt[lid[q]] = w @ col[i] / w.sum(1, keepdims=True), 1
+            col[lid], wt[lid] = soft_mean(Q, P[i], col[i], .02), 1
         if 'talk_V' in self.pieces:
             self.lips(P, col, wt, np.flatnonzero(f)[~self.tusk])
         for s in 'lr':
@@ -765,8 +794,8 @@ class Painter:
         n, (V, ball) = self.nose, self.nose_ball()
         if not 0 < ball.sum() < .5 * len(ball):
             return
-        near = np.flatnonzero(cKDTree(V[ball > 0]).query(P, workers=-1, distance_upper_bound=.004)[0] < .004)
-        d, j = cKDTree(V).query(P[near], k=4, workers=-1)
+        near = np.flatnonzero(cKDTree(V[ball > 0]).query(P, workers=CORES, distance_upper_bound=.004)[0] < .004)
+        d, j = cKDTree(V).query(P[near], k=4, workers=CORES)
         w = 1 / np.maximum(d, 1e-5)
         t = np.clip(((ball[j] * w).sum(1) / w.sum(1) - .25) / .5, 0, 1)
         s, L = t.copy(), lab(col[near][None])[0]
@@ -781,20 +810,18 @@ class Painter:
         hole = np.clip((.8 * light - L[:, 0]) / (.25 * light), 0, 1) * (green < .4)                             # the nostrils stay
         t *= np.clip((green - .08) / .12, 0, 1) * (1 - hole)
         # no picture sees the skin right behind it: that would be filled with the nearest colour, which is the nose's now
-        ring = np.flatnonzero(cKDTree(V[ball > 0]).query(P, workers=-1, distance_upper_bound=.7 * n.r)[0] < .7 * n.r)
+        ring = np.flatnonzero(cKDTree(V[ball > 0]).query(P, workers=CORES, distance_upper_bound=.7 * n.r)[0] < .7 * n.r)
         ring = ring[~np.isin(ring, near[s > 0])]
         C = lab(col[ring][None])[0][:, 1:]
         skin = ring[(wt[ring] > .3) & ((C - n.colour) @ way / (way @ way) > .6)]
         dark = ring[wt[ring] < .1]
         if len(skin) > 100 and len(dark):
-            d, j = cKDTree(P[skin]).query(P[dark], k=24, workers=-1)
+            d, j = cKDTree(P[skin]).query(P[dark], k=24, workers=CORES)
             w = 1 / (d + .002) ** 2
             col[dark], wt[dark] = (col[skin[j]] * w[..., None]).sum(1) / w.sum(1, keepdims=True), .3
         i, t = near[t > 0], t[t > 0]
-        for q in np.array_split(np.arange(len(i)), len(i) // 4000 + 1):
-            d2 = ((P[i[q], None].astype(np.float32) - P[own].astype(np.float32)) ** 2).sum(2)
-            w = np.exp(-(d2 - d2.min(1, keepdims=True)) / (.12 * n.r) ** 2)
-            col[i[q]] = (1 - t[q, None]) * col[i[q]] + t[q, None] * (w @ col[own] / w.sum(1, keepdims=True))
+        for q in np.array_split(np.arange(len(i)), len(i) // 4000 + 1):        # each share already sees the one before it
+            col[i[q]] = (1 - t[q, None]) * col[i[q]] + t[q, None] * soft_mean(P[i[q]], P[own], col[own], .12 * n.r)
             wt[i[q]] = np.maximum(wt[i[q]], t[q])
 
     def one_face(self, P, N, looks):
@@ -829,7 +856,7 @@ class Painter:
         near = (at[:, None] + [[0, q] for q in range(-8, 9)]).astype(int).clip(0, v.image.shape[0] - 1)
         C = v.image[near[..., 1], near[..., 0]]                         # the darkest across the drawn line, all along it
         dark = np.median(C[np.arange(len(C)), C.sum(2).argmin(1)], 0)
-        i = i[cKDTree(z['lips']).query(P[i], workers=-1, distance_upper_bound=.06)[0] < .06]
+        i = i[cKDTree(z['lips']).query(P[i], workers=CORES, distance_upper_bound=.06)[0] < .06]
         inside, g = self.in_the_mouth(P[i])
         wet = .35 * dark + .65 * np.array([.34, .10, .11])
         soft = lambda x: x * x * (3 - 2 * x)  # noqa: E731
@@ -840,7 +867,7 @@ class Painter:
             ring = ring[light > np.percentile(light, 40)]               # no dimple, no shade under the nose
             ring = ring[np.linspace(0, len(ring) - 1, min(len(ring), 6000)).astype(int)]
             q = np.flatnonzero(g < 3.6)
-            d2, j = cKDTree(P[i[ring]]).query(P[i[q]], 60, workers=-1)
+            d2, j = cKDTree(P[i[ring]]).query(P[i[q]], 60, workers=CORES)
             w = np.exp(-(d2 - d2[:, :1]) / r)
             k = soft(np.clip((3.6 - g[q]) / .8, 0, 1))[:, None]
             col[i[q]] = (1 - k) * col[i[q]] + k * (np.einsum('nk,nkc->nc', w, col[i[ring]][j]) / w.sum(1, keepdims=True))
@@ -861,14 +888,17 @@ class Painter:
         z = np.load(self.c.f('face/openings.npz'))
         V, T = self.pieces['talk_V'].astype(float), self.pieces['talk_T']
         inner = z['lining'][T].any(1)
-        d = [cKDTree(all_over(V, t, np.ones(len(V)))[0]).query(P, workers=-1)[0] for t in (T[inner], T[~inner])]
-        return (d[0] < d[1]) & (d[0] < .003), cKDTree(z['lips']).query(P, workers=-1)[0] / float(z['lip_radius'])
+        tree = [cKDTree(all_over(V, t, np.ones(len(V)))[0]) for t in (T[inner], T[~inner])]
+        d = tree[0].query(P, workers=CORES, distance_upper_bound=.003)[0]
+        on, near = np.zeros(len(P), bool), np.flatnonzero(d < .003)     # most of the skin is nowhere near it
+        on[near] = d[near] < tree[1].query(P[near], workers=CORES)[0]
+        return on, cKDTree(z['lips']).query(P, workers=CORES)[0] / float(z['lip_radius'])
 
     def by_the_lips(self, P, near=3., far=5.):
         """1 on the lips of a mouth that opens and on what lies behind them, 0 on the rest of the face."""
         z = np.load(self.c.f('face/openings.npz'))
-        g = cKDTree(z['lips']).query(P, workers=-1)[0] / float(z['lip_radius'])
-        inside = cKDTree(self.pieces['talk_V'][z['lining']]).query(P, workers=-1, distance_upper_bound=.004)[0] < .004
+        g = cKDTree(z['lips']).query(P, workers=CORES)[0] / float(z['lip_radius'])
+        inside = cKDTree(self.pieces['talk_V'][z['lining']]).query(P, workers=CORES, distance_upper_bound=.004)[0] < .004
         return np.where(inside, 1, np.clip((far - g) / (far - near), 0, 1))
 
     def openings(self, P, part, looks):
@@ -880,7 +910,7 @@ class Painter:
         tusk = np.array([x.startswith('tusk') for x in self.part_names['Skin']])[part]
         hide = (z['eyes'][px[:, 1], px[:, 0]] > 0) | (z['corners'][px[:, 1], px[:, 0]] > 0) & ~tusk | ((z['tusks'][px[:, 1], px[:, 0]] > 0) & ~tusk)
         V, w = all_over(z['lids_V'], self.pieces['talk_T'], z['lids'])                     # nor the brow and its shade on a lid folded in under it
-        d, j = cKDTree(V).query(P, workers=-1, distance_upper_bound=.004)
+        d, j = cKDTree(V).query(P, workers=CORES, distance_upper_bound=.004)
         lid = np.where(np.isfinite(d), np.r_[w, 0][j], 0) * ~tusk
         ivory = cv2.erode(z['tusk'], np.ones((5, 5)))[px[:, 1], px[:, 0]] > 0
         w = np.where(tusk, ivory, ~hide) * np.clip((.45 - lid) / .3, 0, 1)
@@ -892,7 +922,7 @@ class Painter:
 
     def eye_edge(self, P, close=.004, far=.013, rise=True):
         """1 on the skin's edge against a cartoon's eyeball, 0 where it has risen to the face, the brow or the nose."""
-        d, _ = cKDTree(self.pieces['lid_rims']).query(P, workers=-1, distance_upper_bound=far)
+        d, _ = cKDTree(self.pieces['lid_rims']).query(P, workers=CORES, distance_upper_bound=far)
         if rise:
             d = np.maximum(d, np.min([np.abs(np.linalg.norm(P - b[:3], axis=1) - b[3]) for b in self.pieces['balls']], 0))
         k = np.clip((far - d) / (far - close), 0, 1)
@@ -963,9 +993,9 @@ class Painter:
         if self.calm and self.kind is None:                    # nor of a brow or a painted line it happens to lie beside
             s = np.random.default_rng(2).permutation(seen)[:60000]
             L = lab(C[s][None])[0]
-            _, j = cKDTree(P[s]).query(P[s], k=min(400, len(s)), workers=-1)
+            _, j = cKDTree(P[s]).query(P[s], k=min(400, len(s)), workers=CORES)
             plain = np.linalg.norm(L - np.median(L[j], 1), axis=1) < 9
-            _, j = cKDTree(P[s]).query(P[seen], workers=-1)
+            _, j = cKDTree(P[s]).query(P[seen], workers=CORES)
             seen = seen[plain[j] & (np.linalg.norm(lab(C[seen][None])[0] - L[j], axis=1) < 9)]
         s = np.random.default_rng(0).permutation(seen)[:200000 if self.calm and self.kind is None else 1500000]
         kind = np.zeros(len(P)) if self.kind is None else self.kind
@@ -973,7 +1003,7 @@ class Painter:
         calm = self.calm and self.kind is None
         tree, near, t = cKDTree(key(s)), np.zeros((len(need), 3), np.float32), np.zeros((len(need), 1), np.float32)
         every, back = need, None
-        few = s[:40000]; wide = cKDTree(key(few))  # noqa: E702
+        few = s[:40000]; wide, thin = cKDTree(key(few)), cKDTree(key(s[:300000]))  # noqa: E702
         far = calm or self.kind is not None                    # what lies between takes the fill, which knows nothing of garments
         if calm:                                               # plain skin changes slowly: one answer for each little cell
             _, first, back = np.unique(np.c_[np.round(P[need] / .0008), np.round(N[need] * 1.5)].astype(np.int32), axis=0, return_index=True, return_inverse=True)
@@ -981,17 +1011,28 @@ class Painter:
             near, t = near[:len(need)], t[:len(need)]
         for i in range(0, len(need), 400000):                  # in slices: millions of texels at once do not fit every computer
             part = slice(i, i + 400000)
-            d, j = tree.query(key(need[part]), k=12, workers=-1, distance_upper_bound=.08 if far else .03)
-            g = np.where(np.isfinite(d), 1 / (d + 2e-4), 0)
-            near[part] = (C[s[np.minimum(j, len(s) - 1)]] * g[..., None]).sum(1) / np.maximum(g.sum(1), 1e-9)[:, None]
-            t[part, 0] = np.exp(-(np.minimum(d[:, 0], 1) / (.05 if far else .010)) ** 2) * np.isfinite(d[:, 0])
+            Q, reach = key(need[part]), .08 if far else .03
+            one, _ = shared(thin, Q, 1, reach)                 # from far off a fifth of the points tell the distance as well, and much sooner
+            close = np.flatnonzero((one < .022) | ~np.isfinite(one))
+            if len(close):
+                one[close] = shared(tree, Q[close], 1, reach)[0]
+            t[part, 0] = np.exp(-(np.minimum(one, 1) / (.05 if far else .010)) ** 2) * np.isfinite(one)
+            wanted = np.isfinite(one)
             if self.kind is not None:                          # further from it: a soft mix of what lies round about, not one spot drawn out into a patch
-                away = np.flatnonzero(np.isfinite(d[:, 0]) & (d[:, 0] > .004))
+                away = np.flatnonzero(wanted & (one > .004))
+                m = np.zeros(len(Q))
                 if len(away):
-                    e, j = wide.query(key(need[part][away]), k=min(60, len(few)), workers=-1)
+                    e, j = shared(wide, Q[away], min(60, len(few)))
                     g = 1 / (e + .004) ** 2 * (kind[few[j]] == kind[need[part][away]][:, None])
-                    m = np.clip((d[away, :1] - .004) / .012, 0, 1) * (g.sum(1) > 0)[:, None]
-                    near[part.start + away] += m * ((C[few[j]] * g[..., None]).sum(1) / np.maximum(g.sum(1), 1e-9)[:, None] - near[part.start + away])
+                    m[away] = np.clip((one[away] - .004) / .012, 0, 1) * (g.sum(1) > 0)
+                    near[part.start + away] = (C[few[j]] * g[..., None]).sum(1) / np.maximum(g.sum(1), 1e-9)[:, None]
+                wanted &= m < 1                                # most are so far off that the soft mix is all they get
+            w = np.flatnonzero(wanted)
+            if len(w):
+                d, j = shared(tree, Q[w], 12, reach)
+                g = np.where(np.isfinite(d), 1 / (d + 2e-4), 0)
+                mean = (C[s[np.minimum(j, len(s) - 1)]] * g[..., None]).sum(1) / np.maximum(g.sum(1), 1e-9)[:, None]
+                near[part.start + w] = mean if self.kind is None else mean + m[w][:, None] * (near[part.start + w] - mean)
         if back is not None:
             need, near, t = every, near[back], t[back]
         k = keep[need][:, None]
