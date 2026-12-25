@@ -19,6 +19,7 @@ import cv2
 import face_marks
 import lids as lids_
 import numpy as np
+import teeth
 from common import Character, averaging, graph, normals, zbuf
 from numba import njit
 from scipy import ndimage, sparse
@@ -986,6 +987,11 @@ class Fit:
             m[self.G[g]] = True
             u, t = np.unique(F[m[F].all(1)], return_inverse=True)
             eye[name + '_V'], eye[name + '_T'] = P[u].astype(np.float32), t.reshape(-1, 3).astype(np.int32)
+        if c.spec.get('teeth') == 'pointed':
+            for name, up in (('Teeth_upper', -1), ('Teeth_lower', 1)):
+                v, n = teeth.pointed(eye[name + '_V'], eye[name + '_T'], up)
+                eye[name + '_V'] = v.astype(np.float32)
+                print(f'FACE {name.lower()}: {n} pointed')
         eye.update(self.eyeballs())
         wide = lambda ms, k: cv2.dilate(np.any([np.asarray(m) > 0 for m in ms], 0).astype(np.uint8), np.ones((k, k))) if len(ms) else np.zeros((1024, 1024), np.uint8)  # noqa: E731
         # the drawn line past the corners of the mouth: on skin that moves it would tear open with every word

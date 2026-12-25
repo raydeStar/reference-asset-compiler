@@ -120,7 +120,8 @@ A cartoon mouth already runs from cheek to cheek, so a full human grin has nowhe
 what the face has room for, let it follow the curve of the cheeks and take the skin beside the lips along. Eyeballs larger
 than a person's narrow behind the lids, or they would show through the temples. Eyes taller than a person's also get an
 upper and a lower lid of their own, waiting behind the skin: a human blink borrows the skin under the brow, and a cartoon
-has none to spare. None of this has a setting.
+has none to spare. None of this has a setting. What the drawing cannot tell with the mouth shut is what the teeth look like:
+`"teeth": "pointed"` in the character file draws every tooth to a tip, for goblins and other biters.
 
 ## How heavy it is
 
@@ -191,6 +192,7 @@ Optional settings go under `"settings"` in the character file:
 | `ears` | `template` | `scan` keeps the scan's ears; with `face_points` that is the default |
 | `hands` | `template` | `scan` keeps the scan's hands, for gloves and claws; with `face_points` that is the default |
 | `outfit_texture` | 8192 | Size of the outfit's pictures; 4096 for a small card |
+| `teeth` | `human` | `pointed` draws every tooth of a talking face to a tip |
 | `palms` | `as drawn` | `flat` keeps the template's palm square to the viewer |
 
 ## Known limits
