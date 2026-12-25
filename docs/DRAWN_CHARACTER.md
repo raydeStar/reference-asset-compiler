@@ -2,12 +2,24 @@
 
 *Type: how-to*
 
-One approved front drawing goes in. A character comes out with a scanned head and body, real fingers and ears, paint taken
+Three drawings go in: front, left side and back. A character comes out with a scanned head and body, real fingers and ears, paint taken
 from the drawing, and cloth, leather, metal and skin that hold up from 30 cm away. It is ready for either rig route.
 Cartoon people and creatures work too, and one line in the character file gives any of them [a talking face](#a-talking-face).
 
-The drawing must show the whole person from the front in an A-pose, arms out, palms visible, on a plain light
-background, about 1024 x 1536.
+## What to ask the artist for
+
+| Drawing | Shows | Save as |
+|---|---|---|
+| Front | The whole person in an A-pose, arms out, palms visible, legs apart | `ref/front.png` |
+| Left side | Exact profile, standing straight, the arm hanging | `ref/left.png` |
+| Back | The same A-pose from directly behind | `ref/back.png` |
+
+All three: the same clothes, the head and the soles at the same height in every picture, a plain light background, even
+light, no shadow on the floor, about 1024 x 1536. List the ones that were drawn: `"drawn": ["front", "left", "back"]`.
+Draw the right side too when it differs (a bow, a satchel).
+
+Only the front is a must. What nobody drew, a picture model makes up from your words in `describe`, and everything behind
+that side is then a guess: it is what gets sent back most. The build says so when it starts and when it ends.
 
 ## Run it
 
@@ -20,7 +32,7 @@ work/porter/ref/front.png
 
 ```json
 {
- "id": "CH-01.2", "name": "Porter", "person": "man", "height_m": 1.80,
+ "id": "CH-01.2", "name": "Porter", "person": "man", "height_m": 1.80, "drawn": ["front", "left", "back"],
  "describe": {
   "head": "short wavy black hair, warm brown skin, short dark stubble, open cream collar",
   "head_back": "short wavy black hair tapering to the nape, both ears visible, cream collar",
@@ -87,9 +99,6 @@ finds no face. With `face_points` in the file nothing is measured by human propo
 hands and ears, and the head is laid on the drawing by its outline. Its skeleton comes from the drawing too: shoulders,
 elbows, wrists, every finger joint, knees and ankles. Placed by human shares, a goblin's shoulders were at eye level.
 
-If the artist also drew the side or the back, save it as `ref/left.png` (or `right`, `back`) and add `"drawn": ["front", "left"]`.
-A real drawing beats a made one. It must show the same pose at the same height as the front.
-
 ## A talking face
 
 ```json
@@ -104,12 +113,20 @@ expressions. The model with the expressions is `face/rig/character-face.glb`; `r
 |---|---|---|
 | `scratch/face-marks.jpg` | A line round each eye opening, one along the mouth, one round each tusk | Correct `face_points` |
 | `scratch/face-points.jpg` | Dots on the brows, the sides of the nose, the lips and the jaw, none on an ear or a lock of hair | Correct `face_points`; hair over a brow is allowed |
-| `scratch/face-fit.jpg` | Resting, open mouth, blink, half blink, smile and pucker, each without holes round the eyes | The scan of the head is poor there: another `"scan_seed"` |
+| `scratch/face-fit.jpg` | Resting, open mouth, blink, half blink, smile and pucker, each without holes round the eyes; a cartoon's lids are smooth and round like the ball under them | The scan of the head is poor there: another `"scan_seed"` |
 | `scratch/faces.jpg` | The finished model in eight expressions: the smile shows teeth and no lining outside the lips, both eyes shut in the blink | Lining or inner lip outside the mouth: check the mouth line in `face-marks.jpg` first |
 
 A cartoon mouth already runs from cheek to cheek, so a full human grin has nowhere to go. The steps hold each expression to
 what the face has room for, let it follow the curve of the cheeks and take the skin beside the lips along. Eyeballs larger
-than a person's narrow behind the lids, or they would show through the temples. None of this has a setting.
+than a person's narrow behind the lids, or they would show through the temples. Eyes taller than a person's also get an
+upper and a lower lid of their own, waiting behind the skin: a human blink borrows the skin under the brow, and a cartoon
+has none to spare. None of this has a setting.
+
+## How heavy it is
+
+`reduce` keeps the finished model inside the triangle budget of its tier (`profiles/triangle-budgets.json`): 80,000 for a
+`hero`, which is what you get unless the character file says another `"tier"`. Hands, a talking face, eyes and teeth stay as they are; clothes, hair and the rest
+give up the same share. `scratch/reduce.log` has the count. It stops when a tier is too small for a face that talks.
 
 ## What it needs
 
@@ -155,6 +172,7 @@ How a common fault looks on the model, and where it comes from:
 | A strap or belt twice, or with a rim in a third garment's colour | The side picture has it a little elsewhere, or the coded picture blurred its edge | Both are corrected when the garments' colours differ clearly. Two browns are left as coded: redraw `ref/map-*.png` |
 | A creature's collar has a rim of skin | The scan's collar is higher than the drawn one | Corrected in `label`; the log says `collar rim taken for neck` |
 | Streaks on the lids when he blinks | A brow close above the eye painted onto the folded lid | Lids take the colour of the skin round the eye. If it shows, look at `scratch/faces.jpg` and give the brow's place in `face_points` |
+| Crinkled skin round a big cartoon eye | GNM's narrow lids folded over in a wide opening, and the scan's bumps of its own eyes in the normal map | Both are evened out for eyes that get lids of their own; the log of `pieces` says `a cartoon's eyes`. If it shows, look at the outline in `face-marks.jpg` |
 | A thin lip on the floor round the soles | The scan took the drawn floor shadow for a surface | Taken in by `pieces`; the log says how wide it was |
 | White or grey marks along a boot or an edge | The paper or the shadowed floor of a drawing counted as clothes | Trimmed off every picture by `paint`; clothes that are white all over keep all but their rim |
 | A small dark mark on a creature's face | A drawn eye, brow or lock lands beside the modelled one | Dropped in `paint` when it is small. A large one means a view is out of line |

@@ -646,3 +646,26 @@ def test_paper_and_shadowed_floor_are_not_part_of_the_character():
     assert out[300:400, 200:300].all() and out[200:900, 110:490].all()
     im[910:950, 105:500] = .9                                                    # white shoes stay
     assert paint.no_backdrop(im, mask)[915:935, 120:480].mean() > .9
+
+
+def test_what_nobody_drew_is_said_and_written_down(tmp_path):
+    import build
+    assert build.not_drawn({}) == "side and back" and build.not_drawn({"drawn": ["front", "left"]}) == "back"
+    assert build.not_drawn({"drawn": ["front", "right", "back"]}) == ""
+    path = tmp_path / "character.json"
+    path.write_text('{"height_m": 1.2, "name": "Goblin", "drawn": ["front", "left"]}', encoding="utf-8")
+    assert "back" in build.recipe(path)["notes"]
+
+
+def test_a_character_stays_inside_the_triangles_of_its_tier():
+    import triangles
+    most = triangles.ceiling()
+    assert most == 80000
+    ask = {"face": 14000, "arms": 1800, "hair": 17000, "outfit": 26000}
+    assert triangles.shared(ask, 6700, most) == ask                       # room enough: nothing changes
+    given = triangles.shared(ask, 25000, most)
+    assert sum(given.values()) + 25000 <= most and given["hair"] / given["outfit"] == pytest.approx(17 / 26, abs=.01)
+    with pytest.raises(SystemExit):
+        triangles.shared(ask, 70000, most)
+    with pytest.raises(SystemExit):
+        triangles.ceiling("huge")

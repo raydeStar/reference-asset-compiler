@@ -17,11 +17,14 @@ from pathlib import Path
 
 import cv2
 import face_marks
+import lids as lids_
 import numpy as np
 from common import Character, averaging, graph, normals, zbuf
 from numba import njit
-from scipy import ndimage
+from scipy import ndimage, sparse
 from scipy.interpolate import RBFInterpolator
+from scipy.sparse import csgraph
+from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 
 to_char = lambda p: np.stack([p[..., 0], -p[..., 2], p[..., 1]], -1)  # noqa: E731   GNM's y up, z forward -> z up, facing -y
@@ -178,6 +181,9 @@ class Fit:
         rim[self.G['eyelid_shrinkwrap']] = True
         lids = {('r' if B[q, 0].mean() < 0 else 'l'): q for q in chain(F, sockets, rim)}
         centre = {s: c.head_metres(np.mean(e, 0)) for s, e in zip('rl', k['eyes'])}
+        self.cartoon = lids_.is_big(k['eyes'])                   # such eyes get lids of their own, and room for them behind the skin
+        self.clear = lids_.ROOM if self.cartoon else .0014
+        print('FACE', "a cartoon's eyes: lids of their own" if self.cartoon else "eyes a person's skin can close")
         self.mid = (centre['r'][0] + centre['l'][0]) / 2
         apart = centre['l'][0] - centre['r'][0]
         px = self.view.pixels(self.V).astype(int).clip(0, 1023)
@@ -203,7 +209,7 @@ class Fit:
                 xz = along(line, share(B[path]))
                 y = self.lift(self.pixels(xz))[:, 1]
                 d2 = ((xz - C[[0, 2]]) ** 2).sum(1)
-                ball = C[1] - np.sqrt(np.maximum((r + .0016) ** 2 - d2, 0))
+                ball = C[1] - np.sqrt(np.maximum((r + self.clear + .0002) ** 2 - d2, 0))
                 y = np.where(d2 < r * r, np.where(ball - y < .5 * r, ball, y), y)            # a lid lies on its eyeball
                 p = np.c_[xz[:, 0], y, xz[:, 1]]
                 self.pin.update(zip(path.tolist(), p))
@@ -308,9 +314,9 @@ class Fit:
         v = self.view
         return np.c_[v.translation[0] + xz[:, 0] * v.scale, v.translation[1] - xz[:, 1] * v.scale]
 
-    def out_of_eyes(self, P, w, clear=.0014):
+    def out_of_eyes(self, P, w, clear=None):
         """Lids slide over the eyeballs, never through them. `w` marks who has to keep out."""
-        P = P.copy()
+        P, clear = P.copy(), clear or self.clear
         for s, (C, r) in self.eyes.items():
             d = P - C
             n = np.linalg.norm(d, axis=1)
@@ -370,6 +376,8 @@ class Fit:
                 P = P + ((outer & part) * .5)[:, None] * (go - (go * Pn).sum(1, keepdims=True) * Pn)
         self.P = P
         P = self.out_of_eyes(P, skin & ~inner)
+        if self.cartoon:
+            P = self.even_rings(P, outer | np.isin(np.arange(len(P)), np.concatenate([self.rims[q] for q in 'rl'])))
         P[pin] = self.out_of_eyes(P[pin], np.ones(len(pin), bool))
         self.P = P
         d, _ = tree.query(P[outer & part])
@@ -426,6 +434,47 @@ class Fit:
                 P = P + w[:, None] * (M @ P - P)
         return P
 
+    def even_rings(self, P, skin, margin=np.radians(12), near=.016):
+        """GNM's lids belong to a narrow slit; round an eye this big their skin lay in folds and shards along the edge.
+        What lies on the ball or close by is let go and spans evenly from the opening to the face round it."""
+        g = graph(self.F[skin[self.F].all(1)], len(P)).astype(bool).astype(float).tolil()
+        g.setdiag(0)
+        g = g.tocsr()
+        L = (sparse.diags(np.asarray(g.sum(1)).ravel()) - g).tocsr()
+        for s, (C, r) in self.eyes.items():
+            rim = np.asarray(self.rims[s])
+            v = P - C
+            around, away = np.arctan2(v[:, 2], v[:, 0]), np.arctan2(np.hypot(v[:, 0], v[:, 2]), -v[:, 1])
+            o = rim[np.argsort(around[rim])]
+            past = away - np.interp(around, around[o], away[o], period=2 * np.pi)
+            free = skin & (past < margin) & (np.linalg.norm(v, axis=1) < r + near)         # not the brow or the nose, which stand over it
+            free[rim] = True
+            _, part = csgraph.connected_components(g.multiply(free[:, None]).multiply(free[None]).tocsr(), directed=False)
+            free &= part == part[rim[0]]
+            free[rim] = False
+            i, j = np.flatnonzero(free), np.flatnonzero(~free)
+            if len(i):
+                # by direction and height over the ball: straight lines would cut through it, and what is pushed out again lies in one layer
+                X = np.c_[away * np.cos(around), away * np.sin(around), np.linalg.norm(v, axis=1)]
+                X[i] = spsolve(L[i][:, i].tocsc(), -(L[i][:, j] @ X[j]))
+                step, ring = np.zeros(len(P)), np.isin(np.arange(len(P)), rim)          # how many edges from the opening
+                for n in range(1, 9):
+                    new = (g @ ring > 0) & ~ring
+                    step[new], ring = n, ring | new
+                step[~ring] = 9
+                M = sparse.diags(1 / np.maximum(np.asarray(g[i].sum(1)).ravel(), 1)) @ g[i]
+                for _ in range(200):                           # and no skin inside the opening but what rises over it
+                    X[i] = M @ X
+                    w, a = np.hypot(X[i, 0], X[i, 1]), np.arctan2(X[i, 1], X[i, 0])
+                    least = np.interp(a, around[o], away[o], period=2 * np.pi) + np.radians(.7) * step[i]
+                    k = np.clip(1.3 - (X[i, 2] - r - self.clear) / .006, 0, 1)
+                    w = np.where(w < least, w + k * (least - w), w)
+                    X[i, :2] = np.c_[w * np.cos(a), w * np.sin(a)]
+                X = X[i]
+                P = P.copy()
+                P[i] = C + X[:, 2:] * np.c_[np.sin(w) * np.cos(a), -np.cos(w), np.sin(w) * np.sin(a)]
+        return self.out_of_eyes(P, skin)
+
     def tuck(self, s, X, margin=np.radians(10)):
         """An eyeball as big as a cartoon's would show through the temple. Beyond what the lids and a sideways look can ever
         uncover, it and the lining behind it narrow towards the back."""
@@ -469,6 +518,9 @@ class Fit:
             if f'eyes_closed_{s}' not in self.names:
                 continue
             n, (C, r) = self.names.index(f'eyes_closed_{s}'), self.eyes[s]
+            if self.cartoon:                                     # its own lids do it; the skin round the eye stays
+                D[n] = 0
+                continue
             up, low = halves(P[:, [0, 2]], self.rims[s])
             tu, tl = share(P[up]), share(P[low])
             meet = along(P[low], tu) + np.c_[0 * tu, 0 * tu, .0012 * np.sin(np.pi * tu)]
@@ -762,6 +814,9 @@ class Fit:
         for _ in range(4):
             s = M @ s
         ok = (s > .6) & skin & (far > .005)
+        if self.cartoon:                                         # all round an eye this big: the scan's own lids are lumps against its ball
+            d, _ = cKDTree(P[np.concatenate([self.rims[s] for s in 'rl'])]).query(P)
+            ok |= skin & (d < .018) & (far > .004)
         ok |= inner
         ok[self.rims['mouth']] = ok[self.rims['l']] = ok[self.rims['r']] = True
         keep = ok[F].all(1) & skin[F].all(1)
@@ -792,6 +847,21 @@ class Fit:
                     keep |= inside
             keep &= ~(count > 2)[F].any(1)
         raise SystemExit('FACE: the talking face has no clean border on this scan. Look at scratch/face-fit.jpg; hair or an ear may cover the cheeks.')
+
+    def own_lids(self, P):
+        """An upper and a lower lid for each eye, open, and how every expression moves them."""
+        out, skin = [], self.F[(self.inset('skin') & ~self.inset('eye_sockets', 'mouth_sock'))[self.F].all(1)]
+        for s in 'rl':
+            C, r = self.eyes[s]
+            up, low = halves(P[:, [0, 2]], self.rims[s])
+            near = skin[(np.linalg.norm(P[skin].mean(1) - C, axis=1) < 2 * r)]
+            for path, (A, T, B, at) in zip((up, low), lids_.lids(P[up], P[low], C, r)):
+                A, B = (lids_.under(self.tuck(s, X), C, r, P, near) for X in (A, B))
+                D = np.stack([lids_.follow(A, C, at, P[path], d[path]) for d in self.D])
+                if f'eyes_closed_{s}' in self.names:
+                    D[self.names.index(f'eyes_closed_{s}')] = (B - A) / self.BLINK
+                out.append((A, T, D))
+        return out
 
     def tusk_pieces(self):
         """The scan's own tusks, cut loose so that they ride on the lower lip."""
@@ -893,14 +963,23 @@ class Fit:
         rest = self.T[~over[self.T].any(1)]
         from common import big_pieces
         front = (self.V[:, 1] < max(C[1] for C, _ in self.eyes.values())) & (self.V[:, 2] > c.chin_z)
-        RV, RT = big_pieces(self.out_of_eyes(self.V, front, .003), rest, 1500)      # wide faces once it is reduced
+        RV, RT = big_pieces(self.out_of_eyes(self.V, front, self.clear + .0016), rest, 1500)      # wide faces once it is reduced
         out = dict(self.pieces)
-        tusks = self.tusk_pieces()
-        tv = [v for v, _, _ in tusks]
+        tusks, own = self.tusk_pieces(), self.own_lids(P) if self.cartoon else []
+        tv = [v for v, _, _ in tusks + own]
         out.update(talk_V=P[used].astype(np.float32), talk_T=f.astype(np.int32), talk_ids=used.astype(np.int32),
                    talk_border=np.searchsorted(used, self.border).astype(np.int32), rest_V=RV.astype(np.float32), rest_T=RT.astype(np.int32))
         for i, (v, t, _) in enumerate(tusks):
             out[f'tusk{i}_V'], out[f'tusk{i}_T'] = v.astype(np.float32), t.astype(np.int32)
+        for k in [k for k in out if k.startswith('lid')]:         # of an earlier run
+            del out[k]
+        for i, (v, t, d) in enumerate(own):                       # unwrapped and painted shut, where nothing hides them; export_glb.py opens them
+            blink = sum(d[n] for n, name in enumerate(self.names) if name.startswith('eyes_closed')) * self.BLINK
+            out[f'lid{i}_V'], out[f'lid{i}_T'] = (v + blink + [0, 0, lids_.ASIDE]).astype(np.float32), t.astype(np.int32)
+            out[f'lid{i}_open'] = v.astype(np.float32)
+        if own:
+            out['lid_room'] = np.float32(self.clear)
+            out['lid_rims'] = np.concatenate([along(P[np.r_[q, q[0]]], np.linspace(0, 1, 600)) for q in (self.rims['r'], self.rims['l'])]).astype(np.float32)
         eye, z = {}, np.load(c.f('face/shapes.npz'))
         for name, g in (('Teeth_upper', 'upper_teeth_and_gums'), ('Teeth_lower', 'lower_teeth_and_gums'), ('Tongue', 'tongue')):
             m = np.zeros(len(P), bool)
@@ -924,14 +1003,14 @@ class Fit:
         c.save('body/pieces.npz', **out)
         # what rac face-rig takes: every GNM vertex where it now lies, tusks added at the end as skin
         every = np.concatenate([P, *tv])
-        D = np.concatenate([self.D, *[np.repeat(d[:, None], len(v), 1) for v, _, d in tusks]], 1)
+        D = np.concatenate([self.D, *[np.repeat(d[:, None], len(v), 1) for v, _, d in tusks], *[d for _, _, d in own]], 1)
         new = {k: z[k] for k in z.files}
         new.update(rest=to_gltf(every).astype(np.float32), base=to_gltf(every).astype(np.float32), neutral=to_gltf(every).astype(np.float32),
                    delta=to_gltf(D).astype(np.float32), joints=np.array([to_gltf(self.J[str(n)]) for n in z['joint_names']], np.float32),
                    g_skin=np.r_[z['g_skin'], np.arange(len(P), len(every))].astype(np.int32))
         np.savez(c.f('face/fitted.npz'), **new)
         json.dump({'scale': [1, 1, 1], 'source_origin': [0, 0, 0], 'target_origin': [0, 0, 0]}, open(c.f('face/placement.json'), 'w'))
-        self.picture(keep, eye)
+        self.picture(keep, eye, own)
         print('FACE', len(used), 'GNM points in, border', len(self.border), 'eyes cm', [round(2 * r * 100, 1) for _, r in self.eyes.values()], len(tusks), 'tusks; look at scratch/face-fit.jpg')
 
     def eyeballs(self, n=2048):
@@ -941,8 +1020,8 @@ class Fit:
         im = cv2.resize(cv2.imread(c.f('head/front.png')), (1024, 1024), interpolation=cv2.INTER_AREA).astype(np.float32) / 255
         lab = cv2.cvtColor(im, cv2.COLOR_BGR2LAB)
         V, T, UV, sheet = [], [], [], []
-        th = np.r_[0, np.linspace(.12, 1, 30) ** 1.3] * np.pi
-        ph = np.arange(64) / 64 * 2 * np.pi
+        th = np.r_[0, np.linspace(.12, 1, 21) ** 1.3] * np.pi
+        ph = np.arange(48) / 48 * 2 * np.pi
         for q, s in enumerate('rl'):
             C, r = self.eyes[s]
             m = np.asarray(k['eye_masks'][q]) > 0
@@ -1005,12 +1084,13 @@ class Fit:
             pts.append(C - r * d)
             uv.append([.5, .005])
             rings, tri = len(th) - 2, []
-            i, j = np.arange(64), (np.arange(64) + 1) % 64
+            around = len(ph)
+            i, j = np.arange(around), (np.arange(around) + 1) % around
             tri.append(np.c_[0 * i, 1 + i, 1 + j])
             for g in range(rings - 1):
-                a_, b_ = 1 + g * 64, 1 + (g + 1) * 64
+                a_, b_ = 1 + g * around, 1 + (g + 1) * around
                 tri += [np.c_[a_ + i, b_ + i, b_ + j], np.c_[a_ + i, b_ + j, a_ + j]]
-            tri.append(np.c_[1 + (rings - 1) * 64 + i, 0 * i + len(pts) - 1, 1 + (rings - 1) * 64 + j])
+            tri.append(np.c_[1 + (rings - 1) * around + i, 0 * i + len(pts) - 1, 1 + (rings - 1) * around + j])
             pts, tri = np.array(pts), np.concatenate(tri)
             nn = np.cross(pts[tri[:, 1]] - pts[tri[:, 0]], pts[tri[:, 2]] - pts[tri[:, 0]])
             if (nn * (pts[tri].mean(1) - C)).sum() < 0:
@@ -1024,7 +1104,7 @@ class Fit:
         cv2.imwrite(c.f('tex/Eyes_C.jpg'), (np.hstack(sheet) * 255 + .5).clip(0, 255).astype(np.uint8), [cv2.IMWRITE_JPEG_QUALITY, 94])
         return {'Eyes_V': np.concatenate(V).astype(np.float32), 'Eyes_T': np.concatenate(T).astype(np.int32), 'Eyes_uv': np.concatenate(UV).astype(np.float32)}
 
-    def picture(self, keep, balls):
+    def picture(self, keep, balls, own=()):
         """At rest and with the expressions that go wrong first: seen from the front and three quarters on."""
         c, P, F = self.c, self.P, self.F
         parts = {k: self.inset(k)[F].all(1) for k in ('upper_teeth_and_gums', 'lower_teeth_and_gums', 'tongue')}
@@ -1037,6 +1117,10 @@ class Fit:
         q = (balls['Eyes_uv'] * [im.shape[1], -im.shape[0]] + [0, im.shape[0]]).astype(int)
         col = np.concatenate([col, im[q[:, 1].clip(0, len(im) - 1), q[:, 0].clip(0, im.shape[1] - 1)]])
         P, still = np.concatenate([P, balls['Eyes_V']]), np.zeros((len(balls['Eyes_V']), 3))
+        still = np.repeat(still[None], len(self.names), 0)
+        for v, t, d in own:
+            T, P, still = np.concatenate([T, t + len(P)]), np.concatenate([P, v]), np.concatenate([still, d], 1)
+            col = np.concatenate([col, np.tile([215, 170, 145], (len(v), 1))])
         lo, hi = P[np.unique(F[keep])].min(0), P[np.unique(F[keep])].max(0)
         a = np.radians(35)
         R = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
@@ -1044,7 +1128,7 @@ class Fit:
         shut = {'eyes_closed_l': self.BLINK, 'eyes_closed_r': self.BLINK}
         for n in ({}, {'jaw_drop': 1}, shut, {k: v / 2 for k, v in shut.items()}, {'lip_corner_puller_l': 1, 'lip_corner_puller_r': 1},
                   {x: 1 for x in self.names if 'pucker' in x}):
-            D = np.concatenate([sum((self.D[self.names.index(x)] * v for x, v in n.items()), np.zeros_like(self.P)), still])
+            D = sum((np.concatenate([self.D[i], still[i]]) * v for i, v in ((self.names.index(x), v) for x, v in n.items())), np.zeros_like(P))
             col_ = []
             for r in (np.eye(3), R):
                 X = (P + D - [self.mid, 0, 0]) @ r.T

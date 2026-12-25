@@ -87,6 +87,14 @@ def commands(step, path, before):
     return [py({'views': 'make_views.py'}.get(step, step + '.py'))]
 
 
+def not_drawn(spec):
+    """The sides of the character nobody drew, in words, or ''. A picture model makes those up."""
+    drawn = {'front', *spec.get('drawn', [])}
+    if 'right' in drawn and 'left' not in drawn:
+        drawn.add('left')                               # one side stands for both
+    return ' and '.join({'left': 'side', 'back': 'back'}[v] for v in ('left', 'back') if v not in drawn)
+
+
 def recipe(path):
     """The game review recipe for this character (docs/GAME_REVIEW.md), with what only this build knows filled in."""
     spec, work = json.loads(path.read_text(encoding='utf-8')), path.parent
@@ -95,9 +103,11 @@ def recipe(path):
     name = ''.join(w[:1].upper() + w[1:] for w in re.split(r'[^A-Za-z0-9]+', spec.get('name') or work.name) if w)
     out = {'schema': 'reference-asset-compiler.game-review-recipe.v1', 'name': name if name[:1].isalpha() else 'C' + name, 'version': 'V1',
            'source': 'face/rig/character-face.glb' if talking else 'character.glb', 'height_cm': [round(height * .9), round(height * 1.1)],
-           'character_tier': 'hero', 'skin_materials': ['Skin'], 'hair_materials': ['Hair'],
+           'character_tier': spec.get('tier', 'hero'), 'skin_materials': ['Skin'], 'hair_materials': ['Hair'],
            'bind': {'sleeve_hold_cm': hold, 'upperarm_reach_cm': hold, **({'leg_split_cm': round(7 * height / 175)} if spec.get('apron') else {})},
            'hair_look': {'shading': 'default', 'specular': .12, 'roughness': .8, 'albedo': .65}}
+    if not_drawn(spec):
+        out['notes'] = f'No drawing of the {not_drawn(spec)}: made up by a picture model.'
     if talking:
         out['face_bones'] = True
     if spec.get('face_points'):                         # no grown person: joints from the drawing, and no human body to check them with
@@ -115,6 +125,10 @@ def main():
     path = Path(a.character).resolve()
     for d in ('scratch', 'head', 'body', 'tex'):
         (path.parent / d).mkdir(exist_ok=True)
+    made_up = not_drawn(json.loads(path.read_text(encoding='utf-8')))
+    if made_up and STEPS.index(a.first) <= STEPS.index('views'):
+        print(f'NO DRAWING of the {made_up}. It will be made up, and it is the part most often sent back. If the artist can draw it, stop here, '
+              'save it as ref/back.png or ref/left.png and add its name to "drawn" (docs/DRAWN_CHARACTER.md, What to ask the artist for).', flush=True)
     for step in STEPS[STEPS.index(a.first):STEPS.index(a.until) + 1]:
         start = time.time()
         env = dict(os.environ)
@@ -131,6 +145,8 @@ def main():
     if a.until == STEPS[-1] and not to.exists():        # an edited one is yours
         to.write_text(json.dumps(recipe(path), indent=1), encoding='utf-8')
         print(f'wrote {to}: the recipe for scripts/run_game_review.ps1')
+    if made_up and a.until == STEPS[-1]:
+        print(f'The {made_up} of this character was made up, not drawn: say so when you show it.')
 
 
 if __name__ == '__main__':

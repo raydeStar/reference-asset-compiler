@@ -8,6 +8,21 @@ import numpy as np
 W, out = sys.argv[sys.argv.index('--') + 1:]
 bpy.ops.wm.open_mainfile(filepath=W + '/body/build.blend')
 bpy.ops.object.select_all(action='DESELECT')
+z = np.load(W + '/body/pieces.npz')
+lids = [k[:-5] for k in z.files if k.startswith('lid') and k.endswith('_open')]
+if lids:                                                 # painted shut and out of the way; the character looks at you
+    shut, opened = (np.concatenate([z[k + e] for k in lids]) for e in ('_V', '_open'))
+    me = bpy.data.objects['Skin'].data
+    V = np.empty(len(me.vertices) * 3, np.float32)
+    me.vertices.foreach_get('co', V)
+    V = V.reshape(-1, 3)
+    i = np.flatnonzero(V[:, 2] > shut[:, 2].min() - 1e-3)
+    d = np.linalg.norm(V[i, None] - shut[None], axis=2)
+    if d.min(1).max() > 1e-4:
+        raise SystemExit('the lids of the reduced model are not the lids of face.py: build again from pieces')
+    V[i] = opened[d.argmin(1)]
+    me.vertices.foreach_set('co', V.ravel())
+    me.update()
 for M in ('Skin', 'Hair', 'Outfit'):
     o = bpy.data.objects[M]
     m = o.data.materials[0]
