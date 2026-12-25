@@ -24,6 +24,10 @@ export const GAZE=/^eyes_look_/;
 export const LIPS=/^(lip|lips_|mouth_|lower_lip|upper_lip)/;
 // MediaPipe reports no tongue. Out alone reads as an open mouth from the front (face_tongue.POSE).
 export const TONGUE={tongue_out:1.7,tongue_down:.6,jaw_drop:.5};
+// A frown, a scowl or a sneer hardly scores on a webcam, and a cartoon has to play it large: past a small dead zone, so that a
+// resting face stays at rest, those readings count for more.
+const LOUD={mouthFrown:2.4,browDown:1.6,browInnerUp:1.3,browOuterUp:1.6,noseSneer:1.8,cheekPuff:2.2,mouthPucker:1.2,mouthSmile:1.15};
+export const louder=(k,w)=>{const by=LOUD[k.replace(/(Left|Right)$/,'')];return by?Math.min(1,Math.max(0,w-.06)*by):w};
 // What the tracker gets wrong the same way for everyone, put right on the rig's shapes (changes `w` in place):
 // a resting mouth already scores as a slight smile; a webcam above the screen reads as always looking down, which
 // drops the lids; and eyes opened wide hardly score, though raised brows with open lids say so.

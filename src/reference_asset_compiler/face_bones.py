@@ -22,7 +22,7 @@ def rim_weight(points, start=.50):
     return t * t * (3 - 2 * t)
 
 
-def fit_hinge(rest, moved, axes):
+def fit_hinge(rest, moved, axes, strict=True):
     """Least squares rotation in one plane. A translation has no trustworthy pivot."""
     a, b = rest[:, axes], moved[:, axes]
     if len(a) < 8 or not np.isfinite([a, b]).all():
@@ -37,7 +37,7 @@ def fit_hinge(rest, moved, axes):
     predicted = (a - centre) @ rotation.T + centre
     rms = np.sqrt(np.mean(np.sum((predicted - b) ** 2, axis=1)))
     travel = np.sqrt(np.mean(np.sum((b - a) ** 2, axis=1)))
-    if rms > 0.25 * travel or np.linalg.norm(centre - a.mean(0)) > 2 * np.linalg.norm(np.ptp(a, axis=0)):
+    if strict and (rms > 0.25 * travel or np.linalg.norm(centre - a.mean(0)) > 2 * np.linalg.norm(np.ptp(a, axis=0))):
         raise ValueError("Face hinge fit is too far from the measured motion")
     return centre, rotation, {"degrees": float(np.degrees(angle)), "rms_mm": float(rms * 1000)}
 
@@ -54,8 +54,14 @@ def jaw_fit(rest, opened, teeth):
 
 def eye_fit(rest, left, up):
     """Two nonparallel turns locate the eyeball even when the mesh is only a corneal cap."""
-    xy, _, yaw = fit_hinge(rest, left, [0, 1])
-    yz, _, pitch = fit_hinge(rest, up, [1, 2])
+    use = np.ones(len(rest), bool)
+    for _ in range(12):                     # a ball that keeps its narrow side with the head does not turn as one piece there
+        (xy, turn, _), (yz, tilt, _) = (fit_hinge(rest[use], m[use], k, strict=False) for m, k in ((left, [0, 1]), (up, [1, 2])))
+        off = np.maximum(np.linalg.norm((rest[:, :2] - xy) @ turn.T + xy - left[:, :2], axis=1),
+                         np.linalg.norm((rest[:, 1:] - yz) @ tilt.T + yz - up[:, 1:], axis=1))
+        use = off <= max(np.quantile(off, .6), 1e-6)
+    xy, _, yaw = fit_hinge(rest[use], left[use], [0, 1])
+    yz, _, pitch = fit_hinge(rest[use], up[use], [1, 2])
     if abs(xy[1] - yz[0]) > 0.25 * np.ptp(rest[:, 0]):
         raise ValueError("Gaze pivots disagree on eye depth")
     return np.array([xy[0], (xy[1] + yz[0]) / 2, yz[1]]), {"yaw": yaw, "pitch": pitch}

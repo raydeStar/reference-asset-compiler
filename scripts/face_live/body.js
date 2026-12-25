@@ -5,7 +5,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {Body,Cloth,Steady,UP,place,pointOf,smoothstep,turn} from './solve.js';
-import {GAZE,LIPS,MAP,TONGUE,flip,makeSettle} from './face.js';
+import {GAZE,LIPS,louder,MAP,TONGUE,flip,makeSettle} from './face.js';
 import {TongueCamera} from './tongue.js';
 import {Facing,Lift,focal} from './lift.js';
 import {Recorder} from './record.js';
@@ -56,6 +56,17 @@ live.body=body;live.cloth=cloth.chains.map(c=>c.names.length);live.shapes=have.s
 
 // ------------------------------------------------------------------------------------------------ the shot
 const SHOTS={face:{y:body.H.head.y+.03*unit,tall:.42*unit},bust:{y:body.H.head.y-.17*unit,tall:1*unit},half:{y:body.H.head.y-.04*unit,tall:1.62*unit},full:{y:.62*body.height,tall:1.5*body.height}};
+// A cartoon's head can be twice as large as the body leads one to expect: every shot then reaches up to the hair, and the face shot takes in the whole head.
+let cartoon=false;const crown=live.head=headBox();
+if(crown&&crown.max.y-crown.min.y>.4*unit){const high=crown.max.y-crown.min.y,wide=crown.max.x-crown.min.x;
+ for(const s of ['bust','half','full']){const S=SHOTS[s],low=S.y-S.tall/2,top=Math.max(S.y+S.tall/2,crown.max.y+.05*high);S.tall=top-low;S.y=(top+low)/2}
+ cartoon=true;SHOTS.face={y:(crown.max.y+crown.min.y)/2,tall:Math.max(1.12*high,1.05*wide/camera.aspect)}}
+function headBox(){
+ const box=new THREE.Box3(),p=V();gltf.scene.updateMatrixWorld(true);
+ gltf.scene.traverse(o=>{if(!o.isSkinnedMesh)return;const at=o.skeleton.bones.indexOf(bones.head),{skinIndex:i,skinWeight:w}=o.geometry.attributes;if(at<0||!i)return;
+  for(let n=0;n<i.count;n+=3)for(let k=0;k<4;k++)if(w.getComponent(n,k)>.6&&i.getComponent(n,k)===at)box.expandByPoint(o.getVertexPosition(n,p).applyMatrix4(o.matrixWorld))});
+ return box.isEmpty()?null:box;
+}
 let shot='face',move=null;
 const reach=s=>SHOTS[s].tall/2/Math.tan(THREE.MathUtils.degToRad(camera.fov/2))/Math.min(1,camera.aspect*1.05);
 function aim(name,jump=false){shot=name;const to=V(0,SHOTS[name].y,name==='face'?body.H.head.z:0);
@@ -235,7 +246,8 @@ function faceFrom(marks,scale,W,H,t,dt,now){
   raw={};for(const c of shapes)raw[c.categoryName]=c.score;
   const target={},gain=+$('gain').value,a=Math.pow(Math.min(.9,+$('smooth').value),dt*30);
   for(const [k,score] of Object.entries(raw)){
-   const c0=calib?.[k]||0,w=calib?Math.max(0,(score-c0)/Math.max(1-c0,.2)):score;
+   const c0=calib?.[k]||0;let w=calib?Math.max(0,(score-c0)/Math.max(1-c0,.2)):score;
+   if(cartoon)w=louder(k,w);
    if(have.has(k)){const n=mirror?k.replace(/Left|Right/,s=>s==='Left'?'Right':'Left'):k;target[n]=Math.min(w*gain,1);continue}
    for(let n of MAP[k]||[]){if(mirror)n=flip(n);const g=GAZE.test(n);target[n]=Math.max(target[n]||0,Math.min(w*(g?1:gain),g||LIPS.test(n)?1:1.25))}
   }

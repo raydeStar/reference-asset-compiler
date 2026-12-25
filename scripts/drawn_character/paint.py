@@ -15,8 +15,9 @@ import numpy as np
 from common import CLOTH, HAIR, SKIN, Character, backdrop_mask, head_rules, normals, texels, vp, zbuf
 from label import arm_models, hairy, skin_picture
 from lids import ASIDE
-from scipy import ndimage
+from scipy import ndimage, sparse
 from scipy.interpolate import RBFInterpolator
+from scipy.sparse import csgraph
 from scipy.spatial import cKDTree
 from sklearn.cluster import KMeans
 
@@ -629,6 +630,9 @@ class Painter:
         self.openings(P[f], part[f], last)
         L[-1] = last[0][0], last[0][1] * (1 - up[f])           # below the close-up, the drawing itself
         col[f], wt[f] = self.blend(L, P[f], True)
+        q, w = col[f], wt[f]
+        self.whole_nose(P[f], q, w)
+        col[f], wt[f] = q, w
         if 'talk_V' in self.pieces and self.tusk.any():        # ivory all over, gum and lip nowhere
             i = np.flatnonzero(f)[self.tusk]
             good = wt[i] > .02
@@ -711,9 +715,87 @@ class Painter:
         ball = cv2.dilate((cc == j).astype(np.uint8), np.ones((5, 5))) > 0
         r = np.sqrt(st[j, 4] / np.pi) * k / v.scale
         q = px.astype(int).clip(0, 511)
+        y, x = np.nonzero(cc == j)
+        self.nose = SimpleNamespace(colour=nose, skin=own, r=r, box=[lo_hi for a, t in ((x, 0), (y, 1)) for lo_hi in
+                                                           ((np.percentile(a, [1, 99]) + .5) * k - v.translation[t]) / v.scale * (1, -1)[t]])
         out = ball[q[:, 1], q[:, 0]] & (v.depth(P) > Z[at[1], at[0]] + .95 * r)
         print(f'  a nose {200 * r:.1f} cm across in its own colour; its edge kept off the skin behind it')
         return out
+
+    def nose_ball(self):
+        """How far each corner of the skin belongs to the ball of the nose, 0 to 1: cut off the face along the groove round it, the
+        cheapest way round for a cut that costs little where the surface folds in."""
+        n, V, T = self.nose, self.low['Skin_V'].astype(float), self.low['Skin_T']
+        x0, x1, z1, z0 = n.box
+        half, tall = (x1 - x0) / 2, (z1 - z0) / 2
+        u, h = (V[:, 0] - (x0 + x1) / 2) / half, (V[:, 2] - (z0 + z1) / 2) / tall
+        inner = np.hypot(u, h) < .6
+        tip = np.percentile(V[inner, 1], 1)
+        some = (np.abs(u) < 2.6) & (np.abs(h) < 2.4) & (V[:, 1] < tip + 5 * n.r)
+        _, first, w = np.unique(np.round(V / .0004), axis=0, return_index=True, return_inverse=True)
+        w = w.reshape(-1)
+        F, at = w[T[some[T].all(1)]], V[first]
+        F = F[(F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 2] != F[:, 0])]
+        N = normals(at, F)
+        N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-9
+        e = np.unique(np.sort(np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1), axis=0)
+        d = at[e[:, 1]] - at[e[:, 0]]
+        bend = ((N[e[:, 1]] - N[e[:, 0]]) * d).sum(1) / np.maximum((d * d).sum(1), 1e-12) * n.r       # below 0 in a groove
+        cost = np.round(1000 * np.exp(np.clip(bend, -8, 0))).astype(np.int32) + 1
+        k, out = len(at), np.zeros(len(at))
+        ball = np.unique(w[inner & (V[:, 1] < tip + .8 * n.r)])
+        face = np.setdiff1d(np.unique(w[some & ((np.abs(u) > 2.1) | (np.abs(h) > 1.9) | (V[:, 1] > tip + 4 * n.r))]), ball)
+        big = np.int32(10 ** 8)
+        a = np.concatenate([e[:, 0], e[:, 1], np.full(len(ball), k), face])
+        b = np.concatenate([e[:, 1], e[:, 0], ball, np.full(len(face), k + 1)])
+        g = sparse.csr_matrix((np.concatenate([cost, cost, np.full(len(ball) + len(face), big)]), (a, b)), shape=(k + 2, k + 2))
+        left = g - csgraph.maximum_flow(g, k, k + 1).flow
+        left.data[left.data < 0] = 0
+        left.eliminate_zeros()
+        out[[q for q in csgraph.breadth_first_order(left, k, return_predecessors=False) if q < k]] = 1
+        rim = e[out[e[:, 0]] != out[e[:, 1]]]
+        out[rim.ravel()] = 0                                   # the groove itself is the cheek's
+        return V, out[w]
+
+    def whole_nose(self, P, col, wt):
+        """A nose in a colour of its own wears it right round to the cheek. The modelled one is a little wider than the drawn one,
+        and what stands out beyond it would be cheek-coloured with the drawn edge across it."""
+        if getattr(self, 'nose', None) is None:
+            return
+        n, (V, ball) = self.nose, self.nose_ball()
+        if not 0 < ball.sum() < .5 * len(ball):
+            return
+        near = np.flatnonzero(cKDTree(V[ball > 0]).query(P, workers=-1, distance_upper_bound=.004)[0] < .004)
+        d, j = cKDTree(V).query(P[near], k=4, workers=-1)
+        w = 1 / np.maximum(d, 1e-5)
+        t = np.clip(((ball[j] * w).sum(1) / w.sum(1) - .25) / .5, 0, 1)
+        s, L = t.copy(), lab(col[near][None])[0]
+        own = (np.linalg.norm(L[:, 1:] - n.colour, axis=1) < 7) & (t == 1)
+        light = np.median(L[own, 0]) if own.any() else 0
+        own = near[own & (wt[near] > .5) & (L[:, 0] > .8 * light)]
+        if len(own) < 500:
+            return
+        own = np.random.default_rng(5).permutation(own)[:4000]
+        way = n.skin - n.colour
+        green = (L[:, 1:] - n.colour) @ way / (way @ way)              # 0 the nose's colour, 1 the cheek's
+        hole = np.clip((.8 * light - L[:, 0]) / (.25 * light), 0, 1) * (green < .4)                             # the nostrils stay
+        t *= np.clip((green - .08) / .12, 0, 1) * (1 - hole)
+        # no picture sees the skin right behind it: that would be filled with the nearest colour, which is the nose's now
+        ring = np.flatnonzero(cKDTree(V[ball > 0]).query(P, workers=-1, distance_upper_bound=.7 * n.r)[0] < .7 * n.r)
+        ring = ring[~np.isin(ring, near[s > 0])]
+        C = lab(col[ring][None])[0][:, 1:]
+        skin = ring[(wt[ring] > .3) & ((C - n.colour) @ way / (way @ way) > .6)]
+        dark = ring[wt[ring] < .1]
+        if len(skin) > 100 and len(dark):
+            d, j = cKDTree(P[skin]).query(P[dark], k=24, workers=-1)
+            w = 1 / (d + .002) ** 2
+            col[dark], wt[dark] = (col[skin[j]] * w[..., None]).sum(1) / w.sum(1, keepdims=True), .3
+        i, t = near[t > 0], t[t > 0]
+        for q in np.array_split(np.arange(len(i)), len(i) // 4000 + 1):
+            d2 = ((P[i[q], None].astype(np.float32) - P[own].astype(np.float32)) ** 2).sum(2)
+            w = np.exp(-(d2 - d2.min(1, keepdims=True)) / (.12 * n.r) ** 2)
+            col[i[q]] = (1 - t[q, None]) * col[i[q]] + t[q, None] * (w @ col[own] / w.sum(1, keepdims=True))
+            wt[i[q]] = np.maximum(wt[i[q]], t[q])
 
     def one_face(self, P, N, looks):
         """A second eye, smile or brow on the cheek: the side picture has them where the front drawing does not. What the front
