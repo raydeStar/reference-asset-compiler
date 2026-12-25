@@ -113,14 +113,16 @@ expressions. The model with the expressions is `face/rig/character-face.glb`; `r
 |---|---|---|
 | `scratch/face-marks.jpg` | A line round each eye opening, one along the mouth, one round each tusk | Correct `face_points` |
 | `scratch/face-points.jpg` | Dots on the brows, the sides of the nose, the lips and the jaw, none on an ear or a lock of hair | Correct `face_points`; hair over a brow is allowed |
-| `scratch/face-fit.jpg` | Resting, open mouth, blink, half blink, smile and pucker, each without holes round the eyes; a cartoon's lids are smooth and round like the ball under them | The scan of the head is poor there: another `"scan_seed"` |
+| `scratch/face-fit.jpg` | Resting, open mouth, blink, half blink, smile and pucker, each without holes round the eyes; a cartoon's lids are smooth and round like the ball under them. Two lips with a rolled edge meet along the mouth, whole at the corners in the smile too | The scan of the head is poor there: another `"scan_seed"` |
 | `scratch/faces.jpg` | The finished model in eight expressions: the smile shows teeth and no lining outside the lips, both eyes shut in the blink | Lining or inner lip outside the mouth: check the mouth line in `face-marks.jpg` first |
 
 A cartoon mouth already runs from cheek to cheek, so a full human grin has nowhere to go. The steps hold each expression to
 what the face has room for, let it follow the curve of the cheeks and take the skin beside the lips along. Eyeballs larger
 than a person's narrow behind the lids, or they would show through the temples. Eyes taller than a person's also get an
 upper and a lower lid of their own, waiting behind the skin: a human blink borrows the skin under the brow, and a cartoon
-has none to spare. None of this has a setting. What the drawing cannot tell with the mouth shut is what the teeth look like:
+has none to spare. The mouth line of the drawing becomes two lips: they touch on the line, have a round edge sized to the
+face, and take the colour of the clean skin round them, with the drawn line only down in the crease. The line
+stops where the mouth does; a small tick drawn across the end of a smile is a dimple. None of this has a setting. What the drawing cannot tell with the mouth shut is what the teeth look like:
 `"teeth": "pointed"` in the character file draws every tooth to a tip, for goblins and other biters.
 
 ## How heavy it is
@@ -174,6 +176,10 @@ How a common fault looks on the model, and where it comes from:
 | A creature's collar has a rim of skin | The scan's collar is higher than the drawn one | Corrected in `label`; the log says `collar rim taken for neck` |
 | Streaks on the lids when he blinks | A brow close above the eye painted onto the folded lid | Lids take the colour of the skin round the eye. If it shows, look at `scratch/faces.jpg` and give the brow's place in `face_points` |
 | Crinkled skin round a big cartoon eye | GNM's narrow lids folded over in a wide opening, and the scan's bumps of its own eyes in the normal map | Both are evened out for eyes that get lids of their own; the log of `pieces` says `a cartoon's eyes`. If it shows, look at the outline in `face-marks.jpg` |
+| Dark cracks at the corners of the mouth in a smile | The line in `face-marks.jpg` runs past the mouth, or a cheek too short to take up the smile | Ticks are cut off the ends and 4 cm of cheek past them moves along. If it shows, correct `mouth` in `face_points` |
+| Brown or dark marks on the lips | The dark lining behind them counted as shade on the skin | Left out of the evening of the light by `paint` |
+| Blue or white glints on the back teeth in the game | Wet teeth mirror the sky, which should not reach in there | `teeth_look` in `game-review.json`: a talking face starts at roughness 0.7, specular 0.15 |
+| A brace or strap spreads out on top of the shoulders | Only the side picture sees there, almost edge on | `paint` keeps it as wide as the front and back pictures show it; both must have it in their coded pictures |
 | A thin lip on the floor round the soles | The scan took the drawn floor shadow for a surface | Taken in by `pieces`; the log says how wide it was |
 | White or grey marks along a boot or an edge | The paper or the shadowed floor of a drawing counted as clothes | Trimmed off every picture by `paint`; clothes that are white all over keep all but their rim |
 | A small dark mark on a creature's face | A drawn eye, brow or lock lands beside the modelled one | Dropped in `paint` when it is small. A large one means a view is out of line |
