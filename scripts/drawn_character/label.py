@@ -839,6 +839,9 @@ def label_body(c, segs, hP, hl):
         short = (pic[0][line[:, 1].astype(int), line[:, 0].astype(int)] == 2).mean() > .3
         top = -.75 * np.linalg.norm(el[[0, 2]] - sh) if short else -.04
         q = (P[:, 0] * sd > (.3 if short else .55) * abs(el[0])) & (al > min(-.4 * ln, top * 1.1)) & (np.abs(rel[:, 2] * a[0] - rel[:, 0] * a[2]) < .5 * ln)
+        if c.creature and s in (c.points.get('hands') or {}):  # its hand may hang down out of that band
+            fingers = cKDTree(c.metres(c.points['hands'][s]))
+            q |= (al > .9 * ln) & (fingers.query(P[:, [0, 2]], workers=CORES, distance_upper_bound=.3 * ln)[0] < .3 * ln)
         near = q & (al > top - .01) & (al < ln * 1.02)
         cy = np.median(P[near & (al > .3 * ln), 1])
         rel[:, 1] -= cy

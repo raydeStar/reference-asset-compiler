@@ -1,6 +1,6 @@
 {
   "schema": "reference-asset-compiler.workflow-catalog.v1",
-  "updated": "2026-09-11",
+  "updated": "2026-12-25",
   "workstation_contract": {
     "comfyui_role": "optional_historical_geometry_route_and_live_gpu_queue_guard",
     "geometry_default": "hash_pinned_direct_hunyuan3d_python_runner",
@@ -65,6 +65,21 @@
       "promotion": "fixed_view_modeling_review_required"
     },
     {
+      "id": "trellis2_geometry_runner",
+      "stage": "geometry_candidate",
+      "path": "geometry/trellis2/run_trellis2.py",
+      "sha256": "034B3DF2E636135FA524626B57F9962CCB15C10F20797B0FC73F63A53DE11AA1",
+      "solid_path": "geometry/trellis2/solid.py",
+      "solid_sha256": "A2F1DB1193A732DA3BD25272FD536E514B7C54FA70FD248038FABF23B916BBBE",
+      "selection": "chosen_by_generator_trellis2_in_a_drawn_character_file; hunyuan3d_is_the_default",
+      "runtime": "WSL_isolated_environment; docs/TRELLIS2.md",
+      "model": "microsoft/TRELLIS.2-4B",
+      "model_revision": "af44b45f2e35a493886929c6d786e563ec68364d",
+      "input_contract": "presegmented_nonopaque_RGBA; one picture, the back is made up",
+      "licence_boundary": "nvdiffrast and cubvh (NVIDIA, research only) are blocked and checked after every job; distances by Warp, painting by Voyager's MIT exporter at commit 777b5b0c",
+      "promotion": "fixed_view_modeling_review_required"
+    },
+    {
       "id": "hunyuan3d21_existing_mesh_pbr",
       "stage": "texture_candidate",
       "path": "texture/hunyuan3d21/run_hy3d21_pbr.py",
@@ -101,8 +116,14 @@
       "method": "trimesh force=mesh process=False preserves UV-corner splits; normals use an exact-position proxy without changing geometry or UVs; optional smooth character conditioning; retains requested atlas and writes PNG maps; default release_stages (launcher -KeepStagesResident opts out) offloads the idle text encoder and DINO before sampling (pipeline device pinned to the GPU), runs the UNet feed-forward, multiview attention and VAE decode one image or sequence at a time, parks the UNet in host memory during condition encodes, sets PYTORCH_CUDA_ALLOC_CONF against fragmentation, and offloads the diffusion weights before upscale and bake; fits a 12 GB card (measured, not byte-identical); --jobs paints a list of meshes in one process with the models loaded once, each job re-seeded and the diffusion put back on the card as the first found it; --inpaint-reach fills unseen texels with OpenCV only near the mesh and the rest of the sheet from the nearest paint (sheet_fill.py); --maps-only writes the maps without the GLB Blender packs them into; with --jobs and --maps-only each job's fills, map conversion and PNGs run on a thread from host copies while the next job paints (byte-identical maps, report written last and whole) With --no-upscale the 4x RealESRGAN upscale is skipped and each view goes straight to the bake size, for section and part passes (the owner's A/B on PR-02.3, 26 November). --transfer-mode leaves out moves of the weights between card and host memory that nothing needs (atlas, encodes, both), and held keeps them on the card through section and part jobs on a card with room; every mode writes byte-identical maps (30 November). With --skip-views ALONE,PART a selected view is left out of a job's paint when under ALONE of the mesh's area is painted from it alone and under PART of the blend comes from it; a job that keeps every view writes byte-identical maps, one that loses a view is painted again whole and differs in detail (the owner's A/B on CT-09.2, 30 November).",
       "topology_contract": "exact_face_order_geometry_and_UV_with_tolerance_1e-6",
       "deployment": "run in place from this repository; scripts/run_hy3d21_texture.ps1 -RunnerKind studio verifies this sha256 before launching",
-      "normal_helper": {"path": "texture/hunyuan3d21/seam_normals.py", "sha256": "D6F166BB122DC8F6E0EC47B42644A53C2600FE7AFD3E3F049DFA9AC3BB6AAFDD"},
-      "fill_helper": {"path": "texture/hunyuan3d21/sheet_fill.py", "sha256": "0D95040DCD66D2102070FBB79C5E31051918D0B81AF8D4580FBAE530196E3B54"}
+      "normal_helper": {
+        "path": "texture/hunyuan3d21/seam_normals.py",
+        "sha256": "D6F166BB122DC8F6E0EC47B42644A53C2600FE7AFD3E3F049DFA9AC3BB6AAFDD"
+      },
+      "fill_helper": {
+        "path": "texture/hunyuan3d21/sheet_fill.py",
+        "sha256": "0D95040DCD66D2102070FBB79C5E31051918D0B81AF8D4580FBAE530196E3B54"
+      }
     },
     {
       "id": "trellis2_existing_mesh_pbr",

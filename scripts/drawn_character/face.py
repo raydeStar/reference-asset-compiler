@@ -1056,9 +1056,7 @@ class Fit:
         _, _, d = lips_.nearest(c.head_metres(self.marks['mouth']), P[:, [0, 2]])
         ok |= inner | skin & self.near_face(P) & (far > .004) & (d < 5 * self.lip_radius)
         ok[self.rims['mouth']] = ok[self.rims['l']] = ok[self.rims['r']] = True
-        keep = ok[F].all(1) & skin[F].all(1)
-        keep = self.one_piece(keep)
-        return keep
+        return self.closed(ok[F].all(1) & skin[F].all(1), (chin + mouth) / 2)
 
     def fade_to_the_side(self, P, D, keep, over=.02, least=.3):
         """At the side of the cheeks the moving face meets skin that keeps still: a smile dies away towards there, or the seam is
@@ -1079,6 +1077,18 @@ class Fit:
             if 'jaw' in str(name):
                 out[k] = D[k]
         return out
+
+    def closed(self, keep, under):
+        """`keep` with one clean border. On a bare neck the skin `under` the mouth can run on under the chin and meet itself at the
+        nape, a ring with two borders; then, and only then, what lies far behind the face is left to the scan."""
+        P, eyes = self.P[self.F].mean(1), [C for C, _ in self.eyes.values()]
+        apart = np.linalg.norm(eyes[0] - eyes[1])
+        for back in (9, .5, .3, .1):
+            try:
+                return self.one_piece(keep & ~((P[:, 2] < under) & (P[:, 1] > np.mean([C[1] for C in eyes]) + back * apart)))
+            except SystemExit:
+                if back == .1:
+                    raise
 
     def one_piece(self, keep):
         from scipy import sparse

@@ -2,9 +2,11 @@
 
   python build.py <character.json> [--from STEP] [--until STEP] [--before old.glb]
 
-Steps: measure, views, scan, fit, label, pieces, reduce, paint, gaps, sheet. `gaps` does something only for a character whose
-file says "finish": "production": it paints what no picture ever saw. Two places to stop and look with your own eyes:
-after `views` (is it the same person, with the same clothes, from every side?) and at the end (scratch/compare.jpg).
+Steps: measure, views, drafts, scan, fit, label, pieces, reduce, paint, gaps, sheet. `drafts` does something only for a
+character whose file says "generator": "trellis2": ten quick tries to pick the scan from. `gaps` does something only
+for one that says "finish": "production": it paints what no picture ever saw. Places to stop and look with your own eyes: after
+`views` (is it the same person, with the same clothes, from every side?), with TRELLIS.2 after `drafts` (is the green one the best,
+with all its fingers?), and at the end (scratch/compare.jpg).
 docs/DRAWN_CHARACTER.md has the character file, the settings and what each step's picture should show.
 
 Environment: RAC_COMFY_ROOT (views), RAC_LEGACY_ROOT (scan, sharpening), RAC_DWPOSE_MODEL (dw-ll_ucoco_384_bs5.torchscript.pt),
@@ -20,10 +22,12 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
+sys.path[:0] = [str(HERE.parent), str(HERE.parents[1] / 'src')]
 from rac_env import find_blender  # noqa: E402
 
-STEPS = ('measure', 'views', 'scan', 'fit', 'label', 'pieces', 'reduce', 'paint', 'gaps', 'sheet')
+from reference_asset_compiler import trellis2  # noqa: E402
+
+STEPS = ('measure', 'views', 'drafts', 'scan', 'fit', 'label', 'pieces', 'reduce', 'paint', 'gaps', 'sheet')
 
 
 def need(name):
@@ -74,6 +78,11 @@ def production(path):
     return finish == 'production'
 
 
+def trellis(path):
+    """Whether TRELLIS.2 makes this character's shape, or Hunyuan3D."""
+    return trellis2.generator(json.loads(path.read_text(encoding='utf-8'))) == 'trellis2'
+
+
 def commands(step, path, before):
     """What to run, in order. A list of commands in place of one means side by side."""
     work, py = path.parent, lambda s, *a: [sys.executable, '-W', 'ignore', str(HERE / s), str(path), *a]
@@ -89,8 +98,11 @@ def commands(step, path, before):
                             str(studio / 'upstream/Hunyuan3D-2.1/hy3dpaint/ckpt/RealESRGAN_x4plus.pth'), str(work / f'ref/{v}.png'),
                             str(work / f'scratch/{v}4.png')])
         return [*out, py('measure.py', '--model', need('RAC_DWPOSE_MODEL'))]
+    if step == 'drafts':
+        return [py('drafts.py')] if trellis(path) else []
     if step == 'fit':
-        return [py('measure.py', '--model', need('RAC_DWPOSE_MODEL'), '--back'), py('fit_scans.py', '--model', need('RAC_DWPOSE_MODEL'))]
+        return [py('measure.py', '--model', need('RAC_DWPOSE_MODEL'), '--back'),
+                [py('fit_scans.py', '--model', need('RAC_DWPOSE_MODEL'), '--part', part) for part in ('head', 'body')]]
     if step == 'label':
         need('RAC_HUMAN_TEMPLATE')
     if step == 'pieces':
@@ -149,6 +161,8 @@ def main():
     a = p.parse_args()
     path = Path(a.character).resolve()
     production(path)                                   # a misspelt setting stops here, not an hour later
+    if trellis(path) and STEPS.index(a.first) <= STEPS.index('scan') <= STEPS.index(a.until) and not trellis2.ready():
+        raise SystemExit(trellis2.NOT_HERE)            # said now, not after the pictures are drawn
     for d in ('scratch', 'head', 'body', 'tex'):
         (path.parent / d).mkdir(exist_ok=True)
     made_up = not_drawn(json.loads(path.read_text(encoding='utf-8')))
@@ -158,7 +172,7 @@ def main():
     for step in STEPS[STEPS.index(a.first):STEPS.index(a.until) + 1]:
         start = time.time()
         env = dict(os.environ)
-        if step not in ('views', 'scan', 'measure', 'gaps'):
+        if step not in ('views', 'drafts', 'scan', 'measure', 'gaps'):
             env['CUDA_VISIBLE_DEVICES'] = ''           # these never need the card, so they never queue for it
         log = path.parent / f'scratch/{step}.log'
         log.write_text('')

@@ -87,6 +87,27 @@ scripts\run_game_review.ps1 -Recipe work\porter\game-review.json -OutputDirector
 must lie in the joint it stands for. Then run it without `-Through` (add `-Face` for a talking face) for the game.
 For an apron or a skirt front that hangs past the crotch, put `"apron": true` in the character file before building.
 
+### Another scanner: TRELLIS.2
+
+The scan comes from Hunyuan3D, which looks at all three drawings. `"generator": "trellis2"` in the character file uses
+[TRELLIS.2](TRELLIS2.md) instead. Choose it when Hunyuan3D's licence rules it out: that one does not cover the European Union, the
+United Kingdom and South Korea, nor what is made with it there. TRELLIS.2 is MIT.
+
+It sees the front drawing only. From the front the result is as good, with crisper hair and clothes; from the side and the back it is
+worse: hair and skin get mixed at the temples, and a tuft that only the side shows is missing. It takes three to four minutes longer.
+
+It adds a step, `drafts`: ten quick tries of the body and ten of the head, of which the build takes the one that covers all your
+drawings best. To choose for yourself, stop there:
+
+```powershell
+python scripts\drawn_character\build.py work\porter\character.json --from drafts --until drafts
+```
+
+Look at `scratch/drafts-body.jpg` and `scratch/drafts-head.jpg`; the green one is what it will take. Count the fingers, look at the
+back. Another is better? Put its number in the character file, for either part or both: `"pick": {"body": 3, "head": 7}`. The
+finished scan is the same design as its draft, only finer. None is good? `"drafts": 20` adds ten more; those that exist stay.
+Then go on with `--from scan`.
+
 ## A cartoon or a creature
 
 The face and hand finders were trained on people. A goblin's face they miss or put in the wrong place, so say where it is,
@@ -169,6 +190,7 @@ give up the same share. `scratch/reduce.log` has the count. It stops when a tier
 | Variable | Points at | Used by |
 |---|---|---|
 | `RAC_COMFY_ROOT` | ComfyUI with the Qwen-Image-Edit-2511 weights (about 18 GB of card memory) | `views`, `gaps` |
+| `RAC_TRELLIS2_ROOT` and two more | only with `"generator": "trellis2"`, and only if it is not in the usual place: [TRELLIS2.md](TRELLIS2.md) (about 7 GB of card memory) | `drafts`, `scan` |
 | `RAC_LEGACY_ROOT` | the studio tree of [AI_STAGES_SETUP.md](AI_STAGES_SETUP.md) (about 10 GB of card memory) | `scan`, sharpening |
 | `RAC_DWPOSE_MODEL` | `dw-ll_ucoco_384_bs5.torchscript.pt` | `measure`, `fit` |
 | `RAC_GNM_PYTHON`, `RAC_GNM_ROOT`, `GNM_CACHE_DIR` | GNM, see [BODY_FIT.md](BODY_FIT.md) | `pieces`, only for a talking face |
@@ -186,9 +208,11 @@ Each step leaves a picture. Look at the first one that is wrong, fix that step, 
 |---|---|---|---|
 | `measure` | `scratch/points.jpg` | A line down the middle of every finger | Give the bad points in drawing pixels: `"hands": {"l": {"8": [612, 790]}}` (0 wrist, then four per finger from the thumb) |
 | `views` | `ref/*.png` | Same person, same clothes, straight side view | `make_views.py ... --fix left "Remove the bow at the back."` corrects one thing; `--only left --seed 7` redraws |
-| `scan` | `candidates/*/candidate.glb` | Whole hands and feet, nothing fused | Fix the views first. Then another `"scan_seed"` |
+| `drafts`, only TRELLIS.2 | `scratch/drafts-body.jpg`, `drafts-head.jpg` | The green one has whole hands, legs apart and a back like the drawing's | `"pick"` another number, or more `"drafts"` |
+| `scan` | `candidates/*/` | Whole hands and feet, nothing fused | Fix the views first. Then another `"scan_seed"` (with TRELLIS.2 another `"pick"`) |
 | `fit` | `scratch/fit.jpg` | The green outline lies on the drawing | A sleeve or hem far out means the scan differs from the drawing: rescan |
 | `label` | `scratch/seg.jpg`, `lab-head.jpg`, `lab-body.jpg` | Hair green, skin pink, cloth red; the cuff where the drawing has it | Usually hair or skin the colour of the cloth. See the note below |
+| `fit`, a creature with TRELLIS.2 | `scratch/head-features.jpg` | In the last picture scan and drawing are one: one pair of eyes, one mouth | Another head `"pick"`: a scan with a different face cannot be laid on |
 | `label` | `scratch/lab-head.jpg` | Whole ears, one on each side, at the height of the drawn ones | `"ears": "scan"` keeps the scan's own ears, for hair that hides them |
 | `label` | `scratch/neckline.jpg` | The green line follows the open collar down to the point of the V | Shirt and skin of one colour. List the shirt in `materials` and run again from `views` |
 | `label` | `scratch/materials.jpg`; `scratch/label.log` says how far each outline is off | Every garment one colour, edges on the drawing's edges | Over 8% off: delete that `ref/map-*.png` and run `--from views` to draw it again |

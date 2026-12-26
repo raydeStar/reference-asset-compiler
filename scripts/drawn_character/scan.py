@@ -1,10 +1,12 @@
-"""Two Hunyuan3D multiview scans of the character: the whole body, and the head from its close-ups.
+"""Two scans of the character: the whole body, and the head from its close-ups.
 
   python scan.py <character.json> [--part head|body]
 
-Writes the hash-bound request beside the pictures it used and runs scripts/run_hy3d_geometry.ps1 (needs RAC_LEGACY_ROOT, and
+They are Hunyuan3D multiview scans. This writes the hash-bound request beside the pictures it used and runs scripts/run_hy3d_geometry.ps1 (needs RAC_LEGACY_ROOT, and
 about 10 GB on the card, taken through the workstation's GPU reservation). Each run is a new candidates/<part>-attemptNNN;
 an earlier one is never touched. The newest finished one is read into <part>/raw.npz.
+
+With "generator": "trellis2" in the character file the picked drafts (drafts.py) are made into full TRELLIS.2 scans instead.
 """
 import argparse
 import hashlib
@@ -17,8 +19,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-sys.path.insert(0, str(HERE.parent))
+sys.path[:0] = [str(HERE.parent), str(REPO / 'src')]
 from rac_env import find_blender  # noqa: E402
+
+from reference_asset_compiler.trellis2 import generator  # noqa: E402
 
 PICTURES = {'body': {'front': 'front', 'left': 'left', 'back': 'back'},
             'head': {'front': 'head-front', 'left': 'head-left', 'back': 'head-back'}}
@@ -76,6 +80,36 @@ def request(spec, work, part):
     return folder, work / f'candidates/{part}-attempt{n:03d}'
 
 
+def trellis(spec, work, parts):
+    """The picked draft of each part as a full scan. If one is torn too badly to close, the next best draft gets its turn."""
+    from drafts import cutout, ranking
+    from reference_asset_compiler import trellis2
+    left = {part: ranking(spec, work, part)[:3] for part in parts}
+    while left:
+        jobs = {}
+        for part, order in left.items():
+            n = 1
+            while (work / f'candidates/{part}-attempt{n:03d}').exists():
+                n += 1
+            at = work / f'scan/{part}'
+            cutout(work / f'ref/{PICTURES[part]["front"]}.png', at / 'cutout.png')
+            jobs[part] = {'picture': str(at / 'cutout.png'), 'seed': order.pop(0), 'kind': 'shape',
+                          'colours': part == 'head' and bool(spec.get('face_points')), 'output': str(work / f'candidates/{part}-attempt{n:03d}')}
+        try:
+            trellis2.run(list(jobs.values()), work / 'scan/run')
+        except SystemExit as e:
+            print(e, flush=True)
+        for part, j in jobs.items():
+            made = Path(j['output']) / 'shape.npz'
+            if made.exists():
+                (work / part).mkdir(exist_ok=True)
+                shutil.copyfile(made, work / part / 'raw.npz')
+                print(part, 'scanned:', made.parent.name, 'from draft', j['seed'], flush=True)
+                del left[part]
+            elif not left[part] or not made.parent.exists():       # none left to try, or it never got as far as trying
+                raise SystemExit(f'no scan of the {part}; see {work / "scan/run/run.log"}')
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('character')
@@ -83,6 +117,8 @@ def main():
     a = p.parse_args()
     path = Path(a.character).resolve()
     spec, work = json.loads(path.read_text(encoding='utf-8')), path.parent
+    if generator(spec) == 'trellis2':
+        return trellis(spec, work, [a.part] if a.part else list(PICTURES))
     if not os.environ.get('RAC_LEGACY_ROOT'):
         raise SystemExit('set RAC_LEGACY_ROOT to the studio tree with the Hunyuan3D environment')
     env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}

@@ -4725,3 +4725,40 @@ The same test found the game road's bind failing in silence. The Field Scout is 
 skipped his open neck, a clean ring, without saying so (cut out on its own, the same ring is filled). The
 voxel stand-in lost 90% of him, the report said so, and the build went on with no weights on his arms, legs or spine. Skipped holes are now closed with a fan, only when most of the body went missing, so
 builds that worked repeat exactly. A rig whose limbs move nothing is refused.
+
+## 2026-12-25 · TRELLIS.2's thin shells must be made solid, and its hands counted
+
+TRELLIS.2 draws the skin of a thing, two walls a hair apart, torn here and there. The drawn-character steps cut a solid, so
+`workflows/geometry/trellis2/solid.py` fills it. What failed first:
+
+- Flooding from outside and calling the rest solid: the flood ran in through every hole.
+- Closing the holes first by growing the walls: it webbed the goblin's legs and left a stub on his hair. Inside and outside now
+  spread at the same time, widest places first, and meet in the hole.
+- Drawing the new surface on the wall itself: a collar thinner than the grid came out in rags. A light blur of the distances
+  brought ripples. The surface is drawn one cell out and moved less than half of that back.
+
+The draft that covered the drawings best had three fingers. Outlines hardly notice one, and no later step can grow it. For a creature,
+whose own hands are kept, drafts are now ranked by whole hands first.
+
+The joint finder was trained on people and lost the goblin's arm on the grey picture of the scan; the pose then folded that arm into
+the leg. Joints found on a scan are now used only if they bring its outline closer to the drawing. His fingers are matched one by one;
+by outline alone, one that lay a little off was laid on its neighbour.
+
+The side drawing shows a tuft at the back of his head that the scan, made from the front alone, has not. Fitting the head's depth to that
+outline pulled the whole back of the head out in ridges. The fit now measures such stretching and, if there is any, starts over
+without what is thinner than a lock of hair.
+
+His head's outline lay on the drawing, but his eyes, nose and mouth sat some 20 pixels low. The talking face is put where the
+drawing has them, so it tore: holes in both cheeks. No landmark detector knows a goblin, and edges of a grey picture of the
+scan do not match a coloured drawing. TRELLIS.2's own colours do: the head scan now carries them, and patches of the drawing are
+looked up on the painted scan. Optical flow was tried first; in flat colour it guesses. The white of an eye on a white backdrop
+counted as a hole, and its rim was held still as outline. A test with a flat painted face caught both.
+
+With the face in place the build still stopped: on a bare neck the skin that talks ran on under the chin and met itself at the
+nape, a ring with two borders. Then, and only then, what lies far behind the face is left to the scan.
+
+All that repaired, he is as good as the Hunyuan3D goblin from the front and worse from the side, which TRELLIS.2 never saw. Hunyuan3D
+stays the default for drawn characters.
+
+TRELLIS.2-Turbo saved 2 to 7 seconds a model and broke the back of the head or the trousers in two of three tries: not used. The
+stock export needs nvdiffrast and cubvh, which NVIDIA licenses for research only: blocked in the runner.
