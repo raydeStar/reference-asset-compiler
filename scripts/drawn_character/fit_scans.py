@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
-from common import CORES, Character, backdrop_mask, big_pieces, clay, coarse, vp, zbuf
+from common import CORES, Character, backdrop_mask, big_pieces, clay, coarse, some, vp, zbuf
 from joblib import Parallel, delayed
 from joblib.externals.loky import get_reusable_executor
 from PIL import Image
@@ -41,13 +41,6 @@ def scan_view(P, size, margin=1.04):
 def landmarks(model, img, box=None, pad=.15):
     im = Image.fromarray(img)
     return dw.run(model, im, box or dw.person_box(im), pad)
-
-
-def some(p, shape):
-    m = np.zeros(shape, np.uint8)
-    for t in p:
-        cv2.fillConvexPoly(m, t, 1, shift=4)
-    return m
 
 
 def fill(p, T, shape):

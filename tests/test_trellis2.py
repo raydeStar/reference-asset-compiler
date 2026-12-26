@@ -303,8 +303,11 @@ def test_ridges_are_noticed_and_an_even_bend_is_not():
     assert fit_scans.stretched(g, even, T) == 0 and fit_scans.stretched(g, ridge, T) > .02
 
 
-def test_the_shared_out_outline_is_the_same_picture():
+def test_the_shared_out_outline_is_the_same_picture(monkeypatch):
     import fit_scans
+    from joblib.externals.loky import get_reusable_executor
+    get_reusable_executor().shutdown(wait=True)          # fresh helpers, that look for modules like this:
+    monkeypatch.syspath_prepend(str(ROOT / 'scripts/blender'))      # it has a measure.py too, which only Blender can load
     r = np.random.default_rng(1)
     p = (r.random((21000, 1, 2)) * 300 + r.normal(size=(21000, 3, 2)) * 2).reshape(-1, 2)
     T = np.arange(63000).reshape(-1, 3)

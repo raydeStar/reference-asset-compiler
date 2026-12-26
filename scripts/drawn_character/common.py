@@ -250,6 +250,14 @@ def backdrop_mask(rgb, tol=22, fill=True):
     return m > 0
 
 
+def some(p, shape):
+    """Triangles drawn filled; `p` (n, 3, 2) in sixteenths of a pixel. Lives here for the helper processes, which load only this file."""
+    m = np.zeros(shape, np.uint8)
+    for t in p:
+        cv2.fillConvexPoly(m, t, 1, shift=4)
+    return m
+
+
 def clay(P, T, view, shape):
     """A plain grey picture of a mesh in a view, for the landmark detector."""
     h, w = shape
