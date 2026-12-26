@@ -42,7 +42,11 @@ the bundle. The summary:
   it includes exposed-surface checks after geometry removal and consumer replay.
   For existing sculpted hair on static portraits, see the optional
   [local hair-detail stage](docs/HAIR_DETAIL.md). Preserve the rigged authority.
-- TRELLIS.2 and IntrinsicAnything are isolated texture challengers, not the
+- **Drawn characters** (`scripts/drawn_character/build.py`) scan with Hunyuan3D too.
+  `"generator": "trellis2"` in the character file scans with TRELLIS.2 instead, ten
+  drafts and a pick ([docs/TRELLIS2.md](docs/TRELLIS2.md)): MIT-licensed, as good from
+  the front, worse from the side and back, which it never sees.
+- For texturing, TRELLIS.2 and IntrinsicAnything are isolated challengers, not the
   default; IntrinsicAnything is stopped.
 - Humanoid rigging is `scripts/run_rig_candidate.ps1`: Auto-Rig Pro when the
   user's Blender has it, otherwise the free landmark rig in this repository.

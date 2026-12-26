@@ -9,7 +9,8 @@ weights or licensed software.
 ## Geometry and texture candidates
 
 - **Pixal3D**: high-resolution geometry and PBR candidate.
-- **TRELLIS.2**: geometry/PBR candidate and existing-mesh texture challenger.
+- **TRELLIS.2**: geometry/PBR candidate and existing-mesh texture challenger. Drawn characters can be
+  scanned with it instead of Hunyuan3D ([TRELLIS2.md](TRELLIS2.md)).
 - **Hunyuan3D 2.1**: geometry/PBR candidate and existing-mesh texture
   challenger.
 

@@ -56,11 +56,11 @@ def tips(mask, wrist, knuckles):
     return c[i] - ax * 0, along[i], ax
 
 
-def spread(mask, wrist, elbow):
+def spread(mask, wrist, elbow, thumb=None):
     """A whole hand read from its outline alone, for hands no detector was taught (a goblin's, a glove's): 21 points or None.
 
     From the middle of the palm the outline goes out to five tips and back in to the webs between them. The thumb is the end
-    one that leaves the hand nearest the wrist."""
+    one that leaves the hand nearest the wrist, or the one nearer to `thumb` where that is known."""
     ax = (wrist - elbow) / np.linalg.norm(wrist - elbow)
     n = np.linalg.norm(wrist - elbow)
     yy, xx = np.mgrid[:mask.shape[0], :mask.shape[1]]
@@ -90,7 +90,8 @@ def spread(mask, wrist, elbow):
     if len(i) < 5:
         return None
     i = np.sort(i[np.argsort(-prom)[:5]])
-    if (c[i[0]] - palm) @ ax > (c[i[4]] - palm) @ ax:             # thumb first
+    ends = [(c[i[f]] - palm) @ ax if thumb is None else np.linalg.norm((c[i[f]] - 4) / k + [x0, y0] - thumb) for f in (0, 4)]
+    if ends[0] > ends[1]:                                         # thumb first
         c, rad, i = c[::-1], rad[::-1], np.sort(len(c) - 1 - i)
     web = [i[q] + rad[i[q]:i[q + 1]].argmin() for q in range(4)]
     tip, web = c[i], c[web]
@@ -112,6 +113,17 @@ def spread(mask, wrist, elbow):
     out[1] = out[2] * .5 + out[0] * .5
     out[3] = out[2] * .45 + end * .55
     return (out - 4) / k + [x0, y0]
+
+
+def scan_hands(mask, points):
+    """The hands of a scan's front view at the drawing's own size and place, read as the drawing's were: {'l': 21 points or None, 'r': ...}."""
+    yx, out = np.argwhere(mask), {}
+    for q in 'lr':
+        w, e = (np.array(points['body'][f'{q}_{n}'], float) for n in ('wrist', 'elbow'))
+        at = yx[((yx - w[::-1]) ** 2).sum(1).argmin()][::-1]       # a scan's wrist lies a little beside the drawn one
+        drawn = points['hands'].get(q)
+        out[q] = spread(mask, at, e + at - w, None if drawn is None else np.array(drawn[4]) + at - w)
+    return out
 
 
 def stated(face, says):

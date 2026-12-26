@@ -11171,3 +11171,18 @@ weights came out identical before and after that change.
 Open: no artist has passed a build made with it, and none has moved in a game. Remora's and Ennix's accepted builds are
 untouched. A deep nod now takes the chin into a high collar, where it used to slide forward off the neck. No ledger
 approval changed.
+
+## 2026-12-25 · TRELLIS.2 for drawn characters: a choice, not the default
+
+The artist asked for TRELLIS.2 in the drawn-character build, and set the rule: "if you're unable to repair the goblin or he takes
+much longer, that's the clear choice to stay with hy3d. Otherwise, swapover". The goblin was built with it from drafts to talking
+face, without a hand on it, in `work/townsfolk-20261223/goblin-t2`. From the front he is as good as the first one. From the side he
+is worse: skin among the hair at the temples, blotchy hair, a rough jaw, no tuft at the back. TRELLIS.2 sees only the front drawing,
+Hunyuan3D all three. It took about three and a half minutes longer. So Hunyuan3D stays the default, and `"generator": "trellis2"`
+chooses the other ([TRELLIS2.md](TRELLIS2.md)). What failed on the way is in [DECISIONS.md](DECISIONS.md).
+
+Both routes gained: the fit shares its work out over the cores and does head and body side by side, a creature's fingers are matched
+one by one, and the line that used to cross his palms is gone. Porter and the first goblin's head fit exactly as before.
+
+Next, if someone takes TRELLIS.2 further: its scan now carries its own colours. They could tell hair from skin at the temples, and
+the side and back drawings could go in as further pictures. No ledger approval changed.

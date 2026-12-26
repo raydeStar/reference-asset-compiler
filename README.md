@@ -112,7 +112,7 @@ result can be traced and repeated.
 
 | Stage | What runs | What you look at |
 |---|---|---|
-| Geometry | Hunyuan3D from one or several views; Pixal3D or Meshy if you choose them | Clay front, three-quarter, side and back |
+| Geometry | Hunyuan3D from one or several views; [TRELLIS.2](docs/TRELLIS2.md), Pixal3D or Meshy if you choose them | Clay front, three-quarter, side and back |
 | Modeling approval | You | The same four views, with your name on the receipt |
 | Cleanup and retopology | Reviewed AutoRemesher or reduction candidates | Wireframes and measured difference from the source |
 | Texturing | Hunyuan3D-Paint 2.1 on the exact mesh, then [by part and by section](docs/releases/v0.5.0.md) for large props | Flat colour and calibrated lit views |
@@ -271,7 +271,9 @@ approved image
 - **Check the model licences first.** RAC's code is MIT, but the models are not.
   The [Hunyuan3D 2.1 licence](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1/blob/main/LICENSE)
   excludes the European Union, the United Kingdom and South Korea, and that covers
-  its output as well. Read each model's own terms before you ship anything made with it.
+  its output as well. TRELLIS.2 is MIT, and drawn characters can be scanned with it
+  instead ([what each part allows](docs/TRELLIS2.md#licences)). Read each model's own
+  terms before you ship anything made with it.
 
 - **Geometry** defaults to the hash-pinned Hunyuan3D-2/2mv Python runners, run
   straight from `workflows/geometry/hunyuan3d/` (`mode` omitted means multiview,

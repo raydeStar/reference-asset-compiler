@@ -28,6 +28,9 @@ weights, licensed add-ons, and generated assets are intentionally not bundled.
   place (no studio copy).
 - `geometry/hunyuan3d/run_hy3d_single_view.py` — the single-image Hunyuan3D-2
   runner for requests with `"mode": "single_view"`; run in place likewise.
+- `geometry/trellis2/run_trellis2.py` and `solid.py` — TRELLIS.2 drafts and full
+  shapes, made solid, without NVIDIA's research-only parts; the other
+  scanner for drawn characters (`docs/TRELLIS2.md`).
 - `geometry/pixal3d/run_pixal3d.py` — alpha-locked Pixal3D candidate wrapper.
 - `texture/hunyuan3d21/run_hy3d21_pbr.py` — topology/UV-locked Hunyuan3D-Paint
   2.1 runner. This one is copied byte-for-byte to the studio and verified there.
