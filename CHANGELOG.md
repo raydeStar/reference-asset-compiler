@@ -7,6 +7,9 @@ and any attached wheel.
 
 ### Characters, December 2026
 
+- `rac run-stage rig --joints` builds a rig on joints a person placed, keeps every other
+  joint where it was, and records how far each one moved.
+  [Guide](docs/PLACED_JOINTS.md)
 - `rac match-artwork` fits a finished character to its drawing, paints it from that
   drawing and draws artwork, before and after side by side.
   [Guide](docs/MATCH_ARTWORK.md) (#67)

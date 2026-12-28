@@ -20,6 +20,10 @@
   landmarks stay derived_pending_overlay_review, and a person has to look at
   the pose suite before anything calls this rig good.
 
+.PARAMETER Joints
+  Joints a person placed, over the joints of the rig being corrected
+  (reference-asset-compiler.placed-joints.v1, docs/PLACED_JOINTS.md).
+
 .PARAMETER OutputDirectory
   A new attempt directory. It is refused if it exists and is not empty, for the
   same reason every attempt here is kept rather than replaced.
@@ -29,6 +33,7 @@ param(
     [Parameter(Mandatory = $true)][string] $InputMesh,
     [Parameter(Mandatory = $true)][string] $OutputDirectory,
     [string] $Blender = $env:RAC_BLENDER,
+    [string] $Joints,
     [string] $CompilerPython
 )
 
@@ -84,6 +89,7 @@ $candidateArgs = @{
     ProfileFile = $profileFile; Backbone = 'landmark'; Blender = $blenderPath
 }
 if ($CompilerPython) { $candidateArgs.CompilerPython = $CompilerPython }
+if ($Joints) { $candidateArgs.PlacedJoints = (Resolve-Path -LiteralPath $Joints).Path }
 try { & (Join-Path $PSScriptRoot 'run_rig_candidate.ps1') @candidateArgs | ForEach-Object { Write-Output $_ } }
 catch { Fail ("The humanoid could not be rigged: " + $_.Exception.Message) }
 
@@ -94,13 +100,17 @@ foreach ($required in @($riggedBlend, (Join-Path $candidateDir 'gate-rig.json'),
 $gate = Get-Content -LiteralPath (Join-Path $candidateDir 'gate-rig.json') -Raw | ConvertFrom-Json
 $deform = Get-Content -LiteralPath (Join-Path $candidateDir 'deform-report.json') -Raw | ConvertFrom-Json
 $candidate = Get-Content -LiteralPath (Join-Path $candidateDir 'rig-candidate.json') -Raw | ConvertFrom-Json
-$landmarkFile = Join-Path $candidateDir 'landmarks\humanoid-landmarks.json'
+$route = Get-Content -LiteralPath (Join-Path $candidateDir 'rig-route.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$landmarkFile = Join-Path $candidateDir $(if ($Joints) { 'landmarks\humanoid-landmarks-placed.json' } else { 'landmarks\humanoid-landmarks.json' })
+if ($Joints -and [IO.Path]::GetFullPath([string]$route.landmarks) -ne [IO.Path]::GetFullPath($landmarkFile)) { Fail 'The rig was not built from the placed joints.' }
+$placedJoints = $null
 $landmarkNotes = @()
 $landmarkReview = 'derived_pending_overlay_review'
 if (Test-Path -LiteralPath $landmarkFile -PathType Leaf) {
     $landmarkData = Get-Content -LiteralPath $landmarkFile -Raw | ConvertFrom-Json
     $landmarkNotes = @($landmarkData.notes)
     if ($landmarkData.review_status) { $landmarkReview = [string]$landmarkData.review_status }
+    if ($Joints) { $placedJoints = $landmarkData.placed_joints }
 }
 if (-not [bool]$gate.ok) { Fail ("The rig gate refused the candidate: " + (@($gate.failures) -join '; ')) }
 if (-not [bool]$deform.ok) { Fail ("The deformation suite refused the candidate: " + (@($deform.failures) -join '; ')) }
@@ -137,7 +147,7 @@ foreach ($overlay in @(Get-ChildItem -LiteralPath (Join-Path $candidateDir 'land
     Copy-Item -LiteralPath $overlay.FullName -Destination (Join-Path $evidenceDir $name)
     $views.Add([ordered]@{ view = ($overlay.BaseName -replace '^overlay-', ''); pass = 'landmarks'; file = $name; sha256 = Get-Sha256 (Join-Path $evidenceDir $name) })
 }
-$bodyFit = (Get-Content -LiteralPath (Join-Path $candidateDir 'rig-route.json') -Raw -Encoding UTF8 | ConvertFrom-Json).body_fit
+$bodyFit = $route.body_fit
 if ($bodyFit.picture) {
     # the overlays above show the joints as derived; this one shows them against the body that corrected them
     Copy-Item -LiteralPath $bodyFit.picture -Destination (Join-Path $evidenceDir 'landmarks-body-fit.png')
@@ -174,6 +184,7 @@ $receipt = [ordered]@{
     deformation = [ordered]@{ passed = [bool]$deform.ok; warnings = @($deform.warnings); poses = $poses }
     unweighted_bones = $unweighted
     landmarks = [ordered]@{ status = $landmarkReview; notes = $landmarkNotes }
+    placed_joints = $placedJoints
     body_fit = [ordered]@{ used = [bool]$bodyFit.used; note = $bodyFit.note; flags = @($bodyFit.flags) }
     evidence_directory = $evidenceDir
     evidence_manifest = Join-Path $evidenceDir 'views.json'

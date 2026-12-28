@@ -207,6 +207,8 @@ def build_parser() -> argparse.ArgumentParser:
     stage.add_argument("--allow-triangulated-glb", action="store_true",
                        help="Accept an approved static triangle mesh for UV unwrapping as it stands")
     stage.add_argument("--reference", type=Path, help="The image a paint stage paints from")
+    stage.add_argument("--joints", type=Path,
+                       help="Joints placed by hand for the rig stage (reference-asset-compiler.placed-joints.v1)")
     stage.add_argument("--geometry", type=Path,
                        help="Project reference: the pixal-geometry report of the mesh the model was painted on")
     stage.add_argument("--minimum-fit", type=float,
@@ -603,6 +605,7 @@ def main(argv: list[str] | None = None) -> int:
                     "texture_format": args.texture_format,
                     "runtime_derivative": args.runtime_derivative or None,
                     "reference": args.reference,
+                    "joints": args.joints,
                     "views": args.views,
                     "resolution": args.resolution,
                     "atlas": args.atlas,

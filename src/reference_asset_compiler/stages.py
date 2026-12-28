@@ -34,6 +34,7 @@ from .geometry_stage import (
 from .glass_colours import GlassColourError, named_colours, resolve_colour
 from .material_recipes import MaterialRecipeError, named_recipes, named_tones, parse_assignment
 from .human_scale import HumanScaleError, named_sizes, resolve_height
+from .placed_joints import SCHEMA as PLACED_JOINTS_SCHEMA, PlacedJointsRefused, read_request as read_placed_joints, sha256
 from .rebake import MESH_SUFFIXES, RebakeError, check_binding, read_reduction
 from .processes import run_bounded
 from .resources import checkout_root
@@ -391,7 +392,10 @@ STAGES: dict[str, dict[str, Any]] = {
         "runner": "powershell",
         "script": "scripts/run_rig_stage.ps1",
         "arguments": ("source", "output", "report"),
-        "options": (),
+        # Joints a person placed, laid over the joints of the rig being
+        # corrected. A studio checks "accepts" before it offers to move one.
+        "options": ("joints",),
+        "accepts": (PLACED_JOINTS_SCHEMA,),
         "prepare": "rig",
         "needs": ("blender",),
         # The portable landmark route against ue5_manny_browser only. Auto-Rig
@@ -794,7 +798,7 @@ def run_stage(
         context = prepare_rebake_maps(Path(source), Path(output), options or {},
                                       resolve_blender(blender))
     elif prepare == "rig":
-        context = prepare_rig(Path(source), Path(output), resolve_blender(blender, required=False))
+        context = prepare_rig(Path(source), Path(output), resolve_blender(blender, required=False), options or {})
     elif prepare == "remesh":
         context = prepare_remesh(
             Path(source), Path(output), options or {}, resolve_blender(blender, required=False))
@@ -1308,7 +1312,8 @@ def _attempt(output: Path, label: str) -> Path:
     raise StageError("There are already 999 {0} attempts beside {1}".format(label, output))
 
 
-def prepare_rig(source: Path, output: Path, blender: str | None = None) -> dict[str, Any]:
+def prepare_rig(source: Path, output: Path, blender: str | None = None,
+                options: dict[str, Any] | None = None) -> dict[str, Any]:
     """Claim an attempt directory for the humanoid rig route.
 
     The route keeps everything it wrote -- landmarks, the native .blend, the
@@ -1316,14 +1321,26 @@ def prepare_rig(source: Path, output: Path, blender: str | None = None) -> dict[
     handed the browser GLB and the receipt. The pose suite stays in the
     attempt's evidence directory, which the receipt names, because a rig is
     judged by looking at it bend rather than by any number here.
+
+    With ``joints``, a placed-joints request, the rig is built from the joints a
+    person corrected (placed_joints.py). It is read here first, so a request
+    for another mesh is refused before Blender starts.
     """
     if Path(source).suffix.lower() not in (".glb", ".gltf", ".fbx"):
         raise StageError("The rig stage takes a GLB, glTF or FBX mesh, not {0}.".format(
             Path(source).suffix or "a file without an extension"))
+    joints = (options or {}).get("joints")
+    if joints is not None:
+        try:
+            read_placed_joints(Path(joints), sha256(Path(source)))
+        except PlacedJointsRefused as problem:
+            raise StageError(str(problem)) from problem
     attempt = _attempt(output, "rig")
     arguments = ["-InputMesh", str(Path(source).resolve()), "-OutputDirectory", str(attempt)]
     if blender:
         arguments += ["-Blender", str(blender)]
+    if joints is not None:
+        arguments += ["-Joints", str(Path(joints).resolve())]
     return {
         "arguments": arguments,
         "produced": {

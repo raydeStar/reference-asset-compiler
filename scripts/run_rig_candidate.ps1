@@ -30,6 +30,10 @@
   auto (default) does it when GNM is set up here and says so when it is not; a fit that fails or does
   not suit the character leaves the derived joints. on stops instead when it cannot run. off skips it.
 
+.PARAMETER PlacedJoints
+  Humanoids on the landmark route: joints a person placed (docs/PLACED_JOINTS.md). They are laid over the
+  derived ones, nothing corrects them afterwards, and the body fit does not run.
+
 .PARAMETER ArmJoints
   How the derived elbow, wrist and shoulder are placed: measured_shoulder (default) finds them on the
   arm, measured leaves the shoulder at its template place, template places all three.
@@ -59,6 +63,7 @@ param(
     [string] $RingProfile,
     [string] $BindingReport,
     [string] $Landmarks,
+    [string] $PlacedJoints,
     [ValidateSet('auto', 'on', 'off')][string] $BodyFit = 'auto',
     [ValidateSet('measured_shoulder', 'measured', 'template')][string] $ArmJoints = 'measured_shoulder',
     [string] $CompilerPython,
@@ -80,6 +85,13 @@ $inputPath = (Resolve-Path -LiteralPath $InputMesh).Path
 $profilePath = $(if ($ProfileFile) { (Resolve-Path -LiteralPath $ProfileFile).Path } else { Join-Path $repoRoot "profiles\skeletons\$Profile.json" })
 if (-not (Test-Path -LiteralPath $profilePath)) { throw "Unknown skeleton profile: $profilePath" }
 $humanoid = $Profile -in @('ue5_manny', 'ue4_mannequin')
+if ($PlacedJoints) {
+    if (-not $humanoid) { throw '-PlacedJoints: only a humanoid''s joints can be placed by hand.' }
+    if ($Landmarks -or $Backbone -eq 'arp' -or $BodyFit -eq 'on') {
+        throw '-PlacedJoints corrects the landmark route''s own joints; leave out -Landmarks, -Backbone arp and -BodyFit on.'
+    }
+    $Backbone = 'landmark'; $BodyFit = 'off'
+}
 if ($BodyFit -eq 'on') {
     if (-not $humanoid) { throw '-BodyFit on: it knows a human body only, and this profile is not a humanoid.' }
     if ($Landmarks -or $Backbone -eq 'arp') {
@@ -211,8 +223,17 @@ if ($route -eq 'arp') {
     } elseif ($Profile -eq 'quadruped_cat') {
         throw 'Quadruped rigging needs -Landmarks bound to this exact input mesh; biped guides cannot describe four paws.'
     } elseif ($humanoid) {
-        Invoke-Blender -Label 'derive humanoid landmarks' -Arguments @('--python', (Join-Path $repoRoot 'scripts\blender\derive_humanoid_landmarks.py'), '--', $inputPath, $landmarkDir, '--profile', $profilePath, '--arm-joints', $ArmJoints)
+        # The overlays picture the derived joints, which are not the ones used when a person placed theirs.
+        $overlays = @(if ($PlacedJoints) { '--no-overlays' })
+        Invoke-Blender -Label 'derive humanoid landmarks' -Arguments (@('--python', (Join-Path $repoRoot 'scripts\blender\derive_humanoid_landmarks.py'), '--', $inputPath, $landmarkDir, '--profile', $profilePath, '--arm-joints', $ArmJoints) + $overlays)
         $landmarksPath = Join-Path $landmarkDir 'humanoid-landmarks.json'
+        if ($PlacedJoints) {
+            $placedPath = Join-Path $landmarkDir 'humanoid-landmarks-placed.json'
+            $env:PYTHONPATH = Join-Path $repoRoot 'src'
+            $said = @(& $compilerPython -m reference_asset_compiler.placed_joints $landmarksPath (Resolve-Path -LiteralPath $PlacedJoints).Path $inputPath $placedPath)
+            if ($LASTEXITCODE -ne 0) { throw "$($said | Select-Object -Last 1)" }
+            $landmarksPath = $placedPath
+        }
         if ($BodyFit -ne 'off') { $bodyFitResult = Invoke-BodyFit $landmarksPath }
         if ($bodyFitResult.landmarks) { $landmarksPath = $bodyFitResult.landmarks }
     } else {
