@@ -1188,7 +1188,7 @@ if settings.get('sleeve_hold_cm', 0) > 0:      # after every pass that could han
     bare = [s for s in 'lr' if 'held_vertices' in (report.get('armhole_hold') or {}).get(s, {})]
     report['sleeve_hold'] = hold_sleeved_side(settings['sleeve_hold_cm'] / 100, [s for s in 'lr' if s not in bare])
     for s in bare:
-        report['sleeve_hold'][s] = {'skipped': 'a bare arm: armhole_hold has it'}
+        report['sleeve_hold'][s] = {'skipped': 'a bare arm by its colour: armhole_hold has it. If it wears a sleeve, set bind.armhole_hold_cm to 0'}
 per_bone = {g.name: 0 for g in body.vertex_groups}
 names = {g.index: g.name for g in body.vertex_groups}
 for v in body.data.vertices:

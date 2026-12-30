@@ -31,7 +31,7 @@ reuse an attempt it says which setting differs; build in full then.
 | `holes` | Dark flecks or gaps in cloth, in the game and not in Blender | Add the named material to `two_sided_materials`. Do not delete what shows through. |
 | `These limbs moved no part of the mesh` (step `02b-bind` stops) | Nothing is built | The source mesh has holes the step could not close. Close them there; last resort `bind.method`: `rig`. |
 | `poke_through` | A limb stands outside its cloth in a bend: a knee through an apron | In a stride or sitting: `bind.leg_split_cm`: 7. Otherwise check that `bind.layer_follow_mm` is 20, the default. |
-| `torn`, arms | The side of the body goes up with the arm like a bat's wing, in long spikes | `bind.sleeve_hold_cm`: 9; with bare forearms also `bind.upperarm_reach_cm`: 9 |
+| `torn`, arms | The side of the body goes up with the arm like a bat's wing, in long spikes | `bind.sleeve_hold_cm`: 9; with bare forearms also `bind.upperarm_reach_cm`: 9. One side still torn: its sleeve has another colour than the jacket and was taken for a bare arm (`sleeve_hold` in the bind receipt says `skipped`). Add `bind.armhole_hold_cm`: 0 |
 | `torn`, legs | Trousers stretched between the legs in a wide step | Often hidden: compare the sheet before changing anything. |
 | `opened` | A cuff or hem stands away from the piece it lay on, and the inside shows | At the elbow: rebuild without `-ReuseFrom` (fixed 2026-12-23). Elsewhere: check `bind.layer_follow_mm`, or join the pieces in the model. |
 | `mouth_ink` | Black spikes instead of teeth when the character talks | Remove `"clear_face_ink": false`, or rebuild without `-ReuseFrom`. |
