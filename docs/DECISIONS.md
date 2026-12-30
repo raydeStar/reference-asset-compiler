@@ -4762,3 +4762,18 @@ stays the default for drawn characters.
 
 TRELLIS.2-Turbo saved 2 to 7 seconds a model and broke the back of the head or the trousers in two of three tries: not used. The
 stock export needs nvdiffrast and cubvh, which NVIDIA licenses for research only: blocked in the runner.
+
+## 2026-12-30 - Bend what the game gets; joint-dense and quad reductions change nothing yet
+
+The rig route bent the first rig, but the review road then gives the mesh new weights and looked at it only standing still. Three
+faults reached the game that way: the Porter's knee through his apron, the Neighbor's side going up with his arm, the Raider's
+split cuff. `04d-bend-check` finds all three on the old builds and none of them on the repaired ones.
+
+Stretch alone missed the cuff: nothing stretched, two pieces parted. Hence a third measure, open edges leaving what they lay on.
+Total area flagged Ennix and Remora in most bends for scattered scraps where folds touch; only the largest patch counts now.
+
+The question came from a write-up of the usual sculpt, retopology and bake order. A drawn character already follows it: a scan of
+some 4 million triangles, reduced to 26,000 for the clothes with the relief baked in. Tried on the Porter's elbows and knees at 90 degrees,
+clothes and arms at the same size: twice the triangles at the knees measured slightly closer to the bent scan (95th percentile
+0.49 mm against 0.71) and looked the same; QuadriFlow quads opened cracks at the apron and the sleeve and measured worse (1.49 mm).
+`reduce.py` stays as it is. Not tried: shoulders, hips, or quads with their borders sewn back.

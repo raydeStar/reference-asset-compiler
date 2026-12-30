@@ -84,7 +84,8 @@ scripts\run_game_review.ps1 -Recipe work\porter\game-review.json -OutputDirector
 ```
 
 `-Through finish` only rigs, on the processor, in about a minute. Look at `02-landmarks/overlay-front.png` there: each dot
-must lie in the joint it stands for. Then run it without `-Through` (add `-Face` for a talking face) for the game.
+must lie in the joint it stands for. `-Through export` adds `04d-bend-check/bend-check.jpg`, the character in eight bends
+with faults in red. Then run it without `-Through` (add `-Face` for a talking face) for the game.
 For an apron or a skirt front that hangs past the crotch, put `"apron": true` in the character file before building.
 
 ### Another scanner: TRELLIS.2
