@@ -22,6 +22,8 @@
                                              neck-turn render
     04b-coat    add_coat_chains.py           a recipe with a coat block: coat-tail bone chains, the skirt skinned to
                                              them (the import gives them the game's coat physics)
+    04c-surface-check, 04d-bend-check            the finished character standing (holes, ink over the teeth) and in eight
+                                             bends (cloth that a limb comes through, tears or opens); never a stop
     05-export   export_game_review.py        centimetre FBX (scale applied into the bones) + textures by slot
     06-unreal   game_review_import.py        headless import, materials and looks, Manny animations retargeted
     07-closeups game_review_play.py          in-game face (per look) and four body views, labelled sheet
@@ -266,6 +268,15 @@ Save-Receipt
 foreach ($item in @($receipt.surface_check.look_at)) {
     Write-Host "  LOOK AT $($item.picture): $($item.fault). Fix: $($item.fix) (docs\GAME_REVIEW_FIXES.md)" -ForegroundColor Yellow
 }
+# The same character bent as the game bends it, with the weights the game gets: 02-rig bent only the first rig.
+Invoke-Logged -Step '04d-bend-check' -Exe $blenderPath -Arguments @('--background', '--python-exit-code', '1', $exportFrom,
+    '--python', (Join-Path $repoRoot 'scripts\blender\game_review_bend_check.py'), '--', $jobPath, $paths.bend)
+$receipt.bend_check = Read-Json (Join-Path $paths.bend 'bend-check.json')
+Save-Receipt
+foreach ($item in @($receipt.bend_check.look_at)) {
+    Write-Host "  LOOK AT $($item.picture): $($item.fault), $($item.bend), $($item.material). Fix: $($item.fix) (docs\GAME_REVIEW_FIXES.md)" -ForegroundColor Yellow
+}
+Write-Host "  every bend: $($receipt.bend_check.sheet)"
 Invoke-Logged -Step '05-export' -Exe $blenderPath -Arguments @('--background', '--python-exit-code', '1', $exportFrom,
     '--python', (Join-Path $repoRoot 'scripts\blender\export_game_review.py'), '--', $jobPath)
 $receipt.fbx = $paths.fbx

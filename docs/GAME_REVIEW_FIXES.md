@@ -14,8 +14,9 @@ screen, do what the row says, and prove it with a before/after picture. The road
    .\scripts\run_game_review.ps1 -Recipe .\work\<asset>\game-review-v2.json -OutputDirectory .\work\<asset>\attempt02 -Compare .\work\<asset>\attempt01
    ```
 
-2. Read the yellow `LOOK AT` lines. Each names a picture, the fault marked in red, and the fix. No line means the two
-   surface faults below were looked for and not found. It says nothing about taste.
+2. Read the yellow `LOOK AT` lines. Each names a picture, the fault marked in red, and the fix. No line means the
+   faults in the first table were looked for and not found. It says nothing about taste. Then open
+   `04d-bend-check/bend-check.jpg`: the character in eight bends, before Unreal has started. `-Through export` stops there.
 3. Open `07-closeups/closeups.jpg` and `compare.jpg` and look. Then use the table.
 4. Change **one** recipe setting, rebuild as the next version, compare again.
 5. Show the artist the before/after. They decide. A passing check is never their approval.
@@ -29,6 +30,10 @@ reuse an attempt it says which setting differs; build in full then.
 |---|---|---|
 | `holes` | Dark flecks or gaps in cloth, in the game and not in Blender | Add the named material to `two_sided_materials`. Do not delete what shows through. |
 | `These limbs moved no part of the mesh` (step `02b-bind` stops) | Nothing is built | The source mesh has holes the step could not close. Close them there; last resort `bind.method`: `rig`. |
+| `poke_through` | A limb stands outside its cloth in a bend: a knee through an apron | In a stride or sitting: `bind.leg_split_cm`: 7. Otherwise check that `bind.layer_follow_mm` is 20, the default. |
+| `torn`, arms | The side of the body goes up with the arm like a bat's wing, in long spikes | `bind.sleeve_hold_cm`: 9; with bare forearms also `bind.upperarm_reach_cm`: 9 |
+| `torn`, legs | Trousers stretched between the legs in a wide step | Often hidden: compare the sheet before changing anything. |
+| `opened` | A cuff or hem stands away from the piece it lay on, and the inside shows | At the elbow: rebuild without `-ReuseFrom` (fixed 2026-12-23). Elsewhere: check `bind.layer_follow_mm`, or join the pieces in the model. |
 | `mouth_ink` | Black spikes instead of teeth when the character talks | Remove `"clear_face_ink": false`, or rebuild without `-ReuseFrom`. |
 
 ## Faults to look for
