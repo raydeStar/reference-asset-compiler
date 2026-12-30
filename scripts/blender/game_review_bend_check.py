@@ -66,7 +66,8 @@ FIX = {
     ("torn", "leg"): "between the legs, trousers stretch in a wide step and it hardly shows: compare the sheet. An apron or "
                      'skirt: change bind.leg_split_cm',
     ("torn", "arm"): 'the side of the body goes up with the arm: "bind": {"sleeve_hold_cm": 9}, and with bare forearms '
-                     '"upperarm_reach_cm": 9; at the elbow: rebuild without -ReuseFrom',
+                     '"upperarm_reach_cm": 9; one side still torn, and that arm has a sleeve: "armhole_hold_cm": 0 as well, it was taken '
+                     'for a bare arm; at the elbow: rebuild without -ReuseFrom',
     ("torn", "body"): "look at the joints first: 02-landmarks/overlay-front.png",
     ("opened", "arm"): "a sleeve that ends at the elbow keeps bending since 2026-12-23: rebuild without -ReuseFrom",
     ("opened", "leg"): "two pieces of clothing follow different bones: bind.layer_follow_mm 20, the default; or join them in the model",

@@ -4777,3 +4777,10 @@ some 4 million triangles, reduced to 26,000 for the clothes with the relief bake
 clothes and arms at the same size: twice the triangles at the knees measured slightly closer to the bent scan (95th percentile
 0.49 mm against 0.71) and looked the same; QuadriFlow quads opened cracks at the apron and the sleeve and measured worse (1.49 mm).
 `reduce.py` stays as it is. Not tried: shoulders, hips, or quads with their borders sewn back.
+
+## 2026-12-30 - A sleeve of another colour is taken for a bare arm
+
+The Raider's jacket side stretched with raised arms. `bind.sleeve_hold_cm` 9 repaired his right side only. `armhole_hold` tells a
+bare arm from a sleeve by colour, and against a tan harness his teal left sleeve passed for skin, so `sleeve_hold` left that side
+alone. With `bind.armhole_hold_cm` 0 both sides are held: torn cloth went from 596 cm2 to 6. The rule itself is unchanged, because
+Remora's bare arms need it and share a material with her clothes. The bind receipt and the bend check now say what to set.
