@@ -7,6 +7,9 @@ and any attached wheel.
 
 ### Characters, December 2026
 
+- The game review road bends the finished character eight ways before Unreal starts and
+  marks limbs that come through cloth, torn cloth and hems that open.
+  [Guide](docs/GAME_REVIEW_FIXES.md)
 - `rac run-stage rig --joints` builds a rig on joints a person placed, keeps every other
   joint where it was, and records how far each one moved.
   [Guide](docs/PLACED_JOINTS.md)

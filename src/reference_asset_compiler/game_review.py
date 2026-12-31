@@ -939,6 +939,7 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
             "textures": str(out / "05-export" / "textures"),
             "unreal": str(out / "06-unreal"),
             "surface": str(out / "04c-surface-check"),
+            "bend": str(out / "04d-bend-check"),
             "closeups": str(out / "07-closeups"),
         },
         "character_tier": tier,
