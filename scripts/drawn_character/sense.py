@@ -11,7 +11,7 @@ no paint, so look at it before painting. A belt, an ear or a hem whose red
 line runs beside the sculpted edge is painted beside it too: `pins` move it. A line that no edge of the sculpt answers is paint alone.
 
 Writes scratch/sense.jpg (each spot as painted, and beside it what the drawings show there: pink is where they show nothing) and
-scratch/sense.json (place in metres, garment, and the spot on each picture for `plain` and the other settings). It only points:
+scratch/sense.json (place in metres, garment, the spot on each picture, and an entry that has `plain` clean it). It only points:
 a stitched patch the artist would have liked is a line no drawing shows, too. Look at each.
 """
 import argparse
@@ -142,6 +142,20 @@ def figure(P, N, colours, mid, out, px=300):
     return im
 
 
+def entry(body, P, out, garment, wide, arm=False, room=5):
+    """A spot as an entry for `plain`: a box round it on the picture that faces it, and one from the side, so that a leg or an arm
+    before or behind it is left alone. `wide`: how wide the drawings are in pixels; the painter has some of them larger."""
+    from common import vp
+
+    def box(n):
+        px = body[n].pixels(P) * wide / body[n].image.shape[1]
+        (x0, y0), (x1, y1) = np.floor(np.percentile(px, 2, 0) - room).astype(int).tolist(), np.ceil(np.percentile(px, 98, 0) + room).astype(int).tolist()
+        return {'in': n, 'points': [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], **({'behind': True} if (body[n].depth(P) > -.005).any() else {})}
+    n = max(body, key=lambda q: out @ -vp.VIEW_AXES[q][2])
+    across = [q for q in body if abs(vp.VIEW_AXES[q][2] @ vp.VIEW_AXES[n][2]) < .5]
+    return {**box(n), 'what': garment, **({'arm': True} if arm else {}), **({'inside': box(across[0])} if across else {})}
+
+
 def clay(v, V, N, f):
     """The unpainted sculpt as a picture's camera sees it, at `f` times the picture's size."""
     from common import vp
@@ -200,7 +214,7 @@ def main():
     if a.lines:
         print('look at scratch/sense-lines.jpg before painting: a red line beside the edge it belongs to is painted beside it; `pins` move it')
         return
-    s = Clothes(c, SIZE)
+    s, wide = Clothes(c, SIZE), cv2.imread(c.f('ref/front.png')).shape[1]
     names, kind = paint.materials.worn(painter, s)
     kind = settled(kind, s.P, s.ok, 900, {i for i, k in enumerate(names) if SURFACES[c.spec['materials'][k]][4]})
     looks = [painter.look(v, s.P, s.N, (CLOTH,), tol=.006) for v in painter.body.values()]
@@ -228,10 +242,11 @@ def main():
             if len(k) < 40:
                 continue
             mid, out = np.median(s.P[k], 0), s.N[k].mean(0)
-            on = {n: np.round(v.pixels(mid[None])[0] / (v.image.shape[1] / cv2.imread(c.f('ref/front.png')).shape[1])).astype(int).tolist()
+            on = {n: np.round(v.pixels(mid[None])[0] * wide / v.image.shape[1]).astype(int).tolist()
                   for n, v in painter.body.items() if out @ -paint.vp.VIEW_AXES[n][2] > .25 * np.linalg.norm(out)}
             found.append({'number': len(found) + 1, 'garment': names[np.bincount(kind[k].clip(0)).argmax()], 'hidden': hidden, 'metres': mid.round(3).tolist(),
-                          'strength': round(float(st[q[which == g]].sum())), 'on the pictures': on})
+                          'strength': round(float(st[q[which == g]].sum())), 'on the pictures': on,
+                          'plain': entry(painter.body, s.P[k], out, names[np.bincount(kind[k].clip(0)).argmax()], wide, bool(paint.materials.on_an_arm(c, s.P[k]).mean() > .5))})
             two = [seen_from(s.P, s.N, z, mid, out) for z in (to8(now), was)]
             lift = 1.8 if np.median(two[0]) < 90 else 1.                # dark cloth is lifted, or its faults hide in it
             two = [np.where(((z == (255, 0, 255)) | (z == PAPER)).all(2)[..., None], z, np.clip(z * lift, 0, 255)).astype(np.uint8) for z in two]

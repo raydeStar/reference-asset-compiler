@@ -9,7 +9,7 @@ and any attached wheel.
 
 - Drawn characters: the sensible pass. Before the scan the four drawings are compared with each other, before the paint the drawn
   lines are laid over the bare sculpt, and at the end the paint is searched for lines no drawing shows, each with its picture and
-  place. [Guide](docs/DRAWN_CHARACTER.md#the-sensible-pass)
+  place and the `plain` entry that cleans it. [Guide](docs/DRAWN_CHARACTER.md#the-sensible-pass)
 - Drawn characters: a sculpt launcher that freezes before its scan begins is closed and
   started again, up to three times. A scan that has begun is never repeated.
 - Drawn characters: the side close-up can no longer shrink away from the face, and a poor

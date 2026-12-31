@@ -105,3 +105,45 @@ def test_a_picture_is_read_out_of_a_finished_model(tmp_path):
     f = tmp_path / "m.glb"
     f.write_bytes(struct.pack('<4sII', b'glTF', 2, 28 + len(head) + len(data)) + struct.pack('<I4s', len(head), b'JSON') + head + struct.pack('<I4s', len(data), b'BIN\0') + data)
     assert (sense.inside(f, "Outfit_C") == 120).all()
+
+
+def test_a_spot_inside_one_leg_gets_an_entry_that_leaves_the_other_leg_alone(tmp_path):
+    import materials
+    from reference_asset_compiler import view_projection as vp
+
+    class View:
+        def __init__(self, name):
+            self.x, _, self.to = (np.array(q, float) for q in vp.VIEW_AXES[name])
+            self.k = 2 if name == 'front' else 1            # the front is sharpened, the others are as drawn
+            self.image = np.zeros((400 * self.k, 200 * self.k, 3))
+
+        def pixels(self, P):
+            return self.k * np.stack([100 + 200 * (P @ self.x), 390 - 200 * P[:, 2]], 1)
+
+        def depth(self, P):
+            return P @ self.to
+
+    (tmp_path / 'body').mkdir()
+    for n in ('front', 'right'):
+        cv2.imwrite(str(tmp_path / f'body/map-{n}.png'), np.zeros((400, 200), np.uint8))
+    class Painter:
+        body = {n: View(n) for n in ('front', 'right')}
+
+        class c:
+            f = staticmethod(lambda q: str(tmp_path / q))
+    a = np.linspace(0, 2 * np.pi, 60, endpoint=False)
+    round_ = np.c_[np.cos(a), np.sin(a)]
+    P, N = [], []
+    for middle in (-.12, .12):                              # two legs
+        for z in np.linspace(0, .8, 81):
+            P.append(np.c_[middle + .06 * round_[:, 0], .06 * round_[:, 1], np.full(60, z)])
+            N.append(np.c_[round_, np.zeros(60)])
+    P, N = np.vstack(P), np.vstack(N)
+    facing = N @ -np.array(vp.VIEW_AXES['right'][2], float)
+    far = P[:, 0] * -np.array(vp.VIEW_AXES['right'][2], float)[0] < 0                      # the leg behind the other on that picture
+    spot = far & (facing > .8) & (P[:, 2] > .3) & (P[:, 2] < .5)
+    g = sense.entry(Painter.body, P[spot], N[spot].mean(0), 'boots', 200)
+    assert g['in'] == 'right' and g['what'] == 'boots' and g['behind'] and g['inside']['in'] == 'front'
+    got = materials.outline(Painter, g, P, N, np.zeros(len(P), bool))[0]
+    assert set(np.flatnonzero(spot)) <= set(got) and far[got].all()
+    assert (np.abs(P[got, 2] - .4) < .14).all()
