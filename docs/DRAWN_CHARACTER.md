@@ -234,6 +234,20 @@ The scans wait their turn on the workstation's GPU reservation. Everything after
 a talking face on a 24-core computer, half of it painting. `gaps` is the exception, it draws pictures on the GPU.
 You can draw the views elsewhere and drop them into `ref/`; pictures that exist are kept.
 
+## The sensible pass
+
+A picture model draws things that cannot be: a hem that is lower from the side, a stripe down one boot, the outline of a hand on a
+coat. The build looks for them at three points and writes a picture each time. It only points; look at each spot and decide.
+
+| When | Look at | What it tells you | What to do |
+|---|---|---|---|
+| End of `views`, before the scan | `scratch/sense-drawings.jpg` | The four drawings at one height, with every garment's ends marked. The log lists what does not agree and asks what cannot be measured | Draw the wrong picture again now (delete it in `ref/`, `--from views --until views`): later it costs an hour |
+| End of `reduce`, before the paint | `scratch/sense-lines.jpg` | The drawn lines in red on the bare sculpt. A belt whose red lines run beside the sculpted belt will be painted beside it | `pins` for what is off |
+| Step `sense`, after the paint | `scratch/sense.jpg` and `sense.json` | Lines on the clothes no drawing shows, strongest first: where on the body, how it is painted, what the drawings show there (pink: nothing). *Hidden* ones lie behind an arm or flap and show once the character moves | `plain` with the place `sense.json` gives for each picture, then `--from mend` |
+
+Many of the spots are fine as they are: cloth the picture model drew where nobody had, and drew well. An empty list is no
+proof either. The check sees the clothes only, not skin or hair.
+
 ## When something looks wrong
 
 Each step leaves a picture. Look at the first one that is wrong, fix that step, and run again `--from` it.
@@ -242,6 +256,7 @@ Each step leaves a picture. Look at the first one that is wrong, fix that step, 
 |---|---|---|---|
 | `measure` | `scratch/points.jpg` | A line down the middle of every finger | Give the bad points in drawing pixels: `"hands": {"l": {"8": [612, 790]}}` (0 wrist, then four per finger from the thumb) |
 | `views` | `ref/*.png` | Same person, same clothes, straight side view | `make_views.py ... --fix left "Remove the bow at the back."` corrects one thing; `--only left --seed 7` redraws |
+| `views` | `scratch/sense-drawings.jpg` | Belts, hems and boots at one height in all four | [The sensible pass](#the-sensible-pass) |
 | `drafts`, only TRELLIS.2 | `scratch/drafts-body.jpg`, `drafts-head.jpg` | The green one has whole hands, legs apart and a back like the drawing's | `"pick"` another number, or more `"drafts"` |
 | `scan` | `candidates/*/` | Whole hands and feet, nothing fused | Fix the views first. Then another `"scan_seed"` (with TRELLIS.2 another `"pick"`) |
 | `fit` | `scratch/fit.jpg` | The green outline lies on the drawing | A sleeve or hem far out means the scan differs from the drawing: rescan |

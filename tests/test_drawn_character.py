@@ -35,7 +35,7 @@ def own_modules():
 
 def test_every_step_has_a_script():
     for name in ("measure", "scan", "label", "ears", "codes", "fuse", "materials", "pieces", "make_views", "fit_scans", "reduce", "paint", "export_glb", "sheet", "render_views",
-                 "face", "face_marks", "faces", "render_faces", "sewing", "export_scan", "sharpen"):
+                 "face", "face_marks", "faces", "render_faces", "sewing", "export_scan", "sharpen", "sense", "sense_drawings"):
         assert (STEPS / f"{name}.py").is_file(), name
     assert build.STEPS[0] == "measure" and build.STEPS[-1] == "sheet"
 
