@@ -971,21 +971,25 @@ def test_an_invented_pouch_is_found_and_a_seam_is_not():
     assert share > .03 and where[495:645, 295:405].all() and not where[:400].any()
 
 
-def test_the_drawing_outvotes_a_made_up_picture_it_can_see_past():
+@pytest.mark.parametrize('spacing', [.001, .0005])
+def test_a_clasp_a_side_picture_has_elsewhere_is_painted_over(spacing):
     import paint
-    P = np.stack(np.meshgrid(np.linspace(0, .1, 101), [0.], np.linspace(0, .1, 101)), -1).reshape(-1, 3)
+    line = np.arange(0, .1201, spacing)
+    P = np.stack(np.meshgrid(line, [0.], line), -1).reshape(-1, 3)
+    x, z = P[:, 0], P[:, 2]
     cloth, gold = np.array([.8, .7, .6], np.float32), np.array([.8, .55, .1], np.float32)
     front, side = np.tile(cloth, (len(P), 1)), np.tile(cloth, (len(P), 1))
-    clasp = np.linalg.norm(P - [.03, 0, .05], axis=1) < .01
-    hidden = np.linalg.norm(P - [.09, 0, .05], axis=1) < .008
-    side[clasp | hidden] = gold
-    w0, w1 = np.where(P[:, 0] < .06, .02, 0), np.full(len(P), .6)              # the drawing sees the near half, at a slant
-    got = paint.contradicted(P, [(front, w0), (side, w1)], .008)[1][1]
-    assert not got[clasp].any() and got[hidden].all() and got[P[:, 0] < .01].all()
-    side[:] = cloth
-    seam = np.abs(P[:, 0] - .03) < .002
-    side[seam] = cloth * .4                                                    # a dark line of the same colour is there twice as well
-    assert not paint.contradicted(P, [(front, w0), (side, w1)], .008)[1][1][seam].any()
+    w0, w1 = np.where(x < .06, .02, 0), np.full(len(P), .6)                     # the drawing sees the near half, at a slant
+    front[x > .057] = .1                                                         # and its rim is an outline
+    clasp, hidden = (np.linalg.norm(P - [a, 0, .06], axis=1) < .013 for a in (.03, .09))
+    seam, trim = (np.abs(x - .03) < .001) & (z > .09), np.abs(z - .01) < .003   # the trim runs on out of sight
+    side[clasp | hidden | trim] = gold
+    side[seam] = cloth * .4
+    side[x > .1] *= .8                                                           # a shaded side is no mark
+    new, w = paint.elsewhere(P, [(front, w0), (side, w1)], 1.)[1]
+    assert np.allclose(new[clasp | seam], cloth, atol=.02) and (w == w1).all()
+    rest = ~(clasp | seam) & (np.linalg.norm(P - [.03, 0, .06], axis=1) > .017) & ~((np.abs(x - .03) < .005) & (z > .085))
+    assert np.allclose(new[rest], side[rest])
 
 
 def test_an_armhole_is_closed_and_a_ring_stays_open():
@@ -1020,7 +1024,7 @@ def test_a_side_pictures_brow_leaves_the_temple():
     mark = (np.abs(P[:, 0] - .04) < .003) & (P[:, 2] > .01)
     side[mark] = dark                                                               # the side picture has it 3 cm further back
     w0 = np.where(P[:, 0] < .041, .05, 0)                                           # and the drawing sees only half of that
-    got = paint.contradicted(P, [(front, w0), (side, np.full(len(P), .5))], .006, skin=True)[1][1]
+    got = paint.contradicted(P, [(front, w0), (side, np.full(len(P), .5))], .006)[1][1]
     assert not got[mark].any() and got[np.abs(P[:, 0] - .01) < .002].all() and got[P[:, 0] > .055].all()
 
 
@@ -1033,3 +1037,29 @@ def test_only_what_gains_by_it_is_drawn_again():
     known = redraw.spared(own, seen, kind, names, ['apron', 'bracer'], np.array([False, False, True]), arm)
     # a shirt a picture saw stays, one none saw is drawn; canvas is drawn either way; so is a bracer; a sleeve never
     assert list(known > .5) == [True, False, False, False, False, True]
+
+
+def test_each_garment_comes_from_the_try_that_did_it_best():
+    import redraw
+    codes = np.zeros((300, 200), np.uint8)
+    codes[20:140, 40:160], codes[140:280, 40:160] = 1, 2                         # a skirt, and boots under it
+    left = codes > 0
+    old = np.full((300, 200, 3), 217, np.uint8)
+    old[codes == 1], old[codes == 2] = (140, 170, 200), (40, 50, 60)
+    strap, shiny, blank = old.copy(), old.copy(), old.copy()
+    strap[30:120, 90:104] = (30, 35, 40)
+    shiny[150:270, 60:75] = 235
+    blank[150:270, 60:140] = 217
+    out, took, no = redraw.best(old, {42: strap, 43: shiny}, codes, left)
+    assert (took[1][0], took[2][0]) == (43, 42) and np.array_equal(out, old) and not no.any()
+    out, _, no = redraw.best(old, {42: blank}, codes, left)                         # nobody drew the boots: they stay as they were
+    assert np.array_equal(out, old) and np.array_equal(no, codes == 2)
+
+
+def test_a_side_is_copied_from_its_own_half_of_the_front():
+    import redraw
+    front = np.full((100, 80, 3), 217, np.uint8)
+    front[50:, 10:35], front[50:, 45:70] = (0, 0, 200), (200, 0, 0)                 # the character's right, the character's left
+    right, left = redraw.near_half(front, 'br'), redraw.near_half(front, 'fl')
+    assert (right[60, 20] == (0, 0, 200)).all() and (right[60, 50] == 217).all()
+    assert (left[60, 50] == (200, 0, 0)).all() and (left[60, 20] == 217).all()

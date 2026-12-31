@@ -190,7 +190,10 @@ goes the other way round. It turns the painted model, takes a picture from six s
 four round each forearm that has something of its own on it, and has the picture model draw what is missing in those pictures.
 
 - Only what nobody has drawn is free to change. All else in the picture is held still, the outline too, so nothing can turn, grow
-  arms or move. Each try draws what the ones before it left blank, up to four fixed seeds a turn.
+  arms or move. Each turn gets four tries with fixed seeds, and each garment is taken from the try that did it best: none does
+  them all well. What stayed blank is drawn once more. A garment that every try spoiled keeps its old paint.
+- The picture to copy from is our own front view, but only the half that the turn shows. With the whole front in sight a pouch on
+  the left hip was drawn on the right one too, in five tries out of five.
 - Each turn starts from what the turns before it painted, so that laces and trims go on round the corner.
 - Leather, canvas and denim are drawn wherever the artist's drawings do not show them squarely; `gaps` names other garments. A
   linen shirt comes back blotchy, so there only what no picture saw at all is drawn. Sleeves on an arm keep their paint.
@@ -199,6 +202,9 @@ four round each forearm that has something of its own on it, and has the picture
 
 Look at `scratch/redraw.jpg`: asked, drawn and used, one above the other, pink where nothing was taken. `redraw/report.json`
 has the seeds and what was measured. The way back is `redraw.py <character.json> --undo`, then the two commands it names.
+
+A narrow line that nobody asked for can still get through, like a gold stripe down a boot, and a hem's trim can break off where no
+drawing showed it. Look for those two.
 
 It draws over the sculpt; it does not mend it. A hem cut ragged by `label` stays ragged, and what lies on the hidden side of a
 bracer is still the picture model's idea.
@@ -277,7 +283,7 @@ How a common fault looks on the model, and where it comes from:
 | A small dark mark on a creature's face | A drawn eye, brow or lock lands beside the modelled one | Dropped in `paint` when it is small. A large one means a view is out of line |
 | Laces or seams drawn twice | Two views disagree about where they are | `"redraw": "on"`, or redraw the side view |
 | Shirt or skin colour on something worn on a bare arm | The garment's outline in `ref/map-right.png` or `map-left.png` is loose, or the drawn arm hangs otherwise than the model's | Outline it exactly and set `"maps": "exact"`; `paint` then lays the drawn bracer onto the model's (`what is worn on the arm`) |
-| A clasp, a seam or a brow's end painted a second time further round | A side picture has it elsewhere than the front drawing | Nothing to set: where the front drawing sees the spot, the others may not add to it. If it still shows, no part of it is in the front's sight; use `worn` |
+| A clasp, a seam or a brow's end painted a second time further round | A side picture has it elsewhere than the front drawing | Nothing to set: where the front drawing sees most of such a mark and does not have it, it is painted over with the cloth round it. If it still shows, most of it lies out of the front's sight; use `worn` |
 | A patch of skin on the shirt under an arm | No drawing sees there, and `label` had run the arm's skin on | Nothing to set for bare arms: what faces out on the body's side of the arm bone is shirt |
 | Laces, belts or trims that stop short at the side | No drawing shows that side squarely | `"redraw": "on"` |
 | A dark curl painted on the shirt beside the real strand | The drawn strand counted as shirt | Leave the strand white in the map, to its very tip, and set `"maps": "exact"` |

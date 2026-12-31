@@ -6,9 +6,9 @@
 Side and back pictures are made up before there is a sculpt, and a picture model never puts a seam, a hem or a lace quite
 where the sculpt has it. Here it is the other way round: the painted model is turned, a picture is taken from each side with
 the arms out of the way, and the picture model draws what is missing in that very picture. All that is known already is held
-still, the outline too. Each try draws what the ones before it left blank, each turn sees what the ones before it painted.
-What moved, changed colour or was never asked for is not taken. scratch/redraw.jpg shows asked over drawn over used,
-redraw/report.json what was measured. Needs RAC_COMFY_ROOT, like make_views.py; 20 s a picture with the Lightning helper.
+still, the outline too. Four tries a turn, and each garment is taken from the try that did it best; what all of them left blank
+is drawn once more. Each turn sees what the ones before it painted. What changed colour, shines or was never asked for is not
+taken. scratch/redraw.jpg shows asked over drawn over used, redraw/report.json what was measured. Needs RAC_COMFY_ROOT, like make_views.py; 20 s a picture with the Lightning helper.
 """
 import argparse
 import hashlib
@@ -28,7 +28,7 @@ from fill_gaps import Clothes, Filler, Model, bgr, chosen, evened, lab, sample, 
 HERE = Path(__file__).resolve().parent
 TRUNK = {'right': -90, 'left': 90, 'fr': -40, 'fl': 40, 'br': -140, 'bl': 140}   # degrees towards the character's left
 ROUND = {'out': 90, 'behind': 180, 'in': -90, 'front': 0}                       # round a forearm, `out` away from the body
-BIG, SMALL, SEEDS, OVER = (1152, 1728), 2048, (42, 43, 44, 45), 2
+BIG, SMALL, SEEDS, ROUNDS, OVER = (1152, 1728), 2048, (42, 43, 44, 45), 2, 2
 KEEP = (.30, .55)                                             # how squarely the artist's drawing must show a spot to be left alone: no, yes
 FACING = {'right': 'in full profile, looking to the right edge of the picture', 'left': 'in full profile, looking to the left edge of the picture',
           'fr': 'at an angle, the front of the clothes facing the right edge of the picture',
@@ -222,6 +222,39 @@ def invented(old, new, codes, known):
     return out > 0, float(out.sum() / max((codes > 0).sum(), 1))
 
 
+def flaws(old, new, codes, left):
+    """{garment: how far a try is from what was wanted}, 0 for clean: blank or crossed by something, in another tone, or shining."""
+    a, b = (cv2.GaussianBlur(lab(q), (0, 0), 1.5) for q in (old, new))
+    out = {}
+    for g in np.unique(codes[left & (codes > 0)]):
+        q = left & (codes == g)
+        off = b[q] - a[q]
+        lights = np.percentile(b[q][:, 0], 98) - np.percentile(a[codes == g][:, 0], 98)
+        out[int(g)] = round(float(3 * (np.linalg.norm(off, axis=1) > 25).mean() + np.linalg.norm(np.median(off, 0)) / 10 + max(lights - 2, 0) / 10), 3)
+    return out
+
+
+def best(old, tries, codes, left, most=1.):
+    """One picture out of several tries {seed: picture}: each garment from the try that did it best, for none does them all well.
+    A garment that no try did well stays as it was. Returns the picture, {garment: (seed, its flaws)} and where nothing is to be taken."""
+    all_, out, took, no = {k: flaws(old, q, codes, left) for k, q in tries.items()}, old.copy(), {}, np.zeros(codes.shape, bool)
+    for g in np.unique(codes[left & (codes > 0)]):
+        seed = min(all_, key=lambda k: all_[k][int(g)])
+        took[int(g)] = seed, all_[seed][int(g)]
+        if all_[seed][int(g)] > most:
+            no |= codes == g
+        else:
+            out[codes == g] = tries[seed][codes == g]
+    return out, took, no
+
+
+def near_half(front, name):
+    """The front view, but only the side of the body that a turn shows. Else a pouch on the left hip is drawn on the right one as well."""
+    out, half = front.copy(), front.shape[1] // 2                         # the character's right is the picture's left
+    out[:, slice(half, None) if name in ('right', 'fr', 'br') else slice(0, half)] = np.median(front[:40].reshape(-1, 3), 0)
+    return out
+
+
 class Layer(Filler):
     """The paint at one texture size. `have`: how much of each texel is the artist's own."""
     def __init__(self, c, names, kind, own, n):
@@ -317,40 +350,49 @@ def draw_all(c, folder, asked, seeds, before, names, kind, own, seen):
     views = turns(c, model, names, kind, asked)
     # What to copy the finish from: our own front, which the artist's drawing painted, cut like the picture asked for. The drawing
     # itself has a head and arms, and a picture model that sees them puts them back.
-    front, like = views.pop('front')[0], folder / 'front-like.png'
-    cv2.imwrite(str(like), front.shot([cv2.imread(c.f(f'tex/{k}_C.png')) for k in ('Skin', 'Hair')] + [before])[0])
+    front = views.pop('front')[0].shot([cv2.imread(c.f(f'tex/{k}_C.png')) for k in ('Skin', 'Hair')] + [before])[0]
     with make_views.server(c.work) as root:
         fast = make_views.fast_name()
         for name, (turn, on_arm) in views.items():
             codes, known = turn.codes(name, sheet), turn.codes(name, vouched)
             shown = [g for g in range(len(names)) if (codes == g + 1).sum() > .01 * (codes > 0).sum()]
-            copy, text = reference(c, turn, name, folder) if on_arm else like, words(c, names, shown, name, on_arm)
+            copy, text = folder / f'{name}-front.png', words(c, names, shown, name, on_arm)
+            if on_arm:
+                copy = reference(c, turn, name, folder)
+            else:
+                cv2.imwrite(str(copy), near_half(front, name))
             _, on, light = turn.shot([*skins, bgr(s.full(col))])
             sofar = np.maximum(small.have, np.clip(got / .4, 0, 1)).astype(np.float32)
-            left, first, gain = unknown(on, codes, turn.codes(name, s.full(sofar))), None, 1
-            for seed in seeds:                                          # each try draws only what the ones before it left out
-                if left.sum() < .02 * (codes > 0).sum() or first and left.sum() < .1 * first or gain < .1:
+            left = unknown(on, codes, turn.codes(name, s.full(sofar)))
+            first = left.sum()
+            for go in range(ROUNDS):                                    # the second draws only what the first left out
+                if left.sum() < .02 * (codes > 0).sum() or go and left.sum() < .1 * first:
                     break
-                first, before_it = first or left.sum(), left.sum()
-                old = turn.shot([*skins, bgr(s.full(col))])[0]
-                asked, free, out = (folder / f'{name}-{k}.png' for k in (f'{seed}-asked', f'{seed}-free', seed))
+                old, tries = turn.shot([*skins, bgr(s.full(col))])[0], {}
+                asked, free = (folder / f'{name}-{go}-{k}.png' for k in ('asked', 'free'))
                 cv2.imwrite(str(asked), old)
                 cv2.imwrite(str(free), left.astype(np.uint8) * 255)
-                make_views.draw(root, [asked, copy], out, text, turn.size, seed, 20, fast, free)
-                raw = cv2.imread(str(out))
-                new, say = judged(old, raw, on, known)
-                if new is not None:
-                    new, trust = evened(old, new, codes, known)
-                    thing, say['invented'] = invented(old, new, codes, known)
-                    trust = trust * ~thing * cv2.GaussianBlur(left.astype(np.float32), (0, 0), 3)
-                    small.add(col, got, turn, new, codes, trust, light, on_arm)
-                    done.append((turn, new, codes, trust, light, on_arm))
-                    rows.append(np.vstack([old, raw, (new * trust[..., None] + np.array([255, 0, 255]) * (1 - trust[..., None]) * on[..., None]).clip(0, 255).astype(np.uint8)]))
-                    left &= cv2.dilate((trust > .5).astype(np.uint8), np.ones((9, 9))) == 0
-                    left = cv2.morphologyEx(left.astype(np.uint8), cv2.MORPH_OPEN, np.ones((9, 9))) > 0
-                    say['left'], gain = round(float(left.sum() / first), 3), 1 - left.sum() / before_it
-                report.setdefault(name, []).append({'seed': seed, **say})
-                print(name, 'seed', seed, say, flush=True)
+                for seed in (q + go * len(seeds) for q in seeds):
+                    out = folder / f'{name}-{go}-{seed}.png'
+                    make_views.draw(root, [asked, copy], out, text, turn.size, seed, 20, fast, free)
+                    new, say = judged(old, cv2.imread(str(out)), on, known)
+                    if new is not None:
+                        tries[seed] = new
+                    report.setdefault(name, []).append({'round': go, 'seed': seed, **say})
+                if not tries:
+                    break
+                raw, took, no = best(old, tries, codes, left)
+                new, trust = evened(old, raw, codes, known)
+                thing, share = invented(old, new, codes, known)
+                trust = trust * ~thing * ~no * cv2.GaussianBlur(left.astype(np.float32), (0, 0), 3)
+                small.add(col, got, turn, new, codes, trust, light, on_arm)
+                done.append((turn, new, codes, trust, light, on_arm))
+                rows.append(np.vstack([old, raw, (new * trust[..., None] + np.array([255, 0, 255]) * (1 - trust[..., None]) * on[..., None]).clip(0, 255).astype(np.uint8)]))
+                left &= cv2.dilate((trust > .5).astype(np.uint8), np.ones((9, 9))) == 0
+                left = cv2.morphologyEx(left.astype(np.uint8), cv2.MORPH_OPEN, np.ones((9, 9))) > 0
+                say = {'round': go, 'took': {names[g - 1]: k for g, k in took.items()}, 'invented': round(share, 3), 'left': round(float(left.sum() / first), 3)}
+                report[name].append(say)
+                print(name, 'round', go, say, flush=True)
     (folder / 'report.json').write_text(json.dumps({'seeds': list(seeds), 'keep': KEEP, 'fast': bool(fast), 'turns': report}, indent=1))
     if rows:
         cv2.imwrite(c.f('scratch/redraw.jpg'), np.hstack([cv2.resize(r, (round(r.shape[1] * 2100 / r.shape[0]), 2100), interpolation=cv2.INTER_AREA) for r in rows]))

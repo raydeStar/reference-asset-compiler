@@ -76,29 +76,78 @@ def shared(tree, Q, k, reach=np.inf):
     return tuple(np.concatenate(a) for a in zip(*got))
 
 
-def contradicted(P, looks, reach, skin=False):
-    """The front drawing leads. Where it sees a spot at all, however much from the side, the other pictures may not add to it: neither
-    another colour nor a dark line. They say nothing within `reach` of one, or a clasp or a seam that a side picture has elsewhere is
-    there twice.
+def contradicted(P, looks, reach):
+    """The drawn face leads. Where it sees a spot at all, however much from the side, the other pictures may not add a dark line there: a
+    brow's end or a lash on a bare temple. The mark goes as a whole, past the edge of what the drawing sees.
 
-    On skin it is a brow's end or a lash on a bare temple. The rim of a drawn face is dark too, so the drawing's own dark is no reason."""
+    The rim of a drawn face is dark too, so the drawing's own dark is no reason."""
     (first, w0), out = looks[0], list(looks)
-    seen = w0 > .003
-    for i in range(1, len(looks)):
-        col, w = looks[i]
-        q = np.flatnonzero(seen & (w > 0))
+    for i, (col, w) in enumerate(looks[1:], 1):
+        q = np.flatnonzero((w0 > .003) & (w > 0))
         if not len(q):
             continue
-        off = lab(first[q][None])[0] - lab(col[q][None])[0]
-        odd = off[:, 0] - np.median(off[:, 0]) > 14
-        odd = q[odd if skin else odd | (np.linalg.norm(off[:, 1:], axis=1) > 15)]
+        off = lab(first[q][None])[0][:, 0] - lab(col[q][None])[0][:, 0]
+        odd = q[off - np.median(off) > 14]
         if len(odd):
-            if skin:                                                      # a mark goes as a whole, past the edge of what the drawing sees
-                q = np.flatnonzero(w > 0)
+            q = np.flatnonzero(w > 0)
             near = cKDTree(P[odd]).query(P[q], workers=CORES, distance_upper_bound=reach)[0] < reach
             w = w.copy()
             w[q[near]] = 0
             out[i] = col, w
+    return out
+
+
+def elsewhere(P, looks, k, kind=None):
+    """A clasp, a strap or a seam that a side picture has elsewhere than the front drawing would be on the clothes twice. It is painted
+    over with the side picture's own cloth from round about.
+
+    Only a mark goes: small, and unlike the cloth round it in its own picture. The rest of that picture stays, for at its rim the front
+    drawing is a stretched outline. A trim that runs on to where the drawing cannot see stays too."""
+    (first, w0), out = looks[0], list(looks)
+    front, kind = lab(first[None])[0], np.zeros(len(P), int) if kind is None else np.asarray(kind)
+    odd = lambda d: (np.abs(d[:, 0]) > 12) | (np.linalg.norm(d[:, 1:], axis=1) > 12)  # noqa: E731
+    cells = lambda X, size: np.unique(np.floor(X / size).astype(np.int64), axis=0, return_index=True, return_inverse=True)  # noqa: E731
+    for i, (col, w) in enumerate(looks[1:], 1):
+        on = np.flatnonzero(w > .02)
+        if not len(on) or not (w0[on] > .003).any():
+            continue
+        base, mine = col.copy(), lab(col[None])[0]
+        for g in np.unique(kind[on]):
+            q = on[kind[on] == g]
+            few = q[cells(P[q], .004 * k)[1]]                     # the same spacing whatever the size of the texture
+            if len(few) < 50:
+                continue
+            for _ in range(3):                                    # amid a clasp all is gold: again, without what stood out the last time
+                near = cKDTree(P[few]).query(P[q], k=min(48, len(few)), distance_upper_bound=.03 * k, workers=CORES)[1]
+                near = np.vstack([col[few], np.full(3, np.nan)])[near]
+                some = np.isfinite(near[:, :, 0]).any(1)
+                base[q[some]] = np.nanmedian(near[some], 1)
+                d = mine[few] - lab(base[few][None])[0]
+                plain = ~odd(np.c_[np.minimum(d[:, 0], 0), d[:, 1:]])
+                if plain.all() or plain.sum() < 50:
+                    break
+                few = few[plain]
+        own, off = mine - lab(base[None])[0], front - mine
+        seen = (w0 > .003) & (w > .02)
+        off[:, 0] = np.maximum(off[:, 0] - np.median(off[seen, 0]), 0)
+        own[:, 0] = np.minimum(own[:, 0], 0)
+        m = on[odd(own[on])]
+        if not len(m):
+            continue
+        _, at, cell = cells(P[m], .002 * k)
+        cell = cell.ravel()
+        pairs = cKDTree(P[m[at]]).query_pairs(.0045 * k, output_type='ndarray')
+        mark = csgraph.connected_components(sparse.coo_matrix((np.ones(len(pairs)), pairs.T), shape=(len(at),) * 2), False)[1]
+        size, mark = np.bincount(mark), mark[cell]
+        count = lambda which: np.bincount(mark, which, len(size))  # noqa: E731
+        in_sight = count(seen[m])
+        gone = (size > 4) & (in_sight > .5 * count(np.ones(len(m)))) & (count(seen[m] & odd(off[m])) > .5 * in_sight)
+        m = m[gone[mark]]
+        if len(m):
+            near = cKDTree(P[m]).query(P[on], workers=CORES, distance_upper_bound=.003 * k)[0] < .003 * k      # with its soft edge
+            new = col.copy()
+            new[on[near]] = base[on[near]]
+            out[i] = new, w
     return out
 
 
@@ -709,17 +758,19 @@ class Painter:
         out = low / np.maximum(ls, 1e-9)[:, None] + fine / np.maximum(ws, 1e-9)[:, None]
         return np.where(ls[:, None] > 1e-7, out, acc / np.maximum(ws, 1e-9)[:, None]).clip(0, 1).astype(np.float32), m
 
-    def with_lines(self, v, P, look):
+    def with_lines(self, v, P, look, front=None, kind=None):
+        """A picture, and how `blend` gets its colours again: its lines pulled into place, then without what the drawing has elsewhere.
+        In that order, for the pull reads the picture anew."""
         if v.name == 'front':
             return (*look, None)
         again, laid = self.lined_up(v, P, look[1], .010 if v.name == 'back' else .025), v.__dict__.pop('laid', None)
-        if laid is None:
-            return (*look, again)
 
         def keep(base, bw, col):
-            out = again(base, bw, col).copy()
-            out[laid] = col[laid]
-            return out
+            out = again(base, bw, col)
+            if laid is not None:
+                out = out.copy()
+                out[laid] = col[laid]
+            return out if front is None else elsewhere(P, [front, (out, look[1])], self.c.k, kind)[1][0]
         return (*look, keep)
 
     def colours(self, M, P, N, part):
@@ -742,8 +793,7 @@ class Painter:
                 if c.opt('maps', 'redrawn') == 'exact':
                     own = np.flatnonzero(materials.arm_wear(c, names))
                     looks[1:3] = [self.on_the_arm(B[four[i]], P, N, kind, own, looks[i]) for i in (1, 2)]
-            looks = contradicted(P, looks, .008 * c.k)
-            looks = [self.with_lines(B[n], P, q) for n, q in zip(four, looks)]
+            looks = [self.with_lines(B[n], P, q, looks[0], kind) for n, q in zip(four, looks)]
             col, wt = self.blend(looks, P, kind=kind)
             self.drawn = looks[0][:2]
             q = np.flatnonzero(up > 0)
@@ -773,7 +823,7 @@ class Painter:
             if f'ear_{s}_V' in z:
                 d, _ = cKDTree(z[f'ear_{s}_V'][z[f'ear_{s}_e'] > .5]).query(P[f], workers=CORES, distance_upper_bound=.012)
                 ear *= np.clip(d / .008, 0, 1)
-        L[1:] = contradicted(P[f], [(L[0][0], L[0][1] * (ear >= 1)), *L[1:]], .006 * c.k, skin=True)[1:]
+        L[1:] = contradicted(P[f], [(L[0][0], L[0][1] * (ear >= 1)), *L[1:]], .006 * c.k)[1:]
         L = [self.with_lines(H[n], P[f], (q, w * up[f])) for n, (q, w) in zip(four, L)]
         if self.calm:
             self.one_face(P[f], N[f], L)
