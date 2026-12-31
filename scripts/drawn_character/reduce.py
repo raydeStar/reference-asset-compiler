@@ -30,6 +30,7 @@ if TALKS:
 
 def within_budget(face):
     spec = json.load(open(W + '/character.json', encoding='utf-8'))
+    GROUPS['Hair']['hair'] = (spec.get('settings') or {}).get('hair_triangles', GROUPS['Hair']['hair'])      # many thin strands need more
     ask = {(M, k): t for M, g in GROUPS.items() for k, t in g.items() if t and k + '_T' in z}
     ask['Skin', 'face'] = face
     fixed = sum(len(z[k + '_T']) for g in GROUPS.values() for k, t in g.items() if not t and k + '_T' in z)

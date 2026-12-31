@@ -112,8 +112,11 @@ def fast_name():
     return next((n for n in found if n.replace('\\', '/').rsplit('/', 1)[-1] == FAST), None)
 
 
-def draw(root, src, out, text, size, seed, steps, fast=None):
-    """One picture from one or more others (`src`, a path or a list of them: "picture 1", "picture 2" in the text). `fast`: fast_name()."""
+def draw(root, src, out, text, size, seed, steps, fast=None, free=None):
+    """One picture from one or more others (`src`, a path or a list of them: "picture 1", "picture 2" in the text). `fast`: fast_name().
+
+    `free`: a picture as large as picture 1, white where it may be drawn anew. All else stays as picture 1 has it, so nothing can turn or
+    move. `size` is then picture 1's."""
     g = {'u': node('UNETLoader', unet_name=MODELS['unet'], weight_dtype='default'),
          'c': node('CLIPLoader', clip_name=MODELS['clip'], type='qwen_image'), 'v': node('VAELoader', vae_name=MODELS['vae']),
          's': node('ModelSamplingAuraFlow', model=['f' if fast else 'u', 0], shift=3.1),
@@ -129,6 +132,12 @@ def draw(root, src, out, text, size, seed, steps, fast=None):
     for k, t in (('p', text), ('q', '')):
         g[k] = node('TextEncodeQwenImageEditPlus', clip=['c', 0], vae=['v', 0], prompt=t, **images)
         g[k + 'r'] = node('FluxKontextMultiReferenceLatentMethod', conditioning=[k, 0], reference_latents_method='index_timestep_zero')
+    if free:
+        name = uuid.uuid4().hex[:8] + '.png'
+        Image.open(free).convert('RGB').save(root / 'in' / name)
+        g['m'] = node('LoadImageMask', image=name, channel='red')
+        g['b'] = node('VAEEncode', pixels=['i0', 0], vae=['v', 0])
+        g['e'] = node('SetLatentNoiseMask', samples=['b', 0], mask=['m', 0])
     g['k'] = node('KSampler', model=['n', 0], positive=['pr', 0], negative=['qr', 0], latent_image=['e', 0], seed=seed, steps=4 if fast else steps,
                   cfg=1.0 if fast else 4.0, sampler_name='euler', scheduler='simple', denoise=1.0)
     g['d'] = node('VAEDecode', samples=['k', 0], vae=['v', 0])

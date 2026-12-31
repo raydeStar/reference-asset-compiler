@@ -4777,3 +4777,31 @@ some 4 million triangles, reduced to 26,000 for the clothes with the relief bake
 clothes and arms at the same size: twice the triangles at the knees measured slightly closer to the bent scan (95th percentile
 0.49 mm against 0.71) and looked the same; QuadriFlow quads opened cracks at the apron and the sleeve and measured worse (1.49 mm).
 `reduce.py` stays as it is. Not tried: shoulders, hips, or quads with their borders sewn back.
+
+## 2026-12-30 - Clothes drawn again over the finished sculpt: hold the picture still, free only what is missing
+
+A side picture is made before there is a sculpt, so its details always land a little off. Drawing over pictures of the sculpt repairs
+that for any character, if the picture model leaves the figure where it is. What did not work, in this order:
+
+- Several turns in one picture: they came back shuffled and mirrored.
+- The artist's front drawing as the picture to copy from: the head and the arms came back with it, 12 of 12 side views refused on the
+  second character. Our own front view, without head and arms, does not do that.
+- A frame that ends at the thigh: the legs were finished, and the figure shrank. The whole figure goes in the frame.
+- Words for the direction ("turned to one side", "facing the right edge"): the figure turned further, or came back mirrored.
+- Starting from the picture under 80 to 96 % noise: the outline held, and the plain patches stayed plain.
+
+What works is a mask: the known paint and the background are held at every step, only the missing patches start from noise. Nothing has
+moved since. Three things made it steady: the model sees only the half of our front that the turn shows (with the whole of it a pouch
+came along in five tries out of five, with half in none), four tries a turn, and each garment from its best try. Cutting an unwanted
+thing out of a try, as before, left its scraps on the clothes.
+
+It worked on Remora and failed first on the Neighbor, which is why a step counts as repeatable only after a second character. On her
+it also made the linen blouse blotchy and scarred the rolled sleeves: soft cloth is now drawn only where no picture saw it, and
+sleeves not at all.
+
+A clasp and a seam painted twice came from the side picture lying further off than `lined_up` can pull (2.5 cm). Whether it showed
+depended on the texture size, so a preview without it proved nothing. The first cure, taking away the side picture wherever the
+front drawing disagreed, was worse than the fault: half of the side paint went where the drawing sees a sliver, and the drawing's
+stretched outline came in its place, as dark blotches, pale panels and a hem without its trim. Now only a small mark that stands out
+from its own surroundings goes, and the side picture's own cloth closes the spot. It has to run after `lined_up`, which reads the
+side picture anew and put the clasp back. A preview on the sculpt's points did not show that; the texels of the real build did.

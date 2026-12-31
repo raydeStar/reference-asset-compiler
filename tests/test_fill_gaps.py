@@ -36,6 +36,18 @@ def test_gaps_are_filled_only_for_a_production_character(tmp_path, monkeypatch):
         build.commands("gaps", f, None)
 
 
+def test_redrawing_takes_the_place_of_the_gaps(tmp_path, monkeypatch):
+    monkeypatch.setattr(build, "find_blender", lambda: "blender")
+    monkeypatch.setenv("RAC_COMFY_ROOT", str(tmp_path))
+    f = tmp_path / "character.json"
+    f.write_text(json.dumps({**SPEC, "finish": "production", "settings": {"redraw": "on"}}))
+    names = " ".join(" ".join(c) for c in build.commands("gaps", f, None))
+    assert "redraw.py" in names and "fill_gaps.py" not in names and names.index("redraw.py") < names.index("--surfaces-only")
+    f.write_text(json.dumps({**SPEC, "settings": {"redraw": "yes"}}))
+    with pytest.raises(SystemExit, match="yes"):
+        build.commands("gaps", f, None)
+
+
 def test_the_painter_is_told_about_the_clothes_but_not_the_buttons():
     assert "shirt" not in fill_gaps.words(SPEC, "fl")
     text = fill_gaps.words({**SPEC, "settings": {"gaps": ["the shirt", "the boots with their soles"]}}, "left")

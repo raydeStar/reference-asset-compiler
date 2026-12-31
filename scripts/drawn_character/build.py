@@ -78,6 +78,14 @@ def production(path):
     return finish == 'production'
 
 
+def redrawn(path):
+    """Whether the clothes are drawn again over pictures of the finished sculpt. That fills the gaps too."""
+    how = (json.loads(path.read_text(encoding='utf-8')).get('settings') or {}).get('redraw', 'off')
+    if how not in ('on', 'off'):
+        raise SystemExit(f'{path.name}, settings, redraw: "{how}" is not on or off')
+    return how == 'on'
+
+
 def trellis(path):
     """Whether TRELLIS.2 makes this character's shape, or Hunyuan3D."""
     return trellis2.generator(json.loads(path.read_text(encoding='utf-8'))) == 'trellis2'
@@ -107,16 +115,17 @@ def commands(step, path, before):
         need('RAC_HUMAN_TEMPLATE')
     if step == 'pieces':
         need('RAC_HUMAN_TEMPLATE')
-        return [py('pieces.py', '--prepare'), blend('fuse.py', str(work)), py('pieces.py'), py('face.py')]
+        return [py('pieces.py', '--prepare'), blend('fuse.py', str(work), str((json.loads(path.read_text(encoding='utf-8')).get('settings') or {}).get('voxel_mm', 1.3))), py('pieces.py'), py('face.py')]
     if step == 'reduce':
         return [blend('reduce.py', str(work))]
     if step == 'paint':
         return [[py('paint.py', '--only', m) for m in ('Skin', 'Hair', 'Outfit')], *model_files(path, blend)]
     if step == 'gaps':
-        if not production(path):
+        again = redrawn(path)
+        if not (again or production(path)):
             return []
         need('RAC_COMFY_ROOT')
-        return [py('fill_gaps.py'), py('paint.py', '--only', 'Outfit', '--surfaces-only'), *model_files(path, blend)]
+        return [py('redraw.py' if again else 'fill_gaps.py'), py('paint.py', '--only', 'Outfit', '--surfaces-only'), *model_files(path, blend)]
     if step == 'sheet':
         out = py('sheet.py', str(work / 'character.glb'), str(work / 'scratch/compare.jpg'), *(['--before', before] if before else []))
         return [[out, py('faces.py')]] if json.loads(path.read_text(encoding='utf-8')).get('face') == 'talking' else [out]
@@ -160,7 +169,7 @@ def main():
     p.add_argument('--before', help='an earlier model of the same character, for the sheet')
     a = p.parse_args()
     path = Path(a.character).resolve()
-    production(path)                                   # a misspelt setting stops here, not an hour later
+    redrawn(path), production(path)                    # a misspelt setting stops here, not an hour later
     if trellis(path) and STEPS.index(a.first) <= STEPS.index('scan') <= STEPS.index(a.until) and not trellis2.ready():
         raise SystemExit(trellis2.NOT_HERE)            # said now, not after the pictures are drawn
     for d in ('scratch', 'head', 'body', 'tex'):

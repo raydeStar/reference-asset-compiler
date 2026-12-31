@@ -7,6 +7,10 @@ and any attached wheel.
 
 ### Characters, December 2026
 
+- Drawn characters: ears, laces, clasps and hems can be moved onto the sculpted ones by
+  points read off a grid, a clasp or seam is no longer painted twice, and
+  `"redraw": "on"` draws what no picture saw over pictures of the finished sculpt.
+  [Guide](docs/DRAWN_CHARACTER.md#clothes-drawn-again-on-the-finished-sculpt)
 - The game review road bends the finished character eight ways before Unreal starts and
   marks limbs that come through cloth, torn cloth and hems that open.
   [Guide](docs/GAME_REVIEW_FIXES.md)

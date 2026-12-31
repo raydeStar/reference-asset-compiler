@@ -9,10 +9,12 @@ import copy
 
 import cv2
 import numpy as np
-from common import CORES, SURFACES, normals, texels, zbuf
+from common import CORES, SURFACES, coarse, normals, texels, zbuf
 from numba import njit, prange
 from scipy import ndimage
 from scipy.spatial import cKDTree
+
+from reference_asset_compiler import view_projection as vp
 
 N_TILE = 1024
 
@@ -238,6 +240,93 @@ def over_the_shoulder(P, N, votes, ahead, shoulder, spill=.005):
     return out
 
 
+def on_an_arm(c, P):
+    """Points of a forearm or a hand, seen from the front: the arms stand clear of the body there."""
+    out = np.zeros(len(P), bool)
+    for s, sd in (('l', 1), ('r', -1)):
+        el, wr = c.joint(f'{s}_elbow'), c.joint(f'{s}_wrist')
+        a, b = el - .35 * (wr - el), wr + .8 * (wr - el)
+        t = np.clip((P[:, [0, 2]] - a) @ (b - a) / ((b - a) @ (b - a)), 0, 1)
+        out |= (np.linalg.norm(P[:, [0, 2]] - a - t[:, None] * (b - a), axis=1) < .32 * np.linalg.norm(wr - el)) & (P[:, 0] * sd > .75 * abs(el[0]))
+    return out
+
+
+def arm_wear(c, names):
+    """Which garments are worn on a forearm and nowhere else, by the front picture: a bracer, a glove."""
+    k = cv2.imread(c.f('body/map-front.png'), 0)
+    out = np.zeros(len(names), bool)
+    for m in range(len(names)):
+        y, x = np.nonzero(k == m + 1) if k is not None else ([], [])
+        if len(y) > 200:
+            at = c.metres(np.c_[x, y].astype(float))
+            out[m] = on_an_arm(c, np.c_[at[:, 0], 0 * at[:, 0], at[:, 1]]).mean() > .85
+    return out
+
+
+def by_the_creases(painter, P, N, kind, sure, side, names, rounds=1000):
+    """Where only a side picture sees the cloth it says about what is worn there, but not where it ends: a side drawing's hem never
+    hangs at the model's. There each garment runs on over the surface from where the front and the back show it, up to a crease."""
+    from pieces import folds
+    V, T = painter.pieces['outfit_V'].astype(float), painter.pieces['outfit_T']
+    vv, vt = coarse(V, T, .003)
+    M = folds(vv, vt).astype(np.float32)
+    n = len(names)
+    know = np.flatnonzero((sure > .25) & (kind >= 0))
+    d, j = cKDTree(P[know]).query(vv, workers=CORES)
+    near = d < .004
+    X0 = np.zeros((len(vv), n), np.float32)
+    X0[near, kind[know[j[near]]]] = 1
+    say = np.flatnonzero(side.max(1) > .02)
+    d, j = cKDTree(P[say]).query(vv, workers=CORES)
+    hint = ~near & (d < .004)
+    X0[hint, side[say[j[hint]]].argmax(1)] = 1
+    # nothing sees behind a hanging arm: above the hips what is worn runs level round the body, a belt above all
+    blind = np.flatnonzero(~near & ~hint & (vv[:, 2] > painter.c.joint('l_hip')[1] + .02))
+    level = [1, 1, 6]
+    X0[blind, kind[know[cKDTree(P[know] * level).query(vv[blind] * level, workers=CORES)[1]]]] = 1
+    keep = np.where(near, .3, np.where(hint, .0003, 0)).astype(np.float32)[:, None]
+    keep[blind] = .01
+    X = X0 * near[:, None]
+    for _ in range(rounds):
+        X = (1 - keep) * (M @ X) + keep * X0
+    q = np.flatnonzero(sure <= .25)
+    d, j = cKDTree(vv).query(P[q], k=6, workers=CORES)                  # between the points, or the border comes out in steps
+    near = np.einsum('ijk,ij->ik', X[j], np.exp(-(d / .003) ** 2))
+    ok = near.max(1) > 0
+    out = kind.copy()
+    out[q[ok]] = near[ok].argmax(1)
+    return out
+
+
+def said(painter, P, N, kind, names):
+    """What the setting `worn` says is worn where no picture sees: on a hip behind the hanging arm, on the inside of a flap (`away`; a number
+    takes its rim in too), on the leg close `behind` it. `out`: only what stands
+    out so many metres from the middle.
+    Returns the garments, and which points take the garment's plain colour."""
+    c, kind, plain = painter.c, kind.copy(), np.zeros(len(P), bool)
+    arm = on_an_arm(c, P)
+    for g in c.opt('worn', None) or []:
+        v, m = painter.body[g['in']], [i for i, k in enumerate(names) if g['what'] in k]
+        if len(m) != 1:
+            raise SystemExit(f"WORN: \"{g['what']}\" fits {len(m)} of the materials, not one.")
+        k = v.image.shape[0] / cv2.imread(c.f(f"body/map-{g['in']}.png"), 0).shape[0]
+        px, d, cos = v.pixels(P) / k, v.depth(P), N @ -vp.VIEW_AXES[g['in']][2]
+        (x0, y0), (x1, y1) = np.min(g['points'], 0), np.max(g['points'], 0)
+        i = np.flatnonzero((px > [x0, y0]).all(1) & (px < [x1, y1]).all(1) & ~arm & (d < (np.inf if g.get('behind') else -g.get('out', 0))))
+        shape = np.zeros((int(y1 - y0) * 4 + 5, int(x1 - x0) * 4 + 5), np.uint8)
+        cv2.fillPoly(shape, [np.round((np.array(g['points'], float) - [x0, y0]) * 4).astype(np.int32)], 1)
+        at = ((px[i] - [x0, y0]) * 4).astype(int)
+        i = i[shape[at[:, 1], at[:, 0]] > 0]
+        if g.get('away') or g.get('behind'):                           # the back of the sheet that picture sees, or what is close behind it
+            y, x = (px[i, ::-1] * k).astype(int).T
+            deep, turned = d[i] - v.Z[y, x], -.2 if g.get('away') is True else g.get('away')
+            i = i[(cos[i] < turned) & (deep < .025)] if g.get('away') else i[(cos[i] > 0) & (deep >= .025) & (deep < .12)]
+        else:
+            i = i[cos[i] > 0]
+        kind[i], plain[i] = m[0], bool(g.get('away'))
+    return kind, plain
+
+
 def worn(painter, sheet):
     """Which of the character file's materials each texel of the outfit is; -1 where nothing says."""
     c = painter.c
@@ -277,6 +366,13 @@ def worn(painter, sheet):
         if n == 'front':
             front = np.where(sheet.N[:, 2] < .4, beside(sheet.P, votes), -1)       # over the shoulder the side sees best
     votes = over_the_shoulder(sheet.P, sheet.N, votes, ahead, np.mean([c.joint(f'{s}_shoulder')[1] for s in 'lr']))
+    exact, solid = c.opt('maps', 'redrawn') == 'exact', np.array([not SURFACES[c.spec['materials'][k]][4] for k in names])
+    if exact:
+        arm, own = on_an_arm(c, sheet.P), arm_wear(c, names)
+        if own.any():                                                  # a side picture's arm hangs before another bit of the hip than the model's
+            votes[np.ix_(~arm, own)] = 0
+            votes[np.ix_(arm, ~own & solid)] = 0
+            ahead[np.ix_(~arm, own)] = ahead[np.ix_(arm, ~own & solid)] = 0
     got = votes.max(1) > .02
     kind = np.where(got, votes.argmax(1), -1)
     if got.any() and not got.all():
@@ -286,7 +382,27 @@ def worn(painter, sheet):
         s = s[solid[kind[s]]]                                          # an unseen patch is never a button
         _, j = cKDTree(np.c_[sheet.P[s], sheet.N[s] * .01]).query(np.c_[sheet.P[~got], sheet.N[~got] * .01], workers=CORES)
         kind[~got] = kind[s[j]]
+    if exact:
+        shiny = np.isin(kind, np.flatnonzero(~solid))
+        put = by_the_creases(painter, sheet.P, sheet.N, np.where(shiny, -1, kind), np.where(solid, ahead, 0).max(1), votes * solid, names)
+        kind = np.where(shiny, kind, put)
+        if own.any():
+            kind = np.where(arm & ~own[kind] & solid[kind], np.flatnonzero(own)[0], kind)
+    kind, painter.plain = said(painter, sheet.P, sheet.N, kind, names)
     return names, kind
+
+
+def like_itself(image, own):
+    """Of a button found in a side picture, what looks more like the button than like the leather round it."""
+    L = lab_of(cv2.resize(np.asarray(image, np.float32), own.shape[::-1], interpolation=cv2.INTER_AREA).reshape(-1, 3)).reshape(*own.shape, 3)
+    out, (n, cc) = np.zeros(own.shape, np.uint8), cv2.connectedComponents((own > 0).astype(np.uint8))
+    for i in range(1, n):
+        m = (cc == i).astype(np.uint8)
+        by = (cv2.dilate(m, np.ones((9, 9))) > 0) & (cv2.dilate(m, np.ones((3, 3))) == 0)
+        far = np.linalg.norm(L - np.median(L[by], 0), axis=2)
+        most = np.percentile(far[m > 0], 85) if by.any() else 0
+        out |= ((m > 0) & (far > .4 * most)).astype(np.uint8) if most > 8 else m       # it hardly differs: all of it
+    return ndimage.binary_fill_holes(out).astype(np.uint8)
 
 
 def dots(painter, s):
@@ -302,7 +418,7 @@ def dots(painter, s):
         if n == 'front':                                               # its fine outline, less what another picture paints
             z = m * (cv2.resize(cv2.dilate(own, np.ones((5, 5))), m.shape[::-1], interpolation=cv2.INTER_NEAREST) > 0)
         else:
-            z = (np.clip(cv2.GaussianBlur(cv2.resize((own > 0).astype(np.float32), None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC), (0, 0), 4) * 4 - 1.5, 0, 1) * 255).astype(np.uint8)
+            z = (np.clip(cv2.GaussianBlur(cv2.resize(like_itself(v.image, own).astype(np.float32), None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC), (0, 0), 4) * 4 - 1.5, 0, 1) * 255).astype(np.uint8)
         v = copy.copy(v)
         v.cls, v.soft_by = np.full(v.image.shape[:2], 3, np.uint8), {}
         near, at = cv2.dilate((z > 0).astype(np.uint8), np.ones((5, 5))), []
@@ -395,7 +511,7 @@ def skin(painter, sky, out, n=4096):
         q = np.flatnonzero(face)
         inside, g = painter.in_the_mouth(P[q])
         hidden[q] = inside | (g < .7)
-    col = unlit(P, N, col, face, eyes | lips | hidden, c.creature)
+    col = unlit(P, N, col, face, eyes | lips | hidden | (ahead & in_the_eye(c, P, col)), c.creature)
     L = lightness(col[None])[0]
     low = s.soft(s.full(L), n / 90)[s.ok]
     dark = np.clip((low - L) / 14, 0, 1)                               # brows, lashes, stubble
@@ -421,16 +537,21 @@ def skin(painter, sky, out, n=4096):
     if 'talk_V' in painter.pieces:                                     # and round the mouth of the line drawn there, which is now two lips
         k = np.where(face, painter.by_the_lips(P), 0)[:, None]
         base[s.ok] = (1 - k) * base[s.ok] + k * [.5, .5, 1]
-    wet = s.soft(s.full(eyes.astype(np.float32)), 2)[s.ok]
+    if eyes.any():                                                     # the ball is wet; the lid's rim and its lashes, which hang lower on a frowning face, are not
+        ab = lab_of(col)[:, 1:]
+        tone = np.median(ab[face & ~eyes][::50], 0)
+        eyes = eyes & (np.abs(N[:, 2]) < .4) & (ab @ tone < .6 * (tone @ tone)) & (within(c, P, range(36, 42), .5) | within(c, P, range(42, 48), .5))
+    wet = s.soft(s.full(eyes.astype(np.float32)), 1.5)[s.ok]
     rough = rough * (1 - wet) + .13 * wet
     s.save(out + 'Skin_C.jpg', col)
     s.save(out + 'Skin_N.jpg', add_relief(s, base, np.clip(s.slopes(deep), -.6, .6) * (1 - wet)[:, None]))
     s.save(out + 'Skin_ORM.jpg', np.stack([sky(s), np.clip(rough, .1, 1), np.zeros(len(P))], 1))
 
 
-def within(c, P, marks):
-    """Inside a shape of the drawing's face landmarks, seen from the front."""
+def within(c, P, marks, low=1.):
+    """Inside a shape of the drawing's face landmarks, seen from the front; `low` under 1 flattens it towards its lower edge."""
     ring = c.metres(c.face[list(marks)]).astype(np.float32)
+    ring[:, 1] = ring[:, 1].min() + low * (ring[:, 1] - ring[:, 1].min())
     lo, res = ring.min(0) - .004, 8000.
     size = np.ceil((np.ptp(ring, 0) + .008) * res).astype(int)
     z = np.zeros((size[1], size[0]), np.uint8)
@@ -439,6 +560,22 @@ def within(c, P, marks):
     ok = ((q >= 0) & (q < size)).all(1)
     ok[ok] = z[q[ok, 1], q[ok, 0]] > 0
     return ok
+
+
+def in_the_eye(c, P, col):
+    """What is no colour of skin close by an eye: a blue iris, its white, the lashes. The drawing's landmarks are read on a small
+    face and miss some of an eye that a close-up scan has larger."""
+    L, near = lab_of(col), np.zeros(len(P), bool)
+    for i in (range(36, 42), range(42, 48)):
+        e = c.metres(c.face[list(i)])
+        mid, half = (e.min(0) + e.max(0)) / 2, np.ptp(e[:, 0]) / 2
+        near |= ((P[:, 0] - mid[0]) / (1.5 * half)) ** 2 + ((P[:, 2] - mid[1]) / (.9 * half)) ** 2 < 1
+    skin = np.median(L[~near][::50], 0)[1:]
+    return near & ((L[:, 1:] @ skin < .6 * (skin @ skin)) | (L[:, 0] < 30))
+
+
+def lab_of(col):
+    return cv2.cvtColor(col[None].astype(np.float32), cv2.COLOR_RGB2LAB)[0]
 
 
 def unlit(P, N, col, face, leave, many=False):
@@ -476,7 +613,7 @@ def unlit(P, N, col, face, leave, many=False):
     out[:, 1:] += (.75 * grey)[:, None] * own
     warm = along(out[:, 1:])                     # and thin cool lines, unless they are dark: that is stubble
     grey = np.clip(1.0 - warm / (own @ own) - .15, 0, 1) * np.clip((L[:, 0] - usual[:, 0] + 9) / 6, .25, 1)
-    out[:, 1:] += grey[:, None] * own
+    out[:, 1:] += (grey * np.clip(L[:, 0] / 30, 0, 1))[:, None] * own     # black stays black
     out = np.where(leave[:, None], L, out)
     out[:, 0] += np.median(L[q, 0]) - np.median(out[q, 0])             # as bright as the artist had it
     print('  skin: glints calmed on %.0f%% of it, broad light evened by up to %.0f steps of lightness' % (100 * (up > 3).mean(), .5 * np.ptp(np.percentile(light[q], [3, 97]))))
