@@ -308,7 +308,10 @@ def outline(painter, g, P, N, arm):
     shape = np.zeros((int(y1 - y0) * 4 + 5, int(x1 - x0) * 4 + 5), np.uint8)
     cv2.fillPoly(shape, [np.round((np.array(g['points'], float) - [x0, y0]) * 4).astype(np.int32)], 1)
     at = ((px[i] - [x0, y0]) * 4).astype(int)
-    return i[shape[at[:, 1], at[:, 0]] > 0], px, d, cos, k
+    i = i[(shape[at[:, 1], at[:, 0]] > 0) & (cos[i] > g.get('face', -2))]
+    if g.get('inside'):                                                # and inside this outline on another picture too
+        i = np.intersect1d(i, outline(painter, {'arm': True, **g['inside']}, P, N, arm)[0])
+    return i, px, d, cos, k
 
 
 def outlined(painter, g, P, N, arm):
@@ -470,6 +473,11 @@ def outfit(painter, sky, out, n=8192):
     P, N, L = s.P, s.N, lightness(colour)
     rough, metal, relief = np.full(len(P), .85, np.float32), np.zeros(len(P), np.float32), np.zeros(len(P), np.float32)
     turn, bright = along_sleeves(c, P), dots(painter, s)
+    lit = np.flatnonzero(bright)
+    for g in c.opt('plain', None) or []:                               # what was a buckle's paint and is cloth now does not shine
+        if g.get('whole') and len(lit):
+            i, _, _, cos, _ = outline(painter, g, P[lit], N[lit], on_an_arm(c, P[lit]))
+            bright[lit[i[cos[i] > 0]]] = 0
     shade = np.zeros(len(P), np.float32)
     for i, k in enumerate(names):
         q = np.flatnonzero(kind == i) if i else np.flatnonzero((kind == i) | lost)
@@ -485,14 +493,37 @@ def outfit(painter, sky, out, n=8192):
             _, _, _, ro, me = SURFACES[c.spec['materials'][k]]
             rough, metal = rough * (1 - bright) + ro * bright, metal * (1 - bright) + me * bright
             relief, shade = relief * (1 - bright), shade * (1 - bright)
+    flat = np.zeros(len(P), np.float32)
+    listed = c.opt('buttons', None)
+    if listed:
+        import buttons
+        r, found, arm = listed.get('mm', 25) / 2000, [], on_an_arm(c, P)
+        for name, x, y in listed['at']:
+            ahead = outline(painter, {'in': name, 'points': [[x - 4, y - 4], [x + 4, y - 4], [x + 4, y + 4], [x - 4, y + 4]]}, P, N, arm)
+            got = buttons.place(P, N, *ahead[:4], (x, y), r)
+            if got is None:
+                raise SystemExit(f'BUTTONS: no cloth facing the {name} picture at {x}, {y}.')
+            found.append(got)
+        colour = colour.copy()
+        colour[s.ok], on, tall, flat = buttons.press(P, N, colour[s.ok], found, r, listed.get('colour') or buttons.drawn_brass(colour[s.ok], bright), listed.get('high', 2.2))
+        L = lightness(colour)
+        rough, metal = np.where(flat > 0, rough + (.8 - rough) * flat, rough), metal * (1 - flat)
+        rough, metal, shade = rough * (1 - on) + .32 * on, metal * (1 - on) + on, shade * (1 - on)
+        relief = relief * (1 - on)
+        print(f'buttons: {len(found)}')
     # seams, stitches and creases drawn in the pictures stand up and sink in as well
     fine, wide = s.soft(L, 1.2), s.soft(L, 7)
     band = (fine - wide)[s.ok]
-    relief += np.tanh(band / 7) * .00022
+    relief += np.tanh(band / 7) * .00022 * (1 - flat)
+    if listed:
+        relief += tall
     worn_in = np.tanh((s.soft(L, 12) - s.soft(L, 60))[s.ok] / 12)
     rough = np.clip(rough - worn_in * .05 * (1 - metal) - np.tanh(band / 9) * .05, .2, 1)
     s.save(out + 'Outfit_C.jpg', colour[s.ok] * (1 + shade)[:, None])
-    s.save(out + 'Outfit_N.jpg', add_relief(s, picture(c.f('tex/Outfit_N.png'), s), np.clip(s.slopes(relief), -1.2, 1.2)))
+    baked = picture(c.f('tex/Outfit_N.png'), s)
+    if listed:                                                         # the scan's own lump under a button would bend its shine
+        baked[s.ok] += (np.array([.5, .5, 1], np.float32) - baked[s.ok]) * flat[:, None]
+    s.save(out + 'Outfit_N.jpg', add_relief(s, baked, np.clip(s.slopes(relief), -1.2, 1.2)))
     ao = sky(s)
     s.save(out + 'Outfit_ORM.jpg', np.stack([ao, rough, metal], 1))
 
@@ -637,6 +668,18 @@ def hair(painter, sky, out, n=4096):
     c, s = painter.c, Sheet(painter, 'Hair', n)
     col = picture(c.f('tex/Hair_C.png'), s)
     L = lightness(col)
+    if c.opt('hair', 'as drawn') == 'strands':
+        import strands
+        low, ao = painter.low, sky(s)
+        V, T = low['Hair_V'].astype(float), low['Hair_T']
+        q = lab_of(col[s.ok])
+        light, high, shine = strands.comb(s.P, s.N, V, T, normals(V, T), s.soft(L, 40)[s.ok], ao)
+        plain = np.median(q, 0)[1:] + np.clip(q[:, 1:] - np.median(q, 0)[1:], -1.5, 1.5) * .5
+        col = cv2.cvtColor(np.c_[light, plain][None].astype(np.float32), cv2.COLOR_LAB2RGB)[0].clip(0, 1)
+        s.save(out + 'Hair_C.jpg', col)
+        s.save(out + 'Hair_N.jpg', add_relief(s, picture(c.f('tex/Hair_N.png'), s), np.clip(s.slopes(high * .00022), -.9, .9)))
+        s.save(out + 'Hair_ORM.jpg', np.stack([ao, np.clip(.52 - .13 * shine, .3, 1), np.zeros(len(ao))], 1))
+        return
     strand = np.tanh((s.soft(L, 1.) - s.soft(L, 6))[s.ok] / 6)
     rough = np.clip(.66 - strand * .10, .4, 1)
     s.save(out + 'Hair_C.jpg', col[s.ok])

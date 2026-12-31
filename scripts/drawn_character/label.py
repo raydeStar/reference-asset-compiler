@@ -16,6 +16,7 @@ import numpy as np
 from common import (CLOTH, CORES, HAIR, SKIN, Character, at_neckline, averaging, backdrop_mask, big_pieces, coarse, drawn_shape, graph, islands, look, normals, on_the_neck,
                     settle, vote, vp, zbuf)
 from scipy import ndimage, sparse
+from scipy.sparse import csgraph
 from scipy.sparse.csgraph import breadth_first_order, connected_components, maximum_flow
 from scipy.spatial import cKDTree
 from sklearn.mixture import GaussianMixture
@@ -429,6 +430,63 @@ def whole_ears(c, segs, P, T, view):
     return P, foot
 
 
+def off_the_ears(c, P, T, lab):
+    """Locks of hair that hang over an ear and are grown to it in the scan: hair to their very tips, though the pictures show an ear there.
+
+    A tip is round whichever way one goes across it, an ear's rim only one way. From the tips and the hair above, the cut that
+    costs least parts hair from ear; along the crease where a lock lies on the ear it costs next to nothing."""
+    g, lab = graph(T, len(P)).tocsr(), lab.copy()
+    M, S = averaging(g), P.copy()
+    for _ in range(6):
+        S = M @ S
+    N, h = normals(S, T), g.tocoo()
+    i, j, way = h.row, h.col, S[h.col] - S[h.row]
+    size = np.linalg.norm(way, axis=1) + 1e-9
+    bend = ((N[j] - N[i]) * way).sum(1) / size ** 2                    # 1 / m: below 0 in a crease
+    mean, least = np.bincount(i, bend, len(P)) / np.maximum(np.bincount(i, minlength=len(P)), 1), np.full(len(P), 1e9)
+    np.minimum.at(least, i, bend)
+    for _ in range(2):
+        mean, least = M @ mean, M @ least
+    cost, found = (100 * np.exp(np.minimum(bend, 0) / 60) + 1).astype(np.int32), 0
+    side_of, r, hz = P[:, 0] / c.r, c.r, c.hz
+    for s in (1, -1):
+        beside = (side_of * s > .07) & (P[:, 2] > hz(1.48)) & (P[:, 2] < hz(1.53))
+        if not beside.any():
+            continue
+        y = np.median(P[beside, 1])
+        near = (side_of * s > .045) & (P[:, 2] > hz(1.46)) & (P[:, 2] < hz(1.57)) & (np.abs(P[:, 1] - y) < .05 * r)
+        ear = near & (lab == SKIN) & (side_of * s > .066) & (np.abs(P[:, 1] - y) < .035 * r)
+        if ear.sum() < 200:
+            continue
+        top, low = P[ear, 2].max(), np.percentile(P[ear, 2], 35)
+        near &= (P[:, 2] > low - .004) & (P[:, 2] < top + .012)
+        tip = np.flatnonzero(near & ((mean > 12) | (least > 150)))
+        first = np.flatnonzero(least[tip] > 150)
+        lock = np.zeros(len(P), bool)
+        if len(first):                                                 # the tip and 12 mm of the lock behind it
+            far = csgraph.dijkstra(sparse.csr_matrix((size, (i, j)), (len(P),) * 2)[tip][:, tip], indices=first, min_only=True, limit=.012)
+            lock[tip[np.isfinite(far)]] = True
+        a, b = lock | (near & (lab == HAIR) & (P[:, 2] > top - .002)), near & (lab == SKIN) & (P[:, 2] < low) & ~lock
+        k = np.flatnonzero(near)
+        n, at = len(k), np.full(len(P), -1)
+        at[k] = np.arange(n)
+        q, a, b = (at[i] >= 0) & (at[j] >= 0), at[k[a[k]]], at[k[b[k]]]
+        if not len(a) or not len(b):
+            continue
+        C = sparse.csr_matrix((np.r_[cost[q], np.full(len(a) + len(b), 10 ** 6, np.int32)], (np.r_[at[i[q]], np.full(len(a), n), b], np.r_[at[j[q]], a, np.full(len(b), n + 1)])), (n + 2, n + 2))
+        left = C - maximum_flow(C, n, n + 1).flow
+        left.data = np.maximum(left.data, 0)
+        left.eliminate_zeros()
+        mine = breadth_first_order(left, n, return_predecessors=False)
+        mine = k[mine[mine < n]]
+        mine = mine[lab[mine] == SKIN]
+        found += len(mine)
+        lab[mine] = HAIR
+    if found:
+        print(f'locks over the ears: {found} points are hair, not ear')
+    return lab
+
+
 def by_marks(c, view, P):
     """The side close-up laid on by the setting `side_face`: the heights of its pupil and of the underside of its chin, and where its
     nose ends, in pixels of a picture 1024 across. For a face whose drawn profile is not the sculpted one."""
@@ -540,6 +598,8 @@ def label_head(c, segs):
     lab, whole = whole_parts(c, P, N, g, lab)
     if c.opt('strands', 'as scanned') == 'smooth':
         lab = bare_cheeks(c, P, N, lab)
+    if not foot.any():                                  # the scan's own ears, with whatever hung over them
+        lab = off_the_ears(c, P, T, lab)
     seen = np.maximum(seen, whole)
     return head_done(c, P, T, N, lab, seen)
 

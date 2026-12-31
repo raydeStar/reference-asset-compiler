@@ -7,6 +7,8 @@ that is plain there. Marks go to the garment's own colour; its folds stay, as li
 of lightness from it. The colour is the one most of the outline has, or with `like` the one at that spot: [x, y] on the same picture, or
 ["front", x, y] on another.
 `arm`: a forearm's sleeve or cuff too, which are left alone without it. `whole`: all inside is that garment, also what was taken for another.
+`face`: only what is turned that squarely to the picture (0 to 1), to spare a lapel's front when its side is cleaned.
+`inside`, a second outline {in, points} on another picture: only what lies in both.
 `out` and `to`, metres from the middle, as in `worn`: an outline goes right through, so give a sleeve `out` to spare the coat behind.
 """
 import hashlib
@@ -61,10 +63,16 @@ def main():
                 _, px, _, cos, _ = materials.outline(painter, {**g, 'in': seen}, big.P, big.N, arm)
             near = np.flatnonzero((kind == m[0]) & (cos > .5) & (np.linalg.norm(px - spot_at, axis=1) < 4) & (~arm | bool(g.get('arm'))))
             spot = near if len(near) >= 20 else i
+        own = np.median(L[spot], 0)
+        if not g.get('like'):                                      # a place that is smudged all over is not the cloth's colour
+            all_ = np.median(L[(kind == m[0]) & (arm == bool(np.median(arm[i])))][::50], 0)
+            if np.linalg.norm(own[1:] - all_[1:]) > 3:
+                print(f"plain {n + 1}: mostly another colour than the rest of {names[m[0]]}, which it takes")
+                own = all_
         inside = np.zeros(len(big.P), np.float32)
         inside[i] = 1
         soft = np.minimum(big.soft(inside, 4), inside)[i][:, None]
-        L[i] += (cleaned(L[i], np.median(L[spot], 0), g.get('folds', 7.)) - L[i]) * np.clip(2 * soft - .6, 0, 1)
+        L[i] += (cleaned(L[i], own, g.get('folds', 7.)) - L[i]) * np.clip(2 * soft - .6, 0, 1)
         print(f"plain {n + 1}, {g['in']}: {len(i)} texels of {names[m[0]]}")
     mark = Path(c.f('redraw/result.sha256'))               # what redraw.py knows its own result by
     ours = mark.exists() and mark.read_text() == hashlib.sha256(sheet.read_bytes()).hexdigest()
