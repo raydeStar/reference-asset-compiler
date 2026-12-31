@@ -455,11 +455,20 @@ def main():
     p.add_argument('--turns', nargs='+', default=[*TRUNK, 'arm_l', 'arm_r'], choices=[*TRUNK, 'arm_l', 'arm_r'])
     p.add_argument('--undo', action='store_true')
     p.add_argument('--again', action='store_true')
+    p.add_argument('--drawn', action='store_true', help='back to the clothes as they were drawn, before plain, again and trims')
+    p.add_argument('--mended', action='store_true', help='after those: remember that these clothes are not what paint made')
     p.add_argument('--holding-gpu', action='store_true', help=argparse.SUPPRESS)
     a = p.parse_args()
     c, sha = Character(a.character), lambda q: hashlib.sha256(q.read_bytes()).hexdigest()
     folder, now = c.work / 'redraw', c.work / 'tex/Outfit_C.png'
-    kept, mark = folder / 'painted.png', folder / 'result.sha256'
+    kept, mark, drawn = folder / 'painted.png', folder / 'result.sha256', folder / 'drawn.png'
+    if a.drawn:
+        if not drawn.exists():
+            raise SystemExit('REDRAW: the drawn clothes were not kept; build from `gaps` once')
+        shutil.copy2(drawn, now)
+    if a.drawn or a.mended:
+        mark.write_text(sha(now))
+        return
     if a.again and not c.opt('again', None):
         raise SystemExit('REDRAW: the character file has no setting `again` to say where')
     folder.mkdir(exist_ok=True)
@@ -487,6 +496,7 @@ def main():
         return
     if not done:
         shutil.copy2(kept, now)
+        shutil.copy2(kept, drawn)
         mark.unlink(missing_ok=True)
         print('every picture was refused; the clothes are as paint left them')
         return
@@ -500,6 +510,8 @@ def main():
         print(f'{missed.sum()} texels of the spots no picture reached: the cloth beside them runs on')
     cv2.imwrite(str(now), bgr(full.s.full(col)))
     mark.write_text(sha(now))
+    if not a.again:
+        shutil.copy2(now, drawn)
     print(f'{len(done)} pictures used, {float(((got > .1) & (full.have < .5)).mean()):.0%} of the clothes drawn again; look at scratch/redraw.jpg')
 
 

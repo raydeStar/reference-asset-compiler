@@ -24,6 +24,10 @@ and any attached wheel.
 - Drawn characters: with `"maps": "exact"` the shaded fingertips of the side pictures are no longer painted on the coat behind them.
 - Drawn characters: bare hands take the thickness of their fingers from the drawing, a thumb's middle joint found too near its
   knuckle is put right, and the hand joins the forearm without a ring. Buttons closer together than 8 cm are all painted.
+- Drawn characters: `"hair": "strands"` lays fine strands along every sculpted lock, `buttons` makes each metal button one clean round piece,
+  and a lock of hair grown to an ear is parted from it by itself. `plain` takes the garment's own colour when a whole place is smudged,
+  `trims` draws in a given colour and in stitches, and both can keep to cloth that faces the picture or lies inside a second outline.
+- Drawn characters: the clothes `redraw` draws are kept, and what is mended on them has its own step, `mend`: minutes, not a new half hour of pictures.
 - Drawn characters: fitting no longer tears a long coat across its front at hip height, and `smooth` says so when its outline
   touches nothing.
 - Drawn characters: ears, laces, clasps and hems can be moved onto the sculpted ones by

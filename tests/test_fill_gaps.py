@@ -41,7 +41,7 @@ def test_redrawing_takes_the_place_of_the_gaps(tmp_path, monkeypatch):
     monkeypatch.setenv("RAC_COMFY_ROOT", str(tmp_path))
     f = tmp_path / "character.json"
     f.write_text(json.dumps({**SPEC, "finish": "production", "settings": {"redraw": "on"}}))
-    names = " ".join(" ".join(c) for c in build.commands("gaps", f, None))
+    names = " ".join(" ".join(c) for step in ("gaps", "mend") for c in build.commands(step, f, None))
     assert "redraw.py" in names and "fill_gaps.py" not in names and names.index("redraw.py") < names.index("--surfaces-only")
     f.write_text(json.dumps({**SPEC, "settings": {"redraw": "yes"}}))
     with pytest.raises(SystemExit, match="yes"):

@@ -2,7 +2,7 @@
 
   python build.py <character.json> [--from STEP] [--until STEP] [--before old.glb]
 
-Steps: measure, views, drafts, scan, fit, label, pieces, reduce, paint, gaps, sheet. `drafts` does something only for a
+Steps: measure, views, drafts, scan, fit, label, pieces, reduce, paint, gaps, mend, sheet. `drafts` does something only for a
 character whose file says "generator": "trellis2": ten quick tries to pick the scan from. `gaps` does something only
 for one that says "finish": "production": it paints what no picture ever saw. Places to stop and look with your own eyes: after
 `views` (is it the same person, with the same clothes, from every side?), with TRELLIS.2 after `drafts` (is the green one the best,
@@ -27,7 +27,7 @@ from rac_env import find_blender  # noqa: E402
 
 from reference_asset_compiler import trellis2  # noqa: E402
 
-STEPS = ('measure', 'views', 'drafts', 'scan', 'fit', 'label', 'pieces', 'reduce', 'paint', 'gaps', 'sheet')
+STEPS = ('measure', 'views', 'drafts', 'scan', 'fit', 'label', 'pieces', 'reduce', 'paint', 'gaps', 'mend', 'sheet')
 
 
 def need(name):
@@ -131,8 +131,16 @@ def commands(step, path, before):
         if not (again or production(path)):
             return []
         need('RAC_COMFY_ROOT')
-        return [py('redraw.py' if again else 'fill_gaps.py'), *([py('plain.py')] if setting(path, 'plain') else []), *([py('redraw.py', '--again')] if again and setting(path, 'again') else []),
-                *([py('trims.py')] if setting(path, 'trims') else []), py('paint.py', '--only', 'Outfit', '--surfaces-only'), *model_files(path, blend)]
+        if again:                                      # half an hour of pictures; what is done to them afterwards is `mend`, minutes
+            return [py('redraw.py')]
+        return [py('fill_gaps.py'), *(py(k + '.py') for k in ('plain', 'trims') if setting(path, k)), py('paint.py', '--only', 'Outfit', '--surfaces-only'), *model_files(path, blend)]
+    if step == 'mend':
+        if not redrawn(path):
+            return []
+        if setting(path, 'again'):
+            need('RAC_COMFY_ROOT')
+        return [py('redraw.py', '--drawn'), *([py('plain.py')] if setting(path, 'plain') else []), *([py('redraw.py', '--again')] if setting(path, 'again') else []),
+                *([py('trims.py')] if setting(path, 'trims') else []), py('redraw.py', '--mended'), py('paint.py', '--only', 'Outfit', '--surfaces-only'), *model_files(path, blend)]
     if step == 'sheet':
         out = py('sheet.py', str(work / 'character.glb'), str(work / 'scratch/compare.jpg'), *(['--before', before] if before else []))
         return [[out, py('faces.py')]] if json.loads(path.read_text(encoding='utf-8')).get('face') == 'talking' else [out]
@@ -188,7 +196,7 @@ def main():
     for step in STEPS[STEPS.index(a.first):STEPS.index(a.until) + 1]:
         start = time.time()
         env = dict(os.environ)
-        if step not in ('views', 'drafts', 'scan', 'measure', 'gaps'):
+        if step not in ('views', 'drafts', 'scan', 'measure', 'gaps', 'mend'):
             env['CUDA_VISIBLE_DEVICES'] = ''           # these never need the card, so they never queue for it
         log = path.parent / f'scratch/{step}.log'
         log.write_text('')

@@ -1155,6 +1155,13 @@ def test_an_outline_takes_the_cloth_behind_an_arm_but_not_the_arm(tmp_path):
     spot = {"in": "front", "points": [[40, 40], [60, 40], [60, 60], [40, 60]]}
     got = materials.outlined(painter, spot, at, ways, np.array([False, True, False, False]))
     assert got.tolist() == [0]                                        # not the arm, not the far side, not what lies outside
+    squarely = np.array([[0, -1., 0], [1, 0, 0], [0, -1, 0], [0, -1, 0]])
+    free = np.zeros(4, bool)
+    assert materials.outline(painter, {**spot, "face": .5}, at, squarely, free)[0].tolist() == [0, 2]
+    painter.body["left"] = SimpleNamespace(image=look.image, pixels=lambda P: np.tile([10., 10], (len(P), 1)), depth=look.depth)
+    cv2.imwrite(str(tmp_path / "body/map-left.png"), np.zeros((100, 100), np.uint8))
+    assert materials.outline(painter, {**spot, "inside": {**spot, "in": "front"}}, at, squarely, free)[0].tolist() == [0, 1, 2]
+    assert not len(materials.outline(painter, {**spot, "inside": {**spot, "in": "left"}}, at, squarely, free)[0])      # the other picture shows it elsewhere
 
 
 def test_a_trim_is_carried_on_in_its_own_colour_and_nowhere_else():
@@ -1182,14 +1189,93 @@ def test_a_trim_is_carried_on_in_its_own_colour_and_nowhere_else():
         trims.lay(colours, px, near, kind, {**g, "what": "boots"}, ["the tunic", "the trousers"])
 
 
+def test_a_trim_takes_a_given_colour_and_is_stitched():
+    import trims
+    x, y = np.meshgrid(np.arange(0, 100, .5), np.arange(0, 60, .5))
+    px = np.c_[x.ravel(), y.ravel()]
+    cloth = np.tile([60., 50, 50], (len(px), 1))
+    g = {"in": "left", "what": "coat", "wide": 2, "colour": [30, 90, 96], "dash": [10, 4], "rim": False, "points": [[10, 30], [90, 30]]}
+    out, _ = trims.lay(cloth, px, np.ones(len(px), bool), np.zeros(len(px), int), g, ["the coat"])
+    row = out[(px[:, 1] == 30) & (px[:, 0] > 24) & (px[:, 0] < 80)]
+    teal = np.allclose
+    on = np.array([teal(q, [96, 90, 30]) for q in row])               # stored blue first
+    assert .5 < on.mean() < .75 and (np.diff(on.astype(int)) == 1).sum() >= 3
+
+
+def test_a_button_is_one_round_piece_and_the_smear_round_it_is_gone():
+    import buttons
+    x, y = np.meshgrid(np.arange(-.05, .05, .0005), np.arange(-.05, .05, .0005))
+    P, N = np.c_[x.ravel(), y.ravel(), 0 * x.ravel()], np.tile([0., 0, 1], (x.size, 1))
+    behind = P - [0, 0, .03]                                           # a layer of cloth under it, which must stay as it is
+    P, N = np.r_[P, behind], np.r_[N, N]
+    rho = np.linalg.norm(P[:, :2], axis=1) / .0125
+    navy, copper = np.array([.16, .16, .21], np.float32), np.array([.6, .35, .15], np.float32)
+    smear = (np.abs(P[:, 1]) < .004) & (P[:, 0] > 0) & (P[:, 0] < .02)
+    colour = np.where(smear[:, None], copper, navy).astype(np.float32)
+    px, d, cos = P[:, :2] * 1000, -P[:, 2], np.full(len(P), .9)
+    got = buttons.place(P, N, np.arange(len(P)), px, d, cos, (0, 0), .0125)
+    assert np.allclose(got[0], 0, atol=.001) and np.allclose(got[1], [0, 0, 1])
+    out, on, tall, flat = buttons.press(P, N, colour, [got], .0125, (.78, .51, .18))
+    top = P[:, 2] > -.01
+    assert on[top & (rho < .9)].min() > .99 and on[rho > 1.1].max() == 0 and np.allclose(on[~top], 0)
+    assert np.allclose(out[top & (rho > 1.2) & (rho < 1.55)], navy, atol=.05)            # the smear beside it is cloth again
+    assert np.allclose(out[~top], colour[~top]) and np.allclose(out[top & (rho > 2.2)], colour[top & (rho > 2.2)])
+    assert .001 < tall.max() < .0023 and tall[rho > 1.05].max() == 0 and flat[top & (rho < 1.3)].min() > .99
+    assert buttons.place(P, N, np.arange(len(P)), px, d, cos, (500, 500), .0125) is None
+
+
+def test_a_brass_colour_comes_from_the_paint_without_its_glints():
+    import buttons
+    paint = np.r_[np.tile([.7, .45, .15], (700, 1)), np.tile([1., 1, .9], (60, 1)), np.tile([.1, .05, .02], (200, 1))].astype(np.float32)
+    assert np.allclose(buttons.drawn_brass(paint, np.ones(len(paint))), [.7, .45, .15], atol=.03)
+    assert buttons.drawn_brass(paint, np.zeros(len(paint))).tolist() == [.72, .46, .16]
+
+
+def test_combed_hair_runs_along_the_locks_in_one_colour():
+    import strands
+    u, z = np.meshgrid(np.linspace(0, 2 * np.pi, 60, endpoint=False), np.linspace(0, .1, 60))
+    V = np.c_[.006 * np.cos(u.ravel()), .006 * np.sin(u.ravel()), z.ravel()]            # a lock: a rod standing up
+    a = np.arange(3600).reshape(60, 60)
+    q = np.stack([a[:-1], np.roll(a, -1, 1)[:-1], np.roll(a, -1, 1)[1:], a[1:]], -1).reshape(-1, 4)
+    T, N = np.r_[q[:, [0, 1, 2]], q[:, [0, 2, 3]]], np.c_[np.cos(u.ravel()), np.sin(u.ravel()), 0 * u.ravel()]
+    way = strands.directions(V, T, N)
+    middle = (V[:, 2] > .02) & (V[:, 2] < .08)
+    assert np.abs(way[middle, 2]).min() > .95                         # along the rod, not round it
+    L = np.full(len(V), 12.)
+    L[::97] = 90                                                       # specks of the backdrop
+    got, height, shine = strands.comb(V, N, V, T, N, L, np.linspace(0, 1, len(V)))
+    again = strands.comb(V, N, V, T, N, L, np.linspace(0, 1, len(V)))[0]
+    assert got.max() < 40 and got.min() >= 3 and np.array_equal(got, again)
+    assert 0 <= height.min() and height.max() <= 1 and np.abs(shine).max() <= 1
+
+
+def test_a_lock_grown_to_an_ear_is_hair_and_the_ear_stays_skin():
+    import label
+    from common import HAIR, SKIN
+    s = .0006                                                          # an ear: flat; hair lies over its top, and a lock hangs down on it and ends in a tip
+    y, z = np.meshgrid(np.arange(-.03, .03, s), np.arange(-.045, .05, s))
+    on = np.clip(1 - (y / .004) ** 2, 0, 1) * np.clip((z + .004) / .004, 0, 1)
+    P = np.c_[(.085 + .005 * np.maximum(np.sqrt(on), z > .03)).ravel(), y.ravel(), (1.6 + z).ravel()]
+    n, m = z.shape
+    a = np.arange(n * m).reshape(n, m)
+    q = np.stack([a[:-1, :-1], a[:-1, 1:], a[1:, 1:], a[1:, :-1]], -1).reshape(-1, 4)
+    T = np.r_[q[:, [0, 1, 2]], q[:, [0, 2, 3]]]
+    lab = np.where(z.ravel() > .03, HAIR, SKIN)
+    c = SimpleNamespace(r=1., hz=lambda f: 1.6 + (f - 1.505) * 1.)
+    out = label.off_the_ears(c, P, T, lab)
+    ridge, ear = (on > .3).ravel() & (z.ravel() > .003), (np.abs(y.ravel()) > .009) & (z.ravel() < .022)
+    assert (out[ridge] == HAIR).mean() > .9 and (out[ear] == SKIN).mean() > .97
+
+
 def test_the_build_mends_spots_and_trims_after_the_redraw(tmp_path, monkeypatch):
     import build
     monkeypatch.setenv("RAC_COMFY_ROOT", str(tmp_path))
     monkeypatch.setattr(build, "find_blender", lambda: "blender")
     path = tmp_path / "character.json"
     path.write_text(json.dumps({"settings": {"redraw": "on", "again": [{}], "trims": [{}], "plain": [{}], "hairline": [{}]}}))
-    ran = [Path(c[3]).name + (" again" if "--again" in c else "") for c in build.commands("gaps", path, None) if len(c) > 3 and str(c[3]).endswith(".py")]
-    assert ran[:5] == ["redraw.py", "plain.py", "redraw.py again", "trims.py", "paint.py"]
+    ran = [" ".join([Path(c[3]).name, *c[5:6]]) for c in build.commands("mend", path, None) if len(c) > 3 and str(c[3]).endswith(".py")]
+    assert ran[:6] == ["redraw.py --drawn", "plain.py", "redraw.py --again", "trims.py", "redraw.py --mended", "paint.py --only"]
+    assert len(build.commands("gaps", path, None)) == 1               # the long part alone, so that mending needs no new pictures
     ran = [Path(c[3]).name for c in build.commands("paint", path, None)[1:] if len(c) > 3 and str(c[3]).endswith(".py")]
     assert ran[:4] == ["hairline.py", "plain.py", "trims.py", "paint.py"]
 
