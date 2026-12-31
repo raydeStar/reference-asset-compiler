@@ -2,11 +2,12 @@
 
   python build.py <character.json> [--from STEP] [--until STEP] [--before old.glb]
 
-Steps: measure, views, drafts, scan, fit, label, pieces, reduce, paint, gaps, mend, sheet. `drafts` does something only for a
+Steps: measure, views, drafts, scan, fit, label, pieces, reduce, paint, gaps, mend, sense, sheet. `drafts` does something only for a
 character whose file says "generator": "trellis2": ten quick tries to pick the scan from. `gaps` does something only
 for one that says "finish": "production": it paints what no picture ever saw. Places to stop and look with your own eyes: after
 `views` (is it the same person, with the same clothes, from every side?), with TRELLIS.2 after `drafts` (is the green one the best,
-with all its fingers?), and at the end (scratch/compare.jpg).
+with all its fingers?), after `reduce` (scratch/sense-lines.jpg: do the drawn lines lie on the sculpt?), and at the end
+(scratch/sense.jpg: what in the paint makes no sense; scratch/compare.jpg).
 docs/DRAWN_CHARACTER.md has the character file, the settings and what each step's picture should show.
 
 Environment: RAC_COMFY_ROOT (views), RAC_LEGACY_ROOT (scan, sharpening), RAC_DWPOSE_MODEL (dw-ll_ucoco_384_bs5.torchscript.pt),
@@ -27,7 +28,7 @@ from rac_env import find_blender  # noqa: E402
 
 from reference_asset_compiler import trellis2  # noqa: E402
 
-STEPS = ('measure', 'views', 'drafts', 'scan', 'fit', 'label', 'pieces', 'reduce', 'paint', 'gaps', 'mend', 'sheet')
+STEPS = ('measure', 'views', 'drafts', 'scan', 'fit', 'label', 'pieces', 'reduce', 'paint', 'gaps', 'mend', 'sense', 'sheet')
 
 
 def need(name):
@@ -121,7 +122,7 @@ def commands(step, path, before):
         need('RAC_HUMAN_TEMPLATE')
         return [py('pieces.py', '--prepare'), blend('fuse.py', str(work), str((json.loads(path.read_text(encoding='utf-8')).get('settings') or {}).get('voxel_mm', 1.3))), py('pieces.py'), py('face.py')]
     if step == 'reduce':
-        return [blend('reduce.py', str(work))]
+        return [blend('reduce.py', str(work)), py('sense.py', '--lines')]
     if step == 'paint':
         mend = [py(k + '.py') for k in ('plain', 'trims') if setting(path, k)]
         return [[py('paint.py', '--only', m) for m in ('Skin', 'Hair', 'Outfit')], *([py('hairline.py')] if setting(path, 'hairline') else []),
@@ -141,10 +142,14 @@ def commands(step, path, before):
             need('RAC_COMFY_ROOT')
         return [py('redraw.py', '--drawn'), *([py('plain.py')] if setting(path, 'plain') else []), *([py('redraw.py', '--again')] if setting(path, 'again') else []),
                 *([py('trims.py')] if setting(path, 'trims') else []), py('redraw.py', '--mended'), py('paint.py', '--only', 'Outfit', '--surfaces-only'), *model_files(path, blend)]
+    if step == 'views':
+        return [py('make_views.py'), py('sense_drawings.py')]
+    if step == 'sense':
+        return [py('sense.py')] if json.loads(path.read_text(encoding='utf-8')).get('materials') else []
     if step == 'sheet':
         out = py('sheet.py', str(work / 'character.glb'), str(work / 'scratch/compare.jpg'), *(['--before', before] if before else []))
         return [[out, py('faces.py')]] if json.loads(path.read_text(encoding='utf-8')).get('face') == 'talking' else [out]
-    return [py({'views': 'make_views.py'}.get(step, step + '.py'))]
+    return [py(step + '.py')]
 
 
 def not_drawn(spec):
