@@ -168,6 +168,12 @@ def on_the_neck(P, N, neck, z_chin, r):
     return np.clip(.5 + dot / .3, 0, 1)
 
 
+def trunk_ends(at, waist, wrist):
+    """How far out the trunk reaches at these heights, as shares of the figure's: the waist's width above, more below the hips.
+    By degrees, or a long coat is torn along the line where the one gives way to the other."""
+    return waist + max(0., wrist - waist) * np.clip((.48 - at) / .12, 0, 1)
+
+
 def head_rules(z, P):
     """Above 0 where the close-up head scan is the one to go by, in metres from where the body scan takes over (`z`: body/fuse-in.npz)."""
     zs, xs, _ = z['join']

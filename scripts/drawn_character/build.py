@@ -123,14 +123,15 @@ def commands(step, path, before):
     if step == 'reduce':
         return [blend('reduce.py', str(work))]
     if step == 'paint':
-        trims = [py('trims.py'), py('paint.py', '--only', 'Outfit', '--surfaces-only')] if setting(path, 'trims') else []
-        return [[py('paint.py', '--only', m) for m in ('Skin', 'Hair', 'Outfit')], *trims, *model_files(path, blend)]
+        mend = [py(k + '.py') for k in ('plain', 'trims') if setting(path, k)]
+        return [[py('paint.py', '--only', m) for m in ('Skin', 'Hair', 'Outfit')], *([py('hairline.py')] if setting(path, 'hairline') else []),
+                *mend, *([py('paint.py', '--only', 'Outfit', '--surfaces-only')] if mend else []), *model_files(path, blend)]
     if step == 'gaps':
         again = redrawn(path)
         if not (again or production(path)):
             return []
         need('RAC_COMFY_ROOT')
-        return [py('redraw.py' if again else 'fill_gaps.py'), *([py('redraw.py', '--again')] if again and setting(path, 'again') else []),
+        return [py('redraw.py' if again else 'fill_gaps.py'), *([py('plain.py')] if setting(path, 'plain') else []), *([py('redraw.py', '--again')] if again and setting(path, 'again') else []),
                 *([py('trims.py')] if setting(path, 'trims') else []), py('paint.py', '--only', 'Outfit', '--surfaces-only'), *model_files(path, blend)]
     if step == 'sheet':
         out = py('sheet.py', str(work / 'character.glb'), str(work / 'scratch/compare.jpg'), *(['--before', before] if before else []))

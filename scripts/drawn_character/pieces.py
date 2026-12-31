@@ -6,14 +6,16 @@
 into outfit, hair, face and arms along smooth lines. Neighbours share their border exactly, so nothing shows between them.
 Writes body/pieces.npz and scratch/lab-cut.jpg.
 """
+import json
 import os
 import sys
 
 import cv2
 import numpy as np
-from common import CLOTH, CORES, HAIR, SKIN, Character, at_neckline, averaging, big_pieces, compact, drawn_shape, graph, head_rules, islands, look, normals, on_the_neck, zbuf
+from common import CLOTH, CORES, HAIR, SKIN, Character, at_neckline, averaging, backdrop_mask, big_pieces, compact, drawn_shape, graph, head_rules, islands, look, normals, on_the_neck, vp, zbuf
 from joblib import Parallel, delayed
 from joblib.externals.loky import get_reusable_executor
+from PIL import Image
 from reference_asset_compiler import template_hands as th
 from scipy import sparse
 from scipy.interpolate import RBFInterpolator
@@ -215,6 +217,72 @@ def own_hands(c, B, fr):
     return wrists
 
 
+def finger_width(c, V, w, ix, s, J, most=1.4):
+    """How much thicker the drawn fingers are than the template's, over the outer two joints of all four, where they stand apart."""
+    art = backdrop_mask(np.asarray(Image.open(c.f('ref/front.png')).convert('RGB')))
+    got = []
+    for i, f in enumerate(FINGERS[1:], 1):
+        for q in (1, 2):
+            a, b = J[1 + 4 * i + q][[0, 2]], J[2 + 4 * i + q][[0, 2]]
+            on, e = w[:, ix[f'{f}_0{q + 1}_{s}']] > .5, (b - a) / np.linalg.norm(b - a)
+            side, along = np.array([-e[1], e[0]]), (V[:, [0, 2]] - a) @ e / np.linalg.norm(b - a)
+            for at in (.35, .6):
+                m = on & (np.abs(along - at) < .3)
+                if m.sum() < 6:
+                    continue
+                t = np.arange(0, .02 * c.k, .0002)
+                p = a + (b - a) * at + np.stack([side, -side])[:, None] * t[:, None]
+                px = np.stack([p[..., 0] * c.S + c.cx, c.floor - p[..., 1] * c.S], -1).round().astype(int)
+                off = ~art[px[..., 1].clip(0, art.shape[0] - 1), px[..., 0].clip(0, art.shape[1] - 1)]
+                if off.any(1).all() and not off[:, 0].any():               # open backdrop on both sides
+                    got.append(t[off.argmax(1)].sum() / np.ptp((V[m][:, [0, 2]] - a) @ side))
+    return float(np.clip(np.median(got), 1, most)) if len(got) > 3 else 1.
+
+
+def thicker(V, w, ix, s, J, by):
+    """The fingers grown about their own bones, the palm and the lengths left alone."""
+    move = np.zeros_like(V)
+    for i, f in enumerate(FINGERS):
+        for q in range(f == 'thumb', 3):                            # the thumb's first bone lies in the palm
+            a, b = J[1 + 4 * i + q], J[2 + 4 * i + q]
+            e = (b - a) / np.linalg.norm(b - a)
+            r = V - a
+            move += w[:, ix[f'{f}_0{q + 1}_{s}']][:, None] * (r - np.outer(r @ e, e)) * (by - 1)
+    return V + move
+
+
+def web(was, V, T, w, rounds=30):
+    """Where a finger meets the palm the two were moved differently: the move is evened out there, or the skin between folds."""
+    f = w.reshape(len(w), 5, 3).sum(2).max(1)                       # 1 on a finger, 0 on the palm
+    soft = np.clip(4 * f * (1 - f), 0, 1)
+    M = averaging(graph(T, len(V)))
+    for _ in range(3):                                              # and a little way round
+        soft = np.maximum(soft, .8 * (M @ soft))
+    move = V - was
+    for _ in range(rounds):
+        move += soft[:, None] * (M @ move - move)
+    return was + move
+
+
+def tucked(V, T, H, F, al):
+    """The forearm's end drawn in under the hand's skin over its last centimetre, so the two cross without a step."""
+    e = np.clip((al + .054) / .012, 0, 1)
+    e, N = e * e * (3 - 2 * e), normals(V, T)
+    q = np.flatnonzero(e > 0)
+    if not len(q):
+        return V
+    M = H[F]
+    pts = np.concatenate([M[:, 0] * a + M[:, 1] * b + M[:, 2] * (1 - a - b) for a in np.linspace(0, 1, 7) for b in np.linspace(0, 1 - a, 7)])
+    pts = pts[cKDTree(V[q]).query(pts, distance_upper_bound=.012)[0] < .012]
+    if len(pts) < 50:
+        return V
+    near = pts[cKDTree(pts).query(V[q], k=4)[1]].mean(1)
+    h = np.clip(((near - V[q]) * N[q]).sum(1) - .0008, -.006, .003)
+    V = V.copy()
+    V[q] += N[q] * (h * e[q])[:, None]
+    return V
+
+
 def hands(c, B, N, T, fr):
     if c.opt('hands', 'scan' if c.creature else 'template') == 'scan':
         return own_hands(c, B, fr)
@@ -259,7 +327,7 @@ def hands(c, B, N, T, fr):
         rot, sc = th.fit(src, tgt)
         V, Q = th.place(tv, src, tgt, rot, sc), th.place(J, src, tgt, rot, sc)
         u = np.unique(tri)
-        X, Q2, kn = V[u][:, [0, 2]], Q[:, [0, 2]], [0, 5, 9, 13, 17]
+        X, Q2, kn, placed = V[u][:, [0, 2]], Q[:, [0, 2]], [0, 5, 9, 13, 17], V[u].copy()
         print(s, 'hand scale', round(sc, 3), 'fingers off by mm', (np.linalg.norm(Q2 - a2, axis=1) * 1000).round().astype(int).tolist())
         D = RBFInterpolator(Q2[kn], a2[kn] - Q2[kn], kernel='thin_plate_spline', smoothing=1e-6)(X)
         fw, own = np.zeros(len(u)), np.zeros_like(D)
@@ -276,6 +344,12 @@ def hands(c, B, N, T, fr):
                 fw += w
         back = np.clip(1 + ((X - wa) @ ax) / .02, 0, 1)[:, None]
         V[u[:, None], [0, 2]] += (D * (1 - fw[:, None]) + own) * back
+        J3 = Q.copy()
+        J3[:, [0, 2]] = a2
+        fat = finger_width(c, V[u], tw[u], ix, s, J3)
+        print(s, 'fingers', round(fat, 2), 'times as thick as the template\'s')
+        V[u] = thicker(V[u], tw[u], ix, s, J3, fat)
+        V[u] = web(placed, V[u], np.searchsorted(u, tri), tw[u][:, [ix[f'{f}_0{q}_{s}'] for f in FINGERS for q in (1, 2, 3)]])
         # behind the wrist it becomes the scan's own forearm, then slips just under it
         al = (V[u][:, [0, 2]] - wa) @ ax
         bw = np.clip((-.004 - al) / .032, 0, 1)
@@ -294,8 +368,6 @@ def hands(c, B, N, T, fr):
         used = tri[use[tri].all(1)]
         piece(V, used, use, 'hand_' + s)
         out[f'hand_{s}_w'] = tw[np.unique(used)].astype(np.float32)
-        J3 = Q.copy()
-        J3[:, [0, 2]] = a2
         out[f'hand_{s}_J'] = J3
         wrists.append((s, sd, el, wa, ax))
     return wrists
@@ -370,9 +442,17 @@ def no_lip(P, T, H, cell=.0008, over=.0015):
     return P
 
 
+def facing(c, name):
+    """(which axis runs across a picture of the body and which away from it, with their signs; its scale; where the pictures' 0, 0 is)"""
+    S, tx, ty = (c.S, c.cx, c.floor) if name == 'front' else json.load(open(c.f('body/views.json')))[name][:3]
+    across, _, away = vp.VIEW_AXES[name]
+    (h, hs), (d, ds) = ((int(np.abs(a).argmax()), float(np.sign(a[np.abs(a).argmax()]))) for a in (across, away))
+    return (h, hs, d, ds), S, tx, ty
+
+
 def levels(c, d):
-    """`level`: where the scan has lumps and cords the drawing does not. In each region the front surface runs evenly from edge to
-    edge, and what `raised` lists (a `line`, a `ring` of x, y, radius, an `area`) stands up from it by `mm`. For fuse.py."""
+    """`level`: where the scan has lumps and cords the drawing does not. In each region, outlined on the front drawing or the picture
+    `in` names, the surface nearest to it runs evenly from edge to edge, and what `raised` lists (a `line`, a `ring` of x, y, radius, an `area`) stands up from it by `mm`. For fuse.py."""
     up = lambda X: head_rules(d, X) > 0  # noqa: E731
     V, T, n = [], [], 0
     for k, keep in (('body', False), ('head', True)):
@@ -385,12 +465,14 @@ def levels(c, d):
     for i, g in enumerate(c.opt('level', [])):
         ring = np.array(g['points'], float)
         k = 2                                                      # cells to a drawing pixel
+        (h_, hs, d_, ds), S, tx, ty = side = facing(c, g.get('in', 'front'))
+        U, D = V[:, h_] * hs, V[:, d_] * ds
         x0, y0 = ring.min(0) - 6
         w, h = (((ring.max(0) + 6) - [x0, y0]) * k).astype(int)
-        px = (np.c_[V[:, 0] * c.S + c.cx, c.floor - V[:, 2] * c.S] - [x0, y0]) * k
+        px = (np.c_[U * S + tx, ty - V[:, 2] * S] - [x0, y0]) * k
         t = T[((px > -9) & (px < [w + 9, h + 9])).all(1)[T].all(1)]
-        t = t[V[t][:, :, 1].mean(1) < np.median(V[t][:, :, 1]) + .12]
-        Z = zbuf(px - .5, V[:, 1], t, h, w)
+        t = t[D[t].mean(1) < np.median(D[t]) + .12]
+        Z = zbuf(px - .5, D, t, h, w)
         mask = np.zeros((h, w), np.uint8)
         cv2.fillPoly(mask, [np.round((ring - [x0, y0]) * k).astype(np.int32)], 1)
         inside = (mask > 0) | (Z > 1e6)
@@ -413,8 +495,8 @@ def levels(c, d):
             far = cv2.resize(cv2.distanceTransform(m, cv2.DIST_L2, 5), (w, h), interpolation=cv2.INTER_AREA) / f / k / half
             Z -= np.where(mask > 0, np.sqrt(np.clip(1 - (1 - np.clip(far, 0, 1)) ** 2, 0, 1)) * r['mm'] / 1000, 0)
         out[f'level{i}_H'], out[f'level{i}_in'] = Z.astype(np.float32), mask
-        out[f'level{i}_at'] = np.array([(x0 - c.cx) / c.S, (c.floor - y0) / c.S, 1 / (c.S * k)])
-        print('levelled', g.get('what', i), f'{mask.sum() / (c.S * k) ** 2 * 1e4:.0f} cm2')
+        out[f'level{i}_at'], out[f'level{i}_side'] = np.array([(x0 - tx) / S, (ty - y0) / S, 1 / (S * k)]), np.array(side[0])
+        print('levelled', g.get('what', i), f'{mask.sum() / (S * k) ** 2 * 1e4:.0f} cm2')
     return out
 
 
@@ -424,6 +506,8 @@ def smoothed(c, P, T):
         ring = np.array(g['points'], np.float32)
         px = np.c_[P[:, 0] * c.S + c.cx, c.floor - P[:, 2] * c.S].astype(np.float32)
         q = np.flatnonzero(((px > ring.min(0)) & (px < ring.max(0))).all(1))
+        if not len(q):
+            raise SystemExit(f"SMOOTH: nothing of the figure is inside {g['points']} on the front drawing.")
         w = np.zeros(len(P))
         w[q] = np.clip([cv2.pointPolygonTest(ring, (float(a), float(b)), True) / 6 for a, b in px[q]], 0, 1)
         N, Q = normals(P, T), ease(P, T, w, g.get('rounds', 60))
@@ -566,7 +650,9 @@ def cut_up(c):
         face &= ~arm
         al = ((P[:, [0, 2]] - wa) @ ax + .036) / .002                # up to just past the wrist, where the hand takes over
         V, t, kk = split(P, skin[arm], np.stack([np.clip(.5 - al, 0, 1), np.clip(.5 + al, 0, 1)], 1))
-        piece_of(V, t[kk == 0], 'arm_' + s)
+        t = t[kk == 0]
+        V = tucked(V, t, out[f'hand_{s}_V'].astype(float), out[f'hand_{s}_T'], np.where(np.isin(np.arange(len(V)), t), (V[:, [0, 2]] - wa) @ ax, -1.))
+        piece_of(V, t, 'arm_' + s)
     piece_of(P, skin[face], 'face')
     look(P, N, np.array([(200, 60, 50), (255, 205, 170), (60, 170, 60)])[F_label(P, T, kind)], c.f('scratch/lab-cut.jpg'),
          (-.18 * c.r, .18 * c.r, c.hz(1.30), c.hz(1.69)))

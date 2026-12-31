@@ -142,6 +142,33 @@ def stated(face, says):
     return np.stack([x, y], 1)
 
 
+def in_a_row(kn):
+    """Knuckles sit on one shallow arc, evenly and in order: a middle one that strays goes back between its neighbours."""
+    kn, t = kn.copy(), np.array([0, .36, .70, 1.])
+    way = kn[3] - kn[0]
+    line = kn[0] + np.outer(t, way)
+    for q in (1, 2):
+        off = kn[q] - line[q]
+        if np.linalg.norm(off) > .28 * np.linalg.norm(way) or abs(off @ way) > .13 * (way @ way):
+            kn[q] = line[q]
+    return kn
+
+
+def whole_thumb(h, mask):
+    """The thumb's end out to its outline, and its middle joint back where a thumb has one when it was found too near the knuckle."""
+    knuckle, joint, end = (np.array(h[i], float) for i in (2, 3, 4))
+    way = (end - knuckle) / (np.linalg.norm(end - knuckle) + 1e-9)
+    for _ in range(int(.6 * np.linalg.norm(end - knuckle))):
+        x, y = (end + way * 3).round().astype(int)
+        if not (0 <= y < mask.shape[0] and 0 <= x < mask.shape[1] and mask[y, x]):
+            break
+        end = end + way
+    if np.linalg.norm(joint - knuckle) < .6 * np.linalg.norm(end - joint):
+        joint = knuckle + (end - knuckle) * .52
+    h[3], h[4] = joint, end
+    return h
+
+
 def hand(model, im, mask, wrist, elbow, cols):
     a = wrist - elbow
     length = np.linalg.norm(a)
@@ -155,13 +182,7 @@ def hand(model, im, mask, wrist, elbow, cols):
             runs.append(np.c_[p, s][cols:cols + 21])
     runs = np.array(runs)
     h = np.median(runs[..., :2], 0)
-    kn = h[[5, 9, 13, 17]].copy()
-    # knuckles sit on one shallow arc in order; a jumbled middle one goes back between its neighbours
-    t = np.array([0, .36, .70, 1.])
-    line = kn[0] + np.outer(t, kn[3] - kn[0])
-    for q in (1, 2):
-        if np.linalg.norm(kn[q] - line[q]) > .28 * np.linalg.norm(kn[3] - kn[0]):
-            kn[q] = line[q]
+    kn = in_a_row(h[[5, 9, 13, 17]])
     ends, straight = np.zeros((0, 2)), np.linalg.norm(kn[3] - kn[0]) > .12 * length and (h[9] - wrist) @ a > .1 * length
     if straight:                                                  # otherwise the detector saw no hand at all
         ends, _, _ = tips(mask, h[0], kn)
@@ -177,7 +198,7 @@ def hand(model, im, mask, wrist, elbow, cols):
             h[5 + 4 * f] = kn[f]
             for q, r in enumerate((*THIRDS, 1.)):
                 h[6 + 4 * f + q] = kn[f] + (e - kn[f]) * r
-    return h, ok
+    return whole_thumb(h, mask), ok
 
 
 def back_hands(work, model):

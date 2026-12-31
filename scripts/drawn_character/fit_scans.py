@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
-from common import CORES, Character, backdrop_mask, big_pieces, clay, coarse, some, vp, zbuf
+from common import CORES, Character, backdrop_mask, big_pieces, clay, coarse, some, trunk_ends, vp, zbuf
 from joblib import Parallel, delayed
 from joblib.externals.loky import get_reusable_executor
 from PIL import Image
@@ -405,7 +405,7 @@ def fit_body(c, model):
     # not the feet: a side picture shows the far one higher up, and its edge would pinch the toes
     mv *= np.clip((P[:, 2] / c.spec['height_m'] - .11) / .07, 0, 1)
     # below the hips the legs reach further out than the waist does, and a creature's hands hang down beside them
-    out = np.where(P[:, 2] > .42 * c.spec['height_m'], .19 * c.k, max(.19 * c.k, .75 * min(abs(c.joint(q + '_wrist')[0]) for q in 'lr')))
+    out = trunk_ends(P[:, 2] / c.spec['height_m'], .19 * c.k, .75 * min(abs(c.joint(q + '_wrist')[0]) for q in 'lr'))
     arm = np.clip((np.abs(P[:, 0]) - out) / .05, 0, 1)
     P[:, 1] += mv * (1 - arm)
     c.save('body/fit.npz', V=P.astype(np.float32), T=T)

@@ -288,6 +288,7 @@ How a common fault looks on the model, and where it comes from:
 | A patch of skin on the shirt under an arm | No drawing sees there, and `label` had run the arm's skin on | Nothing to set for bare arms: what faces out on the body's side of the arm bone is shirt |
 | A gold trim that stops in the middle of the cloth, or skips part of a hem | It ran on behind an arm, where no picture sees it, and the redraw fills in plain cloth | `trims` |
 | A hair or a stroke painted on the clothes | It lay over them in the drawing | `again` |
+| A smudge on a white cuff, flecks on a plain sleeve, a pale patch above the cuff | Folds and light of a drawn arm that hangs otherwise than the sculpted one | `plain` |
 | Laces, belts or trims that stop short at the side | No drawing shows that side squarely | `"redraw": "on"` |
 | A dark curl painted on the shirt beside the real strand | The drawn strand counted as shirt | Leave the strand white in the map, to its very tip, and set `"maps": "exact"` |
 | A dark wedge on the jaw, a dot on the chin | The shadow drawn under the chin, or a strand's end, lies a few millimetres up on the face | `"jaw_shadow": "clean"` |
@@ -297,10 +298,19 @@ How a common fault looks on the model, and where it comes from:
 | An ear, a nostril, a clasp or a hem is painted beside the sculpted one | The scan has it elsewhere than the drawing; no registration of the whole picture moves one detail alone | `pins`, read off the grid `pins.py` draws |
 | Hem or gold trim painted on the seat of the trousers | The drawn hem hangs lower than the sculpted one | `pins` for that picture, the drawn edge onto the sculpted edge |
 | Cords and lumps beside a chain or a clasp that the drawing does not have | The scan made them up | `level`, with the drawn ring or clasp under `raised` |
+| Buttons painted across a strap, a wheel badge that is a cog, all spread and smeared from the side | The scan made up another thing than the drawing has; the paint is in place but its shape is not | `level` with the drawn buttons or badge under `raised`, on the `left` or `right` picture for a sleeve, and `pins` that bring the drawn one onto it |
+| A gold or copper edge painted a finger's breadth inside a lapel or a coat's front edge | The sculpted edge lies elsewhere than the drawn one | `pins`, a point every 2 cm along the edge and along the edges beside it |
+| A trim smeared wide over the front of a coat, below the hand | A side drawing has the hand right beside the coat's edge and the sculpt has them apart, so `pins` stretched what lies between | Pin the trim's inner edge as well as its outer one, and `skip` the strip behind the hand on that side picture. Rebuild from `label` |
+| A coat's edge is saw-toothed: the scan made lumps of drawn stitching | Stitches are drawn with shadows, so they were sculpted | `smooth` with a strip about 30 pixels wide along the edge and `rounds` 300. Rebuild from `pieces` |
+| The back of the hand has a step across the fingers, or fingers are joined | `"hands": "scan"` keeps the scan's bare hands | Leave `hands` out: bare hands come from the template, with nails, in the drawing's pose |
+| Copper or stitching repeated in blotches over the side of a coat; half a white cuff painted as forearm | The `left` and `right` drawings put the coat's front edge and the cuffs up to 12 cm from the sculpted ones, and a coat's side takes its paint from them | `pins` for `left` and `right`: the front edge from lapel to hem, the cuff's corners, the wrist and the hand, in one group with `reach` 170 and `smooth` 10 |
+| Orange or blue patches on a shoulder, along the waist or down a skirt | Light the artist drew along the figure's edge, painted on as if it were cloth | `plain` there, on the picture that shows it |
+| A badge on a sleeve with a second one smeared over half of it | The front picture sees it at a slant and drew it another size | `skip` for it on the `front` picture |
 | Plates with hard edges on the cheeks, seen from the side | The front close-up's last centimetre of cheek is sideburn or a rim of light, and the side close-up was matched to it | `"skin_match": "even"`; call the sideburn hair in `ref/map-head-front.png` |
 | Trousers with ragged edges on the tunic behind the arm, cloth on the thigh behind a flap | No picture sees there, and the build guessed | `worn` |
 | The cloth inside a ring shines like a mirror | The ring was outlined as a solid disc | The ring under `raised` in `level` |
 | Brown or pale streaks on dark hair from every side | Light drawn on the hair, baked in | `"hair_shine": "plain"` |
+| Sideburns or a nape with one hard outline, like a cap; a flat dark patch on the cheek | Smooth cheek that counts as hair: the scan has no strands there | `hairline` |
 
 `label` learns the colours of skin, hair and cloth from each drawing. Skin and cloth of nearly the same colour are the
 hard case; the cuff is still found, because it is fitted as one slanted ring round the forearm.
@@ -317,12 +327,14 @@ Optional settings go under `"settings"` in the character file:
 | `bare_legs` | `false` | `true` for shorts or a skirt: skin-coloured parts below the hip are skin, not brown boots |
 | `ears` | `template` | `scan` keeps the scan's ears; with `face_points` that is the default |
 | `side_face` | none | Three numbers from `ref/head-left.png`, in pixels of a picture 1024 across: the height of the pupil, the height of the underside of the chin, and where the nose ends. The side close-up is then laid on by them instead of by its profile. The log of `label` says `LOOK: the side close-up does not fit` when it is needed |
-| `collar` | `close-up` | `body` when a stiff collar stands up round the neck: the close-up scan then gives head, hair and neck only, the body scan keeps its whole collar and shirt, and the drawn neckline is followed all the way up |
+| `collar` | `close-up` | `body` when a stiff collar stands up round the neck: the close-up scan then gives head, hair and neck only, the body scan keeps its whole collar and shirt, the side and back close-ups paint no clothes, and the drawn neckline is followed all the way up |
 | `hands` | `template` | `scan` keeps the scan's hands, for gloves and claws; with `face_points` that is the default |
 | `outfit_texture` | 8192 | Size of the outfit's pictures; 4096 for a small card |
 | `gaps` | the leather, suede, canvas and denim ones | Garments the `gaps` step paints |
 | `again` | none | With `redraw`: spots to draw once more on the finished clothes, all else held: `{"in": "front", "points": [...], "say": "The collar is plain cloth."}`, the points off `pins.py`. Good for taking a stray stroke away, not for adding a trim. Alone: `redraw.py <character.json> --again`, 2 min |
 | `trims` | none | Carries a trim on where no picture shows it: `{"in": "left", "what": "tunic", "wide": 3.7, "like": [474, 469], "points": [...]}`. Begin on the painted trim; along a hem the points go on its very edge; `"seam": [[x, y], [x, y]]` ends it cleanly on a seam. Rebuild from `gaps`, or `paint` without `redraw` |
+| `plain` | none | Cloth that is meant to be plain: `{"in": "front", "what": "shirt", "arm": true, "points": [...]}`. Marks inside the outline go to the garment's own colour and its folds stay. `"arm": true` takes in the forearm and its cuff, `"out": 0.2` on a side picture spares the coat behind a sleeve, `"like": [x, y]` for a spot to take the colour from, `["front", x, y]` on another picture, `folds` (7) how strong the folds may be, `"whole": true` when a mark stays because it was taken for another garment. Runs before `again` and `trims`. Rebuild from `gaps`, or `paint` without `redraw` |
+| `skip` | none | Places where one picture has no say and the others paint: `{"in": "front", "what": "badge", "points": [...]}`, the points on the sculpt as `pins.py` shows it. For a badge on a sleeve or a lapel's edge that a picture sees only at a slant. Rebuild from `paint` |
 | `redraw` | `off` | `on` draws the clothes again over pictures of the finished sculpt; takes the place of what `gaps` does |
 | `teeth` | `human` | `pointed` draws every tooth of a talking face to a tip |
 | `palms` | `as drawn` | `flat` keeps the template's palm square to the viewer |
@@ -332,11 +344,12 @@ Optional settings go under `"settings"` in the character file:
 | `strands` | `as scanned` | `smooth` when loose strands of hair come out like strings of beads: they are smoothed and keep their thickness |
 | `jaw_shadow` | `as drawn` | `clean` when the shadow drawn under the chin shows as a dark wedge on the jaw. Not for a beard |
 | `pins` | none | Moves a drawn detail onto the sculpted one: `{"head-left": [{"what": "ear", "reach": 110, "points": [[x, y, X, Y], ...]}]}`. Run `pins.py` for the numbers. `reach`: how far outside the points the move fades out. `smooth` (100): lower holds the points harder. Two details that pull against each other go in two groups, one after the other. Rebuild from `label` |
-| `level` | none | Regions of the front drawing (`points`, its pixels) where the front surface is laid even from edge to edge; `raised` lists what stands up from it again: a `ring` (x, y, radius), a `line` or an `area`, with `half` its half width in pixels and `mm` its height. Rebuild from `pieces` |
+| `level` | none | Regions of the front drawing, or of the picture `in` names (`left`, `right`, `back`), where the surface nearest to it is laid even from edge to edge (`points`, its pixels); `raised` lists what stands up from it again: a `ring` (x, y, radius), a `line` or an `area`, with `half` its half width in pixels and `mm` its height. Rebuild from `pieces` |
 | `skin_match` | `close` | `"even"` moves the side close-up's skin to the front's as a whole. `close` matches it spot by spot, and a sideburn or a pale rim at the edge of the drawn face then leaves plates on the cheek. Rebuild from `paint` |
 | `worn` | none | Says what is worn where no picture sees: `{"in": "left", "what": "tunic", "points": [...]}`, `what` a word out of one material's name, the points off `pins.py`. `"away": true` means the back of the sheet that picture sees (the inside of a flap; a number such as 0.3 takes its rim in), `"behind": true` the leg close behind it, `out` only what stands out so many metres from the middle, `to` only what stands out no further than that (the inside of a collar, inside the coat collar round it). `"arm": true` reaches the coat close behind a cuff, which otherwise counts as the arm's. Later entries win. Rebuild from `paint` |
 | `smooth` | none | Regions of the front drawing where wrinkles are eased away, front and back alike (`rounds`, 60) |
 | `hair_shine` | `as drawn` | `plain` takes light drawn in another colour than the hair's own back to it |
+| `hairline` | none | Ends a hairline in strands: `{"in": "left", "skin": [...], "hair": [...], "comb": [0.1, 1], "long": 20}`. What `skin` outlines goes back to the skin round it, and strands about `long` pixels long, rooted in `hair`, are combed along `comb`. Read the points off `hairline.py <character.json> --look left right --around 540 470 130`. Rebuild from `paint`, or run `hairline.py` and `export_glb.py` alone, 1 min |
 
 ## Known limits
 
