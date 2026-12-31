@@ -11,12 +11,14 @@ import sys
 
 import cv2
 import numpy as np
-from common import CLOTH, CORES, HAIR, SKIN, Character, at_neckline, averaging, big_pieces, compact, graph, head_rules, islands, look, normals, zbuf
+from common import CLOTH, CORES, HAIR, SKIN, Character, at_neckline, averaging, big_pieces, compact, drawn_shape, graph, head_rules, islands, look, normals, zbuf
 from joblib import Parallel, delayed
 from joblib.externals.loky import get_reusable_executor
 from reference_asset_compiler import template_hands as th
 from scipy import sparse
 from scipy.interpolate import RBFInterpolator
+from scipy.sparse.csgraph import connected_components
+from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 
 FINGERS = ('thumb', 'index', 'middle', 'ring', 'pinky')
@@ -82,17 +84,21 @@ def split(P, T, F):
     return P, T, kind
 
 
-def borders(P, T, lab, sure, classes, rounds=150, plain=12):
-    """Labels -> smooth class strengths whose borders settle into the creases, where cloth really meets skin.
-
-    Where no picture saw the surface (`sure` near 0: the inside of a collar) it follows what it is joined to without a crease."""
-    N = normals(P, T)
-    g = graph(T, len(P)).tocoo()
+def folds(P, T):
+    """Averaging over the surface that hardly passes a crease."""
+    N, g = normals(P, T), graph(T, len(P)).tocoo()
     i, j = g.row, g.col
     d = P[j] - P[i]
     fold = np.einsum('ij,ij->i', N[i] - N[j], d) / (np.einsum('ij,ij->i', d, d) + 1e-12)    # above 0 in a crease, per metre
     W = sparse.csr_matrix((np.exp(-np.clip(fold, 0, 600) / 60), (i, j)), g.shape)
-    M = sparse.diags(1 / np.maximum(np.asarray(W.sum(1)).ravel(), 1e-9)) @ W
+    return sparse.diags(1 / np.maximum(np.asarray(W.sum(1)).ravel(), 1e-9)) @ W
+
+
+def borders(P, T, lab, sure, classes, rounds=150, plain=12):
+    """Labels -> smooth class strengths whose borders settle into the creases, where cloth really meets skin.
+
+    Where no picture saw the surface (`sure` near 0: the inside of a collar) it follows what it is joined to without a crease."""
+    g, M = graph(T, len(P)), folds(P, T)
     X0 = np.eye(classes, dtype=np.float32)[lab]
     M = M.astype(np.float32)
     keep = (.002 + .06 * sure[:, None]).astype(np.float32)
@@ -106,7 +112,7 @@ def borders(P, T, lab, sure, classes, rounds=150, plain=12):
     return X
 
 
-def drape(c, P, T, fr):
+def drape(c, P, T, fr, bare=()):
     """Trousers read skin tight at the seat in a scan: let the cloth hang. And taper the forearms, which come out round."""
     if c.creature:                                                 # neither is so of a cartoon body, drawn round
         return P
@@ -118,6 +124,8 @@ def drape(c, P, T, fr):
     for _ in range(c.opt('seat_rounds', 500)):
         P = P + w * (M @ P - P)
     for s, sd in (('l', 1), ('r', -1)):
+        if s in bare:                                              # no sleeve to be tapered
+            continue
         wr, el = c.metres(c.points['hands'][s][0]), c.joint(f'{s}_elbow')
         ln = np.linalg.norm(wr - el)
         a = (wr - el) / ln
@@ -138,16 +146,23 @@ def drape(c, P, T, fr):
     return P
 
 
-def onto_body(c, P, T, B, BT):
-    """Where the close-up head meets the body scan it leans onto the body's own shirt. Returns the join too."""
+def onto_body(c, P, T, B, BT, bare=(), hair=None):
+    """Where the close-up head meets the body scan it leans onto the body's own shirt. Returns the join too, and the height
+    above which all of the close-up counts."""
     N, NB = normals(P, T), normals(B, BT)
     zs = P[:, 2].min() + .013
     if c.creature:                                   # a big head's close-up shows his elbows too: it rules from the shoulders up
         zs = max(zs, c.joint('l_shoulder')[1])
     xs = np.percentile(np.abs(P[(P[:, 2] < zs + .01) & (P[:, 2] > zs - .02), 0]), 99.5) - .022
+    over = c.chin_z
+    if len(bare):                                    # clear of an armhole, where two scans never quite agree, but with all of a wide head of hair
+        far = np.abs(c.joint('l_shoulder')[0])
+        q = (np.abs(np.abs(B[:, 0]) - far) < .01) & (B[:, 2] < c.joint('l_shoulder')[1] + .08)
+        xs, over = min(xs, .8 * far), min(over, B[q, 2].max() + .012)
 
     def inside(X):                                   # above 0 the head's scan rules, below it the body's
-        return np.minimum(X[:, 2] - zs, xs - np.abs(X[:, 0]))
+        low = np.minimum(X[:, 2] - zs, xs - np.abs(X[:, 0]))
+        return np.maximum(low, X[:, 2] - over) if len(bare) else low
     in_ = inside(P)
     near = np.flatnonzero(in_ < .10)
     pick = near[np.abs(in_[near]) < .012]
@@ -163,9 +178,11 @@ def onto_body(c, P, T, B, BT):
     _, jj = cKDTree(P[near]).query(P[near], k=24, workers=CORES)
     mv = mv[jj].mean(1)[jj].mean(1)
     w = np.clip(1 - (in_[near] - .008) / .09, 0, 1)
+    if len(bare) and hair is not None:               # strands and braids hang in front of the shirt; they are no part of it
+        w = w * ~hair[near]
     P = P.copy()
     P[near] += mv * (w * w * (3 - 2 * w))[:, None]
-    return P, (zs, xs, .012)
+    return P, (zs, xs, .012), over
 
 
 def own_hands(c, B, fr):
@@ -336,6 +353,71 @@ def no_lip(P, T, H, cell=.0008, over=.0015):
     return P
 
 
+def levels(c, d):
+    """`level`: where the scan has lumps and cords the drawing does not. In each region the front surface runs evenly from edge to
+    edge, and what `raised` lists (a `line`, a `ring` of x, y, radius, an `area`) stands up from it by `mm`. For fuse.py."""
+    up = lambda X: head_rules(d, X) > 0  # noqa: E731
+    V, T, n = [], [], 0
+    for k, keep in (('body', False), ('head', True)):
+        P, t = d[k + '_V'].astype(float), d[k + '_T']
+        V.append(P)
+        T.append(t[(up(P) == keep)[t].all(1)] + n)
+        n += len(P)
+    V, T = np.concatenate(V), np.concatenate(T)
+    out = {}
+    for i, g in enumerate(c.opt('level', [])):
+        ring = np.array(g['points'], float)
+        k = 2                                                      # cells to a drawing pixel
+        x0, y0 = ring.min(0) - 6
+        w, h = (((ring.max(0) + 6) - [x0, y0]) * k).astype(int)
+        px = (np.c_[V[:, 0] * c.S + c.cx, c.floor - V[:, 2] * c.S] - [x0, y0]) * k
+        t = T[((px > -9) & (px < [w + 9, h + 9])).all(1)[T].all(1)]
+        t = t[V[t][:, :, 1].mean(1) < np.median(V[t][:, :, 1]) + .12]
+        Z = zbuf(px - .5, V[:, 1], t, h, w)
+        mask = np.zeros((h, w), np.uint8)
+        cv2.fillPoly(mask, [np.round((ring - [x0, y0]) * k).astype(np.int32)], 1)
+        inside = (mask > 0) | (Z > 1e6)
+        at = -np.ones((h, w), int)
+        at[inside] = np.arange(inside.sum())
+        A, b = sparse.lil_matrix((inside.sum(),) * 2), np.zeros(inside.sum())
+        for y, x in zip(*np.nonzero(inside)):
+            j = at[y, x]
+            for v, u in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
+                if 0 <= v < h and 0 <= u < w:
+                    A[j, j] += 1
+                    if inside[v, u]:
+                        A[j, at[v, u]] -= 1
+                    else:
+                        b[j] += Z[v, u]
+        Z[inside] = spsolve(A.tocsr(), b)
+        for r in g.get('raised', []):                               # round in section: `half` pixels to either side of its line, or in from its edge
+            f, half = 8, r.get('half', 1.5)
+            m = drawn_shape(r, (h * f, w * f), lambda q: (q - [x0, y0]) * k * f, k * f)
+            far = cv2.resize(cv2.distanceTransform(m, cv2.DIST_L2, 5), (w, h), interpolation=cv2.INTER_AREA) / f / k / half
+            Z -= np.where(mask > 0, np.sqrt(np.clip(1 - (1 - np.clip(far, 0, 1)) ** 2, 0, 1)) * r['mm'] / 1000, 0)
+        out[f'level{i}_H'], out[f'level{i}_in'] = Z.astype(np.float32), mask
+        out[f'level{i}_at'] = np.array([(x0 - c.cx) / c.S, (c.floor - y0) / c.S, 1 / (c.S * k)])
+        print('levelled', g.get('what', i), f'{mask.sum() / (c.S * k) ** 2 * 1e4:.0f} cm2')
+    return out
+
+
+def smoothed(c, P, T):
+    """`smooth`: wrinkles the drawing does not have eased away inside a region of the front drawing, front and back alike."""
+    for g in c.opt('smooth', []):
+        ring = np.array(g['points'], np.float32)
+        px = np.c_[P[:, 0] * c.S + c.cx, c.floor - P[:, 2] * c.S].astype(np.float32)
+        q = np.flatnonzero(((px > ring.min(0)) & (px < ring.max(0))).all(1))
+        w = np.zeros(len(P))
+        w[q] = np.clip([cv2.pointPolygonTest(ring, (float(a), float(b)), True) / 6 for a, b in px[q]], 0, 1)
+        N, Q = normals(P, T), ease(P, T, w, g.get('rounds', 60))
+        near = cKDTree(P[q])                                        # evened out, not thinner: what a whole patch lost comes back
+        lost = np.einsum('ij,ij->i', P[q] - Q[q], N[q])
+        ball = np.array([lost[j].mean() for j in near.query(P[q], k=min(400, len(q)), workers=CORES)[1]])
+        Q[q] += N[q] * (ball * w[q])[:, None]
+        P = Q
+    return P
+
+
 def prepare(c):
     h, b = np.load(c.f('head/labelled.npz')), np.load(c.f('body/labelled.npz'))
     shift = np.array([0, float(np.load(c.f('head/shift.npy'))), 0])
@@ -344,16 +426,16 @@ def prepare(c):
     nose = P[(np.abs(P[:, 0]) < .01 * r) & (P[:, 2] > hz(1.45)) & (P[:, 2] < hz(1.52)), 1].min()
     if not c.creature:                                             # a lock may hang over a cartoon's brow
         lab = np.where((lab == HAIR) & (np.abs(P[:, 0]) < .045 * r) & (P[:, 2] < hz(1.545)) & (P[:, 1] < nose + .1145 * r), SKIN, lab)
-    B, T, lb, fr = drape(c, b['P'].astype(float), b['T'], b['fr']), b['T'], b['l'], b['fr']
+    B, T, lb, fr = drape(c, b['P'].astype(float), b['T'], b['fr'], b['bare']), b['T'], b['l'], b['fr']
     B = no_lip(B, T, np.ptp(B[:, 2]))
-    np.savez(c.f('body/clean.npz'), P=B.astype(np.float32), T=T, l=lb, fr=fr)
-    P, join = onto_body(c, P, HT, B, T)
-    d = {'body_V': B.astype(np.float32), 'body_T': T, 'head_V': P.astype(np.float32), 'head_T': HT, 'head_l': lab, 'head_s': h['sure'], 'join': np.array(join), 'chin': np.array(c.chin_z)}
+    np.savez(c.f('body/clean.npz'), P=B.astype(np.float32), T=T, l=lb, fr=fr, sure=b['sure'], bare=b['bare'])
+    P, join, over = onto_body(c, P, HT, B, T, b['bare'], lab == HAIR)
+    d = {'body_V': B.astype(np.float32), 'body_T': T, 'head_V': P.astype(np.float32), 'head_T': HT, 'head_l': lab, 'head_s': h['sure'], 'join': np.array(join), 'chin': np.array(over)}
     if (c.work / 'head/ears.npz').exists():
         e = np.load(c.f('head/ears.npz'))
         for s in 'lr':
             d[f'ear_{s}_V'], d[f'ear_{s}_T'], d[f'ear_{s}_e'] = (e[s + '_V'] + shift).astype(np.float32), e[s + '_T'], e[s + '_e']
-    np.savez(c.f('body/fuse-in.npz'), **d)
+    np.savez(c.f('body/fuse-in.npz'), **d, **levels(c, d))
 
 
 def ease(P, T, w, rounds):
@@ -376,10 +458,39 @@ def calm(c, P, T, skin, z):
             d, _ = cKDTree(z[f'ear_{s}_V'][e]).query(P, workers=CORES, distance_upper_bound=.02)
             w *= np.clip((d - .0015) / .004, 0, 1)
     # and across the back, where the two scans disagree most, ease the join
-    zs, xs, _ = z['join']
     behind = np.clip((P[:, 1] - np.median(P[P[:, 2] > c.hz(1.5), 1])) / .03, 0, 1)
-    w = np.maximum(w, behind * np.clip(1.4 - np.abs(np.minimum(P[:, 2] - zs, xs - np.abs(P[:, 0]))) / .02, 0, 1) * np.clip(1 - skin * 4, 0, 1))
+    w = np.maximum(w, behind * np.clip(1.4 - np.abs(head_rules(z, P)) / .02, 0, 1) * np.clip(1 - skin * 4, 0, 1))
     return ease(P, T, w, 120)
+
+
+def strands(P, T, hair, rounds=250, thick=.007):
+    """Loose strands of hair a few millimetres thick come out of a scan as strings of beads. Smooth them, as thick as they were."""
+    N, tree, thin = normals(P, T), cKDTree(P), np.zeros(len(P))
+    q = np.flatnonzero(hair > .5)
+    for d in np.arange(.002, thick + 1e-6, .001):                  # thin: the far side, facing away, is near
+        e, j = tree.query(P[q] - N[q] * d, workers=CORES)
+        thin[q[(np.einsum('ij,ij->i', N[j], N[q]) < -.3) & (e < .0015)]] = 1
+    g = graph(T, len(P))
+    M = sparse.diags(1 / np.maximum(np.asarray(g.sum(1)).ravel(), 1)) @ g
+    for _ in range(6):
+        thin = .5 * thin + .5 * (M @ thin)
+    w = np.clip((thin - .3) / .4, 0, 1) * np.clip(hair * 2 - 1, 0, 1)
+    at = np.flatnonzero(M @ w + w > 0)                             # only these and their neighbours need the work
+    m, v, Q = M[at], w[at, None], P.copy()
+    for _ in range(rounds):
+        for k in (.5, -.507):
+            Q[at] = Q[at] + k * v * (m @ Q - Q[at])
+    n = normals(Q, T)
+    lost = np.einsum('ij,ij->i', P - Q, n) * w
+    for _ in range(40):
+        lost[at] = m @ lost
+    return Q + n * (np.clip(lost, 0, None) * w)[:, None]
+
+
+def loose(T, n):
+    """Which connected patch each triangle is of."""
+    e = np.concatenate([T[:, [0, 1]], T[:, [1, 2]]])
+    return connected_components(sparse.coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), (n, n)), directed=False)[1][T[:, 0]]
 
 
 def cut_up(c):
@@ -389,8 +500,8 @@ def cut_up(c):
     B, H = b['P'].astype(float), z['head_V'].astype(float)
     # every point of the one surface asks the scan it came from
     kb, kh = ~up(B) & (b['l'] != 2), up(H)
-    S, L = [B[kb], H[kh]], [np.where(b['l'][kb] == 1, SKIN, CLOTH), z['head_l'][kh]]
-    A = [np.clip((np.abs(b['fr'][kb]) - .012) / .015, 0, 1), z['head_s'][kh]]                     # a cuff's line is only known to a centimetre
+    S, L = [B[kb], H[kh]], [np.array([CLOTH, SKIN, CLOTH, HAIR])[b['l'][kb]], z['head_l'][kh]]
+    A = [b['sure'][kb], z['head_s'][kh]]
     for s in 'lr':
         if f'ear_{s}_V' in z:
             e = z[f'ear_{s}_e'] > .3
@@ -407,21 +518,28 @@ def cut_up(c):
         at, dep = np.c_[(P[:, 0] + .2) * 1000, (P[:, 2].max() - P[:, 2]) * 1000], P[:, 1] - P[:, 1].min()
         Z = zbuf(at - .5, dep, T, int(at[:, 1].max()) + 2, 400)
         x, y = np.clip(at[:, 0].astype(int), 0, 399), at[:, 1].astype(int)
-        w = trust * np.clip(2 - (dep - Z[y, x]) / .010, 0, 1)                 # what the viewer sees, ledges and their undersides too
+        w = (lab != 2) * trust * np.clip(2 - (dep - Z[y, x]) / .010, 0, 1)                 # what the viewer sees, ledges and their undersides too
         s = np.clip(.5 + far / .012, 0, 1)
         F = F * (1 - w[:, None]) + w[:, None] * np.stack([1 - s, s, 0 * s], 1)
         P = ease(P, T, w * np.clip(far / .002, 0, 1), 500)                    # the scan's own, higher, collar edge is not on his chest
     P = calm(c, P, T, F[:, 1], z)
+    if c.opt('strands', 'as scanned') == 'smooth':
+        P = strands(P, T, F[:, 2])
+    P = smoothed(c, P, T)
     P, T, kind = split(P, T, F)
     N = normals(P, T)
     for k, name in ((0, 'outfit'), (2, 'hair')):
         piece_of(P, T[kind == k], name)
     skin = T[kind == 1]
     mid = P[skin].mean(1)
-    face = np.ones(len(skin), bool)
+    face, part = np.ones(len(skin), bool), loose(skin, len(P))
     for s, sd, el, wa, ax in hands(c, B, normals(B, b['T']), b['T'], b['fr']):
         if ax is None:                                              # his own hands: arm and hand stay one piece
             arm = (mid[:, 0] * sd > .5 * abs(el[0])) & (mid[:, 2] < c.joint(f'{s}_shoulder')[1])
+            if s in b['bare']:                                      # up to the armhole, where the shirt parts it from the neck
+                own = np.unique(part[arm])
+                own = [i for i in own if arm[part == i].mean() > .3 and (mid[part == i, 0] * sd).min() > 0]
+                arm |= np.isin(part, own)
             face &= ~arm
             piece_of(P, skin[arm], 'arm_' + s)
             continue

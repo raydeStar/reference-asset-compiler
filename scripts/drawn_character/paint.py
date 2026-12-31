@@ -6,6 +6,7 @@ The drawing leads. A redrawn side or back picture is first brought to the drawin
 in the filled areas is borrowed from the nearest painted cloth. No light is added.
 """
 import argparse
+import copy
 import json
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -75,6 +76,32 @@ def shared(tree, Q, k, reach=np.inf):
     return tuple(np.concatenate(a) for a in zip(*got))
 
 
+def contradicted(P, looks, reach, skin=False):
+    """The front drawing leads. Where it sees a spot at all, however much from the side, the other pictures may not add to it: neither
+    another colour nor a dark line. They say nothing within `reach` of one, or a clasp or a seam that a side picture has elsewhere is
+    there twice.
+
+    On skin it is a brow's end or a lash on a bare temple. The rim of a drawn face is dark too, so the drawing's own dark is no reason."""
+    (first, w0), out = looks[0], list(looks)
+    seen = w0 > .003
+    for i in range(1, len(looks)):
+        col, w = looks[i]
+        q = np.flatnonzero(seen & (w > 0))
+        if not len(q):
+            continue
+        off = lab(first[q][None])[0] - lab(col[q][None])[0]
+        odd = off[:, 0] - np.median(off[:, 0]) > 14
+        odd = q[odd if skin else odd | (np.linalg.norm(off[:, 1:], axis=1) > 15)]
+        if len(odd):
+            if skin:                                                      # a mark goes as a whole, past the edge of what the drawing sees
+                q = np.flatnonzero(w > 0)
+            near = cKDTree(P[odd]).query(P[q], workers=CORES, distance_upper_bound=reach)[0] < reach
+            w = w.copy()
+            w[q[near]] = 0
+            out[i] = col, w
+    return out
+
+
 def no_glint(P, col, keep, near=250):
     """A crease between curls that no picture sees is filled from the hair beside it, but never lighter than the hair all round."""
     some, seen = np.flatnonzero(keep < 1), np.flatnonzero(keep >= 1)
@@ -137,6 +164,19 @@ def stray(im, seg, hair, before=None):
             m = hull if hull.sum() < 6 * area else m
         out[box] |= m
     return cv2.dilate(out, np.ones((3, 3)), iterations=int(3 * s)) > 0
+
+
+def plain_shine(im, hair, warm=5.):
+    """Light drawn onto hair in another colour than the hair's own (brown glints on black braids) taken back to it.
+
+    Baked in, it stays on the braid whichever way she turns, and reads as streaks. The hair's own lights and darks stay."""
+    L = cv2.cvtColor(im.astype(np.float32), cv2.COLOR_RGB2LAB)
+    own = np.median(L[hair], 0)
+    off = np.linalg.norm(L[..., 1:] - own[1:], axis=2)
+    t = np.clip((off - warm) / warm, 0, 1) * hair
+    t = np.maximum(cv2.GaussianBlur(cv2.dilate(t.astype(np.float32), np.ones((5, 5))), (0, 0), 2), t)[..., None] * hair[..., None]
+    flat = np.concatenate([own[0] + .2 * (L[..., :1] - own[0]), np.broadcast_to(own[1:], L[..., 1:].shape)], 2)
+    return cv2.cvtColor((L * (1 - t) + flat * t).astype(np.float32), cv2.COLOR_LAB2RGB).clip(0, 1)
 
 
 def no_backdrop(image, mask, near=.10, deep=.012):
@@ -214,6 +254,7 @@ class Painter:
         c = self.c
         front = (rgb(c.f('ref/front.png')) * 255).round().astype(np.uint8)
         h, w = front.shape[:2]
+        front = c.pinned('front', front, w)
         models = arm_models(c, front)
 
         def classes(img8, big, side=False, name='front'):
@@ -241,8 +282,10 @@ class Painter:
             out = np.where(k == 2, 0, np.where(cv2.erode(k, np.ones((3, 3))) > 0, SKIN, np.where(wide > 0, 0, CLOTH))).astype(np.uint8)
             if code is not None:
                 out[shade] = 0
+                if c.opt('maps', 'redrawn') == 'exact':        # a strand of hair drawn across a shirt is no part of it
+                    out[(worn == 0) & (out == CLOTH)] = 0
             return out
-        f4 = rgb(c.f('scratch/front4.png'))
+        f4 = c.pinned('front', rgb(c.f('scratch/front4.png')), w)
         k = f4.shape[0] / h
         fv = c.front_view(f4, k)
         cls = classes(front, f4.shape[:2])
@@ -264,6 +307,9 @@ class Painter:
             v.mask = cv2.resize(backdrop_mask(im8).astype(np.uint8), (w * 2, h * 2), interpolation=cv2.INTER_NEAREST)
             if n in ('left', 'right'):                     # the drawn arm hangs over the hip: it is not the hip's cloth
                 arm = (cl == SKIN).astype(np.uint8)
+                own = materials.arm_wear(c, list(c.spec.get('materials') or {})) if c.opt('maps', 'redrawn') == 'exact' else np.zeros(1, bool)
+                if own.any() and (c.work / f'body/map-{n}.png').exists():      # nor is what is worn on it
+                    arm |= larger(np.isin(cv2.imread(c.f(f'body/map-{n}.png'), 0), 1 + np.flatnonzero(own)), arm.shape).astype(np.uint8)
                 arm[:int((c.floor - c.hz(1.25) * c.S) * 2)] = 0
                 arm = cv2.morphologyEx(arm, cv2.MORPH_OPEN, np.ones((9, 9)))
                 arm = ndimage.binary_fill_holes(cv2.dilate(arm, np.ones((61, 61))))
@@ -369,7 +415,7 @@ class Painter:
             # the backdrop seen between the curls is not a highlight
             gap = (np.linalg.norm(im - np.median(im[:40].reshape(-1, 3), 0), axis=2) < .16) & (seg == HAIR)
             seg[(cv2.dilate(gap.astype(np.uint8), np.ones((9, 9))) > 0) & (seg == HAIR)] = 0
-            if c.creature:                                 # nor is the green skin round a lock part of the lock
+            if c.creature or c.opt('maps', 'redrawn') == 'exact':      # nor is the green skin round a lock part of the lock
                 L = lab(im)[..., 1:]
                 a, b = (np.median(L[seg == k], 0) for k in (SKIN, HAIR))
                 green = (np.linalg.norm(L - a, axis=2) < .8 * np.linalg.norm(L - b, axis=2)) & (seg == HAIR)
@@ -382,16 +428,21 @@ class Painter:
                     q = vp.View(n, im, reg[n][0] * 2, np.eye(2), np.array([at * 2, reg[n][2] * 2])).pixels(ear)[:, 0] if ear is not None else np.array([im.shape[1] * .5])
                     before = np.percentile(q, 1)
                 seg[stray(im, seg, HAIR, before) & (seg == SKIN)] = 0
+            if c.opt('maps', 'redrawn') == 'exact':        # nor is a lock's edge and its shadow part of the skin or shirt under it
+                low = np.arange(2048)[:, None] > (0 if n != 'front' else 2 * (c.face[36:48, 1].max() - c.head_box[1]) * 1024 / c.head_box[2])
+                seg[(cv2.dilate((seg == HAIR).astype(np.uint8), np.ones((15, 15))) > 0) & (seg != HAIR) & low] = 0
             hair = np.median(im[seg == HAIR], 0)
             tone = hair if n == 'front' else tone
             im[seg == HAIR] = np.clip(im[seg == HAIR] * np.clip(tone / np.maximum(hair, .01), .75, 1.4), 0, 1)     # one head, one hair colour
+            if c.opt('hair_shine', 'as drawn') == 'plain':
+                im = plain_shine(im, seg == HAIR)
             s, tx, ty = reg[n]
             tx -= s * shift if n == 'left' else 0
-            v = vp.View(n, im, s * 2, np.eye(2), np.array([tx * 2, ty * 2]), mask=seg > 0)
-            views[n] = self.view(v, seg, weight, sharp, 7, 40)      # a painted rim of light is not skin
-        m = views['left']
-        r = vp.mirrored(m)
-        views['right'] = self.view(r, m.cls[:, ::-1], 1., 3., 1, 40)
+            for n_ in (n, 'right') if n == 'left' else (n,):         # each ear is moved by its own points
+                flip = -1 if n_ != n else 1
+                i_, s_ = (c.pinned('head-' + n_, np.ascontiguousarray(q[:, ::flip]), 1024, q is seg) for q in (im, seg))
+                v = vp.View(n_, i_, s * 2, np.eye(2), np.array([tx * 2 if flip > 0 else im.shape[1] - 1 - tx * 2, ty * 2]), mask=s_ > 0)
+                views[n_] = self.view(v, s_, weight, sharp, 7, 40)      # a painted rim of light is not skin
         return views
 
     def look(self, v, P, N, want, px=None, tol=.004):
@@ -467,6 +518,56 @@ class Painter:
             out[q] = vp.sample(v.image, px[q] + np.where(self.leaves(v, q, px[q], d)[:, None], 0, d))
             return out
         return again
+
+    def clean_jaw(self, P, N, looks):
+        """The shadow drawn under a chin, or the end of a strand, that lands a few millimetres up on the jaw: no say there."""
+        c, r = self.c, self.c.r
+        on = (N[:, 1] < .6) & (N[:, 2] > -.6) & (P[:, 2] > c.hz(1.415)) & (P[:, 2] < np.where(np.abs(P[:, 0]) > .035 * r, c.hz(1.50), c.hz(1.462)))
+        out = []
+        for col, w in looks:
+            q = np.flatnonzero(on & (w > 0))
+            w = w.copy()
+            if len(q) > 200:
+                L = lab(col[q][None])[0, :, 0]
+                w[q] *= np.clip((L - np.median(L) + 16) / 6, 0, 1)
+            out.append((col, w))
+        return out
+
+    def on_the_arm(self, v, P, N, kind, own, look):
+        """A bracer from the side: the drawn one's outline laid onto the model's, row by row, as the two arms never hang alike."""
+        f = self.c.work / f'body/map-{v.name}.png'
+        if not len(own) or not f.exists():
+            return look
+        col, wt = look
+        size = v.image.shape[1::-1]
+        for k in own:
+            code = cv2.resize((cv2.imread(str(f), 0) == k + 1).astype(np.uint8), size, interpolation=cv2.INTER_NEAREST)
+            _, cc, st, _ = cv2.connectedComponentsWithStats(code)
+            q = np.flatnonzero((kind == k) & (P[:, 0] * -vp.VIEW_AXES[v.name][2][0] > 0))
+            if len(st) < 2 or len(q) < 500:
+                continue
+            m = (cc == 1 + st[1:, 4].argmax()).astype(np.uint8)
+            if m.sum() < 2000:
+                continue
+            m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((9, 9)))
+            px, rows = v.pixels(P[q]), np.flatnonzero(m.any(1))
+            lo, hi = np.percentile(px[:, 1], [.3, 99.7])
+            t = np.clip((px[:, 1] - lo) / (hi - lo), 0, 1)
+            b = np.minimum((t * 40).astype(int), 39)
+            here = np.array([np.percentile(px[b == i, 0], [1, 99]) if (b == i).sum() > 20 else [np.nan] * 2 for i in range(40)])
+            there = np.array([[np.flatnonzero(m[y])[[0, -1]] for y in np.linspace(rows[0] + 2, rows[-1] - 2, 40).astype(int)]])[0].astype(float)
+            good = np.isfinite(here[:, 0])
+            at = lambda z: np.interp(t * 40 - .5, np.flatnonzero(good), ndimage.gaussian_filter1d(z[good], 1.5))  # noqa: E731
+            s = (px[:, 0] - at(here[:, 0])) / np.maximum(at(here[:, 1]) - at(here[:, 0]), 1)
+            to = np.c_[at(there[:, 0]) + np.clip(s, .02, .98) * (at(there[:, 1]) - at(there[:, 0])), rows[0] + t * (rows[-1] - rows[0])]
+            w = copy.copy(v)
+            w.mask, w.cls = m > 0, np.full(m.shape, CLOTH, np.uint8)
+            w.soft_by = {CLOTH: np.clip(cv2.distanceTransform(m, cv2.DIST_L2, 5) / 10, .05, 1).astype(np.float32)}
+            c2, w2 = self.look(w, P[q], N[q], (CLOTH,), px=to, tol=.006)
+            col[q], wt[q] = c2, w2
+            v.laid = np.union1d(getattr(v, 'laid', []), q).astype(int)     # `lined_up` would fetch these colours again, from beside it
+            print(f'  {v.name}: what is worn on the arm laid onto the model\'s, {(w2 > .1).mean():.0%} of it')
+        return col, wt
 
     def leaves(self, v, q, px, d):
         """Which of these points a pull would take off their own garment: a shirt's hem is not pulled down onto the apron."""
@@ -609,7 +710,17 @@ class Painter:
         return np.where(ls[:, None] > 1e-7, out, acc / np.maximum(ws, 1e-9)[:, None]).clip(0, 1).astype(np.float32), m
 
     def with_lines(self, v, P, look):
-        return (*look, None if v.name == 'front' else self.lined_up(v, P, look[1], .010 if v.name == 'back' else .025))
+        if v.name == 'front':
+            return (*look, None)
+        again, laid = self.lined_up(v, P, look[1], .010 if v.name == 'back' else .025), v.__dict__.pop('laid', None)
+        if laid is None:
+            return (*look, again)
+
+        def keep(base, bw, col):
+            out = again(base, bw, col).copy()
+            out[laid] = col[laid]
+            return out
+        return (*look, keep)
 
     def colours(self, M, P, N, part):
         self.kind = None
@@ -628,6 +739,10 @@ class Painter:
                 for i in (1, 2, 3):
                     has = self.garment(B[four[i]], B[four[i]].pixels(P))
                     looks[i] = looks[i][0], np.where((has > 0) & (has != kind + 1), 0, looks[i][1])
+                if c.opt('maps', 'redrawn') == 'exact':
+                    own = np.flatnonzero(materials.arm_wear(c, names))
+                    looks[1:3] = [self.on_the_arm(B[four[i]], P, N, kind, own, looks[i]) for i in (1, 2)]
+            looks = contradicted(P, looks, .008 * c.k)
             looks = [self.with_lines(B[n], P, q) for n, q in zip(four, looks)]
             col, wt = self.blend(looks, P, kind=kind)
             self.drawn = looks[0][:2]
@@ -650,17 +765,24 @@ class Painter:
         ax = np.abs(P[f, 0]) / c.r
         sd = np.where(P[f, 2] < c.hz(1.45), 1, np.clip((ax - .022) / .022, 0, 1))     # the drawing alone paints the middle of the face
         L[1:3] = [(q, w * sd) for q, w in L[1:3]]
-        L = [self.with_lines(H[n], P[f], (q, w * up[f])) for n, (q, w) in zip(four, L)]
+        if c.opt('jaw_shadow', 'as drawn') == 'clean':
+            L = self.clean_jaw(P[f], N[f], L)
         z = np.load(c.f('body/fuse-in.npz'))
+        ear = np.ones(int(f.sum()))                             # fitted to the side picture: from the front its folds do not line up
+        for s in 'lr':
+            if f'ear_{s}_V' in z:
+                d, _ = cKDTree(z[f'ear_{s}_V'][z[f'ear_{s}_e'] > .5]).query(P[f], workers=CORES, distance_upper_bound=.012)
+                ear *= np.clip(d / .008, 0, 1)
+        L[1:] = contradicted(P[f], [(L[0][0], L[0][1] * (ear >= 1)), *L[1:]], .006 * c.k, skin=True)[1:]
+        L = [self.with_lines(H[n], P[f], (q, w * up[f])) for n, (q, w) in zip(four, L)]
         if self.calm:
             self.one_face(P[f], N[f], L)
-        for s in 'lr':
-            if f'ear_{s}_V' in z:                              # fitted to the side picture: from the front its folds do not line up
-                d, _ = cKDTree(z[f'ear_{s}_V'][z[f'ear_{s}_e'] > .5]).query(P[f], workers=CORES, distance_upper_bound=.012)
-                L[0] = L[0][0], L[0][1] * np.clip(d / .008, 0, 1), None
+        L[0] = L[0][0], L[0][1] * ear, None
         L.append(self.look(B['front'], P[f], N[f], (SKIN,)))
         last = L[-1:]
         self.openings(P[f], part[f], last)
+        if c.opt('jaw_shadow', 'as drawn') == 'clean':
+            last = self.clean_jaw(P[f], N[f], last)
         L[-1] = last[0][0], last[0][1] * (1 - up[f])           # below the close-up, the drawing itself
         col[f], wt[f] = self.blend(L, P[f], True)
         q, w = col[f], wt[f]
@@ -952,6 +1074,14 @@ class Painter:
             tex[ok] = no_glint(P, tex[ok], keep[ok])
         if self.kind is not None:
             tex[ok] = self.as_drawn(P, tex[ok], keep[ok])
+            q = np.flatnonzero(self.plain)
+            for k in np.unique(self.kind[q]):                      # the inside of a flap: plain cloth, not its edging drawn out
+                seen = (self.kind == k) & (self.drawn[1] > .3)
+                if seen.sum() > 1000:
+                    i = q[self.kind[q] == k]
+                    whole = tex[ok]
+                    whole[i] = np.median(self.drawn[0][seen], 0)
+                    tex[ok] = whole
         self.grain(tex, keep, ok, pos)
         gap, at = materials.beyond(ok, 24)
         tex = np.clip(tex, 0, 1)

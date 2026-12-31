@@ -218,6 +218,7 @@ def fit_head(c, model):
     bg = np.median(art[:20].reshape(-1, 3), 0)
     art = cv2.warpAffine(art, M, (1024, 1024), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT, borderValue=bg.tolist())
     cv2.imwrite(c.f('head/front.png'), art[..., ::-1])
+    np.save(c.f('head/front-moved.npy'), M)                        # `maps: exact` moves its map the same way
     print('close-up off the drawing by px', np.linalg.norm(got - want, axis=1).mean().round(1), '->',
           np.linalg.norm((got @ M[:, :2].T + M[:, 2]) - want, axis=1).mean().round(1))
     A = c.head_metres(got @ M[:, :2].T + M[:, 2])

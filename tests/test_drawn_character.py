@@ -207,18 +207,24 @@ def test_an_open_collar_is_followed_to_the_point_of_the_v(tmp_path, coded):
     from common import at_neckline
     c = person(tmp_path)
     im = np.full((1000, 600, 3), (200, 90, 70), np.uint8)
-    im[:150] = 190
+    im[:150], im[:, :60], im[:, -60:] = 190, 190, 190
     v = np.array([[270, 100], [330, 100], [330, 190], [300, 250], [270, 190]])       # the point is at z = 1.30
     cv2.fillPoly(im, [v], (150, 100, 70))
     im = np.clip(im + np.random.default_rng(0).normal(0, 3, im.shape), 0, 255).astype(np.uint8)
     code = np.ones(im.shape[:2], np.uint8)
     cv2.fillPoly(code, [v - [0, 14]], 0)                                              # the coded picture stops short
+    code[200:280, 340:350] = 0                                                        # and leaves out a strand of hair that hangs before the shirt
+    exact = code.copy()
+    c.opt = lambda name, default: default
     assert label.neckline(c, im, code if coded else None) is not None
     P = np.array([[0, 0, 1.33], [0, 0, 1.28], [.05, 0, 1.33], [0, 0, 1.6]])
     far, trust = at_neckline(c, P)
     assert far[0] > 0 > far[1] and far[2] < 0 and trust[:3].min() > .9 and trust[3] == 0
     if coded:
-        assert code[240, 300] == 0 and code[300, 300] == 1
+        assert code[240, 300] == 0 and code[300, 300] == 1 and code[240, 345] == 1
+        c.opt = lambda name, default: 'exact' if name == 'maps' else default
+        label.neckline(c, im, exact)
+        assert exact[240, 300] == 0 and exact[240, 345] == 0                          # a map made on the picture itself is taken at its word
 
 
 def test_a_garment_takes_colours_only_from_itself():
@@ -688,3 +694,342 @@ def test_a_character_stays_inside_the_triangles_of_its_tier():
         triangles.shared(ask, 70000, most)
     with pytest.raises(SystemExit):
         triangles.ceiling("huge")
+
+
+def arm_with_a_bracer():
+    """A straight right arm as a tube, 6 cm across, from the shoulder (z 1.4) to the hand (z .8): a bracer from z 1.1 to .9."""
+    around, down = 48, 241
+    t, z = np.meshgrid(np.linspace(0, 2 * np.pi, around, endpoint=False), np.linspace(1.4, .8, down))
+    P = np.c_[-.3 + .03 * np.cos(t).ravel(), .03 * np.sin(t).ravel(), z.ravel()]
+    i = np.arange(around * (down - 1))
+    j = i // around * around + (i + 1) % around
+    T = np.r_[np.c_[i, i + around, j], np.c_[j, i + around, j + around]].astype(np.int32)
+    n = np.c_[np.cos(t).ravel(), np.sin(t).ravel(), np.zeros(t.size)]
+    if np.einsum("ij,ij->i", np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]), n[T[:, 0]]).mean() < 0:
+        T = T[:, ::-1]
+    return P, n, T
+
+
+def test_a_bare_arm_keeps_what_is_worn_on_it():
+    import label
+    P, N, T = arm_with_a_bracer()
+    S, floor, cx = 500., 750., 400.
+    c = SimpleNamespace(points={"body": {"r_shoulder": [cx - .3 * S, floor - 1.4 * S], "r_elbow": [cx - .3 * S, floor - 1.12 * S],
+                                         "r_wrist": [cx - .3 * S, floor - .88 * S]}},
+                        joint=lambda n: {"r_shoulder": np.array([-.3, 1.4]), "r_elbow": np.array([-.3, 1.12]), "r_wrist": np.array([-.3, .88]),
+                                         "l_hip": np.array([.1, .85])}[n])
+    pic = np.zeros((800, 800), np.uint8)
+    pic[int(floor - 1.4 * S):int(floor - .8 * S) + 1, int(cx - .335 * S):int(cx - .265 * S)] = 2
+    pic[int(floor - 1.1 * S):int(floor - .9 * S), int(cx - .335 * S):int(cx - .265 * S)] = 1
+    back = pic[:, ::-1]
+    assert label.bare_arm(c, pic, "r")
+    sleeve = np.where((pic == 2) & (np.arange(800)[:, None] < floor - 1.2 * S), 1, pic)
+    assert not label.bare_arm(c, sleeve, "r")
+    cams = [label.vp.View(n, np.zeros((800, 800, 3)), S, np.eye(2), np.array([cx, floor])) for n in ("front", "back")]
+    q, skin, sure = label.by_picture(c, "r", P, N, T, label.graph(T, len(P)), cams, [pic, back])
+    z = P[q, 2]
+    assert q.mean() > .95
+    assert not skin[(z < 1.09) & (z > .91)].any()                     # leather all the way round, its unseen sides too
+    assert skin[(z > 1.11) | (z < .89)].all()
+    assert sure[np.abs(z - 1.1) < .0015].max() < .2 < .9 < sure[(z > 1.2) & (z < 1.35)].max()
+
+
+def test_an_arm_the_shirt_parts_from_the_neck_is_one_patch():
+    import pieces
+    T = np.array([[0, 1, 2], [1, 2, 3], [4, 5, 6], [5, 6, 7]])
+    a = pieces.loose(T, 8)
+    assert a[0] == a[1] != a[2] == a[3]
+
+
+def tube(radius, top, bottom, x=0., around=16, step=.001):
+    """An upright tube, its points, the way they face and its triangles; `radius` may be a function of the height."""
+    t, z = np.meshgrid(np.linspace(0, 2 * np.pi, around, endpoint=False), np.arange(top, bottom, -step))
+    r = radius(z) if callable(radius) else np.full(z.shape, radius)
+    P = np.c_[(x + r * np.cos(t)).ravel(), (r * np.sin(t)).ravel(), z.ravel()]
+    i = np.arange(around * (z.shape[0] - 1))
+    j = i // around * around + (i + 1) % around
+    return P, np.c_[np.cos(t).ravel(), np.sin(t).ravel(), 0 * t.ravel()], np.r_[np.c_[i, i + around, j], np.c_[j, i + around, j + around]].astype(np.int32)
+
+
+def test_a_loose_strand_is_hair_to_its_tip_and_a_neck_is_no_strand():
+    import label
+    P1, N1, T1 = tube(.0025, 1.5, 1.3)
+    P2, N2, T2 = tube(.05, 1.5, 1.3, x=.3, around=300, step=.002)
+    P, N, T = np.r_[P1, P2], np.r_[N1, N2], np.r_[T1, T2 + len(P1)]
+    lab = np.where(np.arange(len(P)) < len(P1), 3, label.SKIN)
+    lab[:len(P1)][P1[:, 2] < 1.36] = label.CLOTH                       # its end hangs in front of the shirt
+    c = SimpleNamespace(face=np.zeros((68, 2)), metres=lambda q: np.zeros((len(q), 2)) + [0, 1.6], chin_z=1.5)
+    out, sure = label.whole_parts(c, P, N, label.graph(T, len(P)), lab)
+    assert (out[:len(P1)] == 3).mean() > .97
+    assert (out[len(P1):] == label.SKIN).all() and not sure[len(P1):].any()
+
+
+def test_a_beaded_strand_comes_out_smooth_and_no_thinner():
+    import pieces
+    beads = lambda z: .0025 + .0004 * np.sin(z * 2 * np.pi / .004)  # noqa: E731
+    P, N, T = tube(beads, 1.5, 1.4)
+    if (pieces.normals(P, T) * N).sum(1).mean() < 0:
+        T = T[:, ::-1]
+    Q = pieces.strands(P, T, np.ones(len(P)))
+    mid = np.abs(P[:, 2] - 1.45) < .03
+    r = lambda X: np.hypot(X[mid, 0], X[mid, 1])  # noqa: E731
+    assert r(Q).std() < .35 * r(P).std()
+    assert abs(r(Q).mean() - r(P).mean()) < .0004
+    assert np.allclose(pieces.strands(P, T, np.zeros(len(P))), P)       # skin and cloth stay as they are
+
+
+def test_the_edge_of_a_bracer_moves_to_the_crease_that_runs_round():
+    import label
+    rim = lambda a: .9 + .01 * np.cos(a)                                # it runs slanting round the arm  # noqa: E731
+    P, N, T = tube(.03, 1.0, .8, around=96, step=.002)
+    a = np.arctan2(P[:, 1], P[:, 0])
+    on = np.clip((P[:, 2] - rim(a)) / .002, 0, 1)                       # leather stands 3 mm proud above it
+    P[:, :2] *= (1 + .1 * on)[:, None]
+    n = label.normals(P, T)
+    N = n if (n * N).sum(1).mean() > 0 else -n
+    seen = P[:, 2] < .9 + .018 * np.sin(a)                              # and the pictures put it up to 2 cm off
+    skin = label.round_the_crease(P, N, label.graph(T, len(P)), seen)
+    true = P[:, 2] < rim(a) + .001
+    assert (skin != true).mean() < .02 < .05 < (seen != true).mean()
+
+
+def test_a_shadow_that_lands_on_the_jaw_has_no_say_there():
+    import paint
+    n = 2000
+    P = np.c_[np.full(n, .05), np.full(n, -.05), np.linspace(1.42, 1.49, n)]
+    N = np.tile([.6, -.8, 0.], (n, 1))
+    col = np.full((n, 3), [.8, .6, .45], np.float32)
+    col[:300] *= .45
+    me = SimpleNamespace(c=SimpleNamespace(r=.2, hz=lambda z: z))
+    (_, w), = paint.Painter.clean_jaw(me, P, N, [(col, np.ones(n))])
+    assert w[:300].max() == 0 and w[300:].min() == 1
+    under = np.tile([0., -.3, -.95], (n, 1))                            # beneath the chin a shadow belongs
+    (_, w), = paint.Painter.clean_jaw(me, P, under, [(col, np.ones(n))])
+    assert w.min() == 1
+
+
+def test_what_is_worn_only_on_an_arm_is_found_on_the_front_map(tmp_path):
+    import cv2
+    import materials
+    (tmp_path / "body").mkdir()
+    S, floor, cx = 500., 750., 400.
+    at = {"elbow": (-.3, 1.12), "wrist": (-.3, .88)}
+    c = SimpleNamespace(f=lambda n: str(tmp_path / n), joint=lambda n: np.array([at[n[2:]][0] * (1 if n[0] == "r" else -1), at[n[2:]][1]]),
+                        metres=lambda q: np.c_[(q[:, 0] - cx) / S, (floor - q[:, 1]) / S])
+    k = np.zeros((800, 800), np.uint8)
+    k[100:400, 340:460] = 1                                             # a shirt
+    k[int(floor - 1.1 * S):int(floor - .9 * S), int(cx - .33 * S):int(cx - .27 * S)] = 2
+    cv2.imwrite(str(tmp_path / "body/map-front.png"), k)
+    assert materials.arm_wear(c, ["shirt", "bracer", "never drawn"]).tolist() == [False, True, False]
+
+
+def test_a_pinned_detail_moves_and_the_rest_of_the_picture_stays():
+    from common import move
+    im = np.zeros((200, 200, 3), np.float32)
+    im[95:106, 60:71] = 1                                               # an ear, drawn a centimetre off
+    pts = np.array([[60, 95, 80, 90], [70, 95, 90, 90], [60, 105, 80, 100], [70, 105, 90, 100]], float)
+    out = move(im, pts, 40, 1)
+    y, x = np.nonzero(out[..., 0] > .5)
+    assert abs(x.mean() - 85) < 1 and abs(y.mean() - 95) < 1 and 80 < len(x) < 160
+    code = np.arange(200 * 200, dtype=np.int32).reshape(200, 200).astype(np.float32)
+    far = np.ones((200, 200), bool)
+    far[45:146, 35:136] = False
+    assert (move(code, pts, 40, 1, True)[far] == code.clip(0, 1)[far]).all()
+    with pytest.raises(SystemExit, match="fold"):
+        move(im, pts, 5, 1)                                             # 20 pixels cannot fade out over 5
+
+
+def test_light_drawn_on_hair_in_another_colour_is_taken_back():
+    import cv2
+    import paint
+    im = np.full((120, 120, 3), [.08, .08, .10], np.float32)
+    im[:, 40:44] = [.16, .16, .19]                                      # its own sheen
+    im[:, 60:70] = [.55, .38, .28]                                      # a brown glint
+    im[:, 100:] = [.85, .6, .45]                                        # skin
+    hair = np.zeros((120, 120), bool)
+    hair[:, :100] = True
+    out = paint.plain_shine(im, hair)
+    L = cv2.cvtColor(out, cv2.COLOR_RGB2LAB)
+    assert np.abs(L[60, 65] - L[60, 20]).max() < 12 and np.abs(out[60, 42] - im[60, 42]).max() < .02
+    assert np.abs(out[:, 100:] - im[:, 100:]).max() < .01
+
+
+def test_a_cord_nobody_drew_is_levelled_and_a_ring_stands_up(tmp_path):
+    import pieces
+    S, n = 1000., 161
+    x, z = np.meshgrid(np.linspace(-.08, .08, n), np.linspace(.92, 1.08, n))
+    y = -.1 - .2 * x - .012 * (np.abs(x + .02) < .004)                  # a slanted front with a cord on it
+    P = np.c_[x.ravel(), y.ravel(), z.ravel()]
+    i = np.arange(n * n).reshape(n, n)
+    T = np.concatenate([np.stack([i[:-1, :-1], i[:-1, 1:], i[1:, 1:]], -1).reshape(-1, 3), np.stack([i[:-1, :-1], i[1:, 1:], i[1:, :-1]], -1).reshape(-1, 3)])
+    box = [[455, 480], [545, 480], [545, 520], [455, 520]]
+    regions = [{"points": box, "raised": [{"ring": [520, 500, 10], "half": 2, "mm": 3}]}]
+    c = SimpleNamespace(S=S, cx=500., floor=1500., opt=lambda k, d: regions)
+    pieces.head_rules, was = lambda z, X: np.full(len(X), -1.), pieces.head_rules
+    try:
+        got = pieces.levels(c, {"body_V": P, "body_T": T, "head_V": P[:3], "head_T": T[:0]})
+    finally:
+        pieces.head_rules = was
+    H, (x0, z0, cell) = got["level0_H"], got["level0_at"]
+    at = lambda px, py: H[int((z0 - (1500 - py) / S) / cell), int(((px - 500) / S - x0) / cell)]  # noqa: E731
+    assert abs(at(500, 500) + .1) < .0025                               # between the cord and the ring: the plain front
+    assert at(530, 500) < -.1 - .2 * .03 - .0015                        # the ring
+
+
+def test_a_garment_is_where_the_setting_says_it_is(tmp_path):
+    import cv2
+    import materials
+    (tmp_path / "body").mkdir()
+    cv2.imwrite(str(tmp_path / "body/map-front.png"), np.zeros((200, 200), np.uint8))
+    P = np.array([[0, -.14, 1.], [0, -.13, 1.], [0, -.08, 1.], [0, .15, 1.], [.09, -.14, 1.]])      # a flap's front and back, the leg, the seat, beside it
+    N = np.array([[0, -1., 0], [0, 1., 0], [0, -1., 0], [0, 1., 0], [0, -1., 0]])
+    view = SimpleNamespace(image=np.zeros((200, 200, 3)), Z=np.full((200, 200), -.14), pixels=lambda q: np.c_[100 + q[:, 0] * 1000, 1100 - q[:, 2] * 1000], depth=lambda q: q[:, 1])
+    opts = {}
+    c = SimpleNamespace(opt=lambda k, d: opts.get(k, d), f=lambda n: str(tmp_path / n),
+                        joint=lambda n: np.array([.5 if n[0] == "l" else -.5, 1.1 if "elbow" in n else .9]))
+    me, box = SimpleNamespace(c=c, body={"front": view}), [[50, 50], [150, 50], [150, 150], [50, 150]]
+    names, was = ["the tunic", "the trousers"], np.array([1, 1, 0, 1, 1])
+    opts["worn"] = [{"in": "front", "what": "tunic", "points": box, "away": True}, {"in": "front", "what": "trousers", "points": box, "behind": True}]
+    kind, plain = materials.said(me, P, N, was, names)
+    assert kind.tolist() == [1, 0, 1, 1, 1] and plain.tolist() == [False, True, False, False, False]
+    opts["worn"] = [{"in": "front", "what": "tunic", "points": box, "out": .1}]
+    assert materials.said(me, P, N, was, names)[0].tolist() == [0, 1, 0, 1, 1]
+    opts["worn"] = [{"in": "front", "what": "the", "points": box}]
+    with pytest.raises(SystemExit, match="WORN"):
+        materials.said(me, P, N, was, names)
+
+
+def test_a_ring_from_the_settings_has_a_middle():
+    from common import drawn_shape
+    m = drawn_shape({"ring": [20, 20, 10], "half": 2}, (160, 160), lambda q: q * 4, 4)
+    assert m[80, 80] == 0 and m[80, 120] == 1 and m[80, 158] == 0 and abs(m.sum() / (2 * np.pi * 40 * 16) - 1) < .15   # its length by its width
+
+
+def test_a_side_pictures_button_loses_the_leather_round_it():
+    import materials
+    im, own = np.full((60, 60, 3), [.25, .18, .14], np.float32), np.zeros((60, 60), np.uint8)
+    im[25:35, 25:35] = [.8, .6, .2]
+    own[15:35, 25:35] = 6                                               # found half as high again
+    m = materials.like_itself(im, own)
+    assert m[27:33, 27:33].all() and not m[15:23].any()
+    assert (materials.like_itself(im * 0 + .3, own) == (own > 0)).all()  # as dark as the leather: all that was found
+
+
+def test_the_shirts_side_under_a_hanging_arm_is_no_arm():
+    import label
+    sh, el = np.array([.15, 1.35]), np.array([.25, 1.12])
+    along = (el - sh) / np.linalg.norm(el - sh)
+    across = np.array([-along[1], along[0]])
+    a = np.linspace(0, 2 * np.pi, 60, endpoint=False)
+    mid = sh + .5 * (el - sh)
+    ring = np.c_[mid[0] + .045 * np.cos(a) * across[0], -.045 * np.sin(a), mid[1] + .045 * np.cos(a) * across[1]]         # round the upper arm
+    ring_n = np.c_[np.cos(a) * across[0], -np.sin(a), np.cos(a) * across[1]]
+    side = np.c_[np.full(20, .125), np.linspace(-.03, .03, 20), np.full(20, 1.22)]                                        # the trunk beside it
+    for sd in (1, -1):
+        flip = np.array([sd, 1, 1])
+        got = label.beside_the_arm(np.r_[ring, side] * flip, np.r_[ring_n, np.tile([1., 0, 0], (20, 1))] * flip, sd, sh * [sd, 1], el * [sd, 1])
+        assert not got[:60].any() and got[60:].all()
+        finger = np.array([[.30, 0, .80]]) * flip                       # hanging straight down from a bent elbow
+        assert not label.beside_the_arm(finger, np.array([[1., 0, 0]]) * flip, sd, sh * [sd, 1], el * [sd, 1]).any()
+
+
+def test_a_redrawn_picture_must_be_the_same_picture():
+    import cv2
+    import redraw
+    rng = np.random.default_rng(0)
+    old = np.full((600, 400, 3), 217, np.uint8)
+    old[60:540, 100:300] = (150, 185, 210)
+    for x, y in rng.integers([110, 70], [280, 520], (60, 2)):
+        cv2.circle(old, (int(x), int(y)), int(rng.integers(3, 9)), (int(rng.integers(60, 120)),) * 3, -1)
+    on, known = np.zeros((600, 400), bool), np.ones((600, 400))
+    on[60:540, 100:300] = True
+    new, say = redraw.judged(old, cv2.GaussianBlur(old, (3, 3), 0), on, known)
+    assert new is not None and say['lines'] > .9, say
+    gone = old.copy()
+    gone[60:140, 100:300] = 217                                                 # a part left blank is no reason to throw the rest away
+    assert redraw.judged(old, gone, on, known)[0] is not None
+    wide = old.copy()
+    wide[60:540, 300:340] = (150, 185, 210)
+    assert redraw.judged(old, wide, on, known)[1].get('refused')
+    red = old.copy()
+    red[on] = red[on] * .5 + np.array([20, 20, 200]) * .5
+    assert 'colour' in redraw.judged(old, red, on, known)[1]['refused']
+
+
+def test_an_invented_pouch_is_found_and_a_seam_is_not():
+    import cv2
+    import redraw
+    old = np.full((1200, 800, 3), 217, np.uint8)
+    old[100:1100, 200:600] = (150, 185, 210)
+    codes, known = np.zeros((1200, 800), np.uint8), np.zeros((1200, 800))
+    codes[100:1100, 200:600] = 1
+    new = old.copy()
+    cv2.line(new, (400, 100), (400, 1100), (30, 30, 30), 5)
+    assert redraw.invented(old, new, codes, known)[1] == 0
+    new[500:640, 300:400] = (30, 35, 40)
+    where, share = redraw.invented(old, new, codes, known)
+    assert share > .03 and where[495:645, 295:405].all() and not where[:400].any()
+
+
+def test_the_drawing_outvotes_a_made_up_picture_it_can_see_past():
+    import paint
+    P = np.stack(np.meshgrid(np.linspace(0, .1, 101), [0.], np.linspace(0, .1, 101)), -1).reshape(-1, 3)
+    cloth, gold = np.array([.8, .7, .6], np.float32), np.array([.8, .55, .1], np.float32)
+    front, side = np.tile(cloth, (len(P), 1)), np.tile(cloth, (len(P), 1))
+    clasp = np.linalg.norm(P - [.03, 0, .05], axis=1) < .01
+    hidden = np.linalg.norm(P - [.09, 0, .05], axis=1) < .008
+    side[clasp | hidden] = gold
+    w0, w1 = np.where(P[:, 0] < .06, .02, 0), np.full(len(P), .6)              # the drawing sees the near half, at a slant
+    got = paint.contradicted(P, [(front, w0), (side, w1)], .008)[1][1]
+    assert not got[clasp].any() and got[hidden].all() and got[P[:, 0] < .01].all()
+    side[:] = cloth
+    seam = np.abs(P[:, 0] - .03) < .002
+    side[seam] = cloth * .4                                                    # a dark line of the same colour is there twice as well
+    assert not paint.contradicted(P, [(front, w0), (side, w1)], .008)[1][1][seam].any()
+
+
+def test_an_armhole_is_closed_and_a_ring_stays_open():
+    import redraw
+    on = np.zeros((400, 300), bool)
+    on[50:, 50:250] = True
+    on[100:160, 120:180] = on[300:304, 100:104] = on[350:, 140:160] = False      # an armhole, a ring, the gap between the legs
+    hole = redraw.through(on)
+    assert hole[100:160, 120:180].all() and hole.sum() == 3600
+
+
+def test_a_cut_through_big_triangles_is_clean():
+    import redraw
+    V = np.array([[0., 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]])
+    T = np.array([[0, 1, 2], [0, 2, 3]])
+    model = SimpleNamespace(V=V, N=np.tile([0., -1, 0], (4, 1)), T=T, m=np.array([2, 0]), uv=V[T][:, :, [0, 2]])
+    got = redraw.finer(model, lambda P: P[:, 0] > .4)
+    a = got.V[got.T]
+    area = np.linalg.norm(np.cross(a[:, 1] - a[:, 0], a[:, 2] - a[:, 0]), axis=1) / 2
+    assert area.sum() == pytest.approx(1) and area[got.m == 2].sum() == pytest.approx(.5)
+    assert np.allclose(got.uv, a[:, :, [0, 2]])                                  # the picture on it stays where it was
+    left = a[a[:, :, 0].mean(1) < .4]
+    assert abs(left[:, :, 0].max() - .4) < .07
+
+
+def test_a_side_pictures_brow_leaves_the_temple():
+    import paint
+    P = np.stack(np.meshgrid(np.linspace(0, .06, 121), [0.], np.linspace(0, .03, 61)), -1).reshape(-1, 3)
+    skin, dark = np.array([.8, .6, .45], np.float32), np.array([.15, .1, .1], np.float32)
+    front, side = np.tile(skin, (len(P), 1)), np.tile(skin, (len(P), 1))
+    front[np.abs(P[:, 0] - .01) < .002] = dark                                      # the drawn brow's end
+    mark = (np.abs(P[:, 0] - .04) < .003) & (P[:, 2] > .01)
+    side[mark] = dark                                                               # the side picture has it 3 cm further back
+    w0 = np.where(P[:, 0] < .041, .05, 0)                                           # and the drawing sees only half of that
+    got = paint.contradicted(P, [(front, w0), (side, np.full(len(P), .5))], .006, skin=True)[1][1]
+    assert not got[mark].any() and got[np.abs(P[:, 0] - .01) < .002].all() and got[P[:, 0] > .055].all()
+
+
+def test_only_what_gains_by_it_is_drawn_again():
+    import redraw
+    names = ['shirt', 'apron', 'bracer']
+    kind = np.array([0, 0, 1, 1, 2, 0])
+    own, seen = np.zeros(6), np.array([.6, 0, .6, 0, .6, 0])
+    arm = np.array([0, 0, 0, 0, 1, 1], bool)
+    known = redraw.spared(own, seen, kind, names, ['apron', 'bracer'], np.array([False, False, True]), arm)
+    # a shirt a picture saw stays, one none saw is drawn; canvas is drawn either way; so is a bracer; a sleeve never
+    assert list(known > .5) == [True, False, False, False, False, True]

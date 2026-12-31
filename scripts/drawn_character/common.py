@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 from numba import njit
 from scipy import sparse
+from scipy.interpolate import RBFInterpolator
 from scipy.sparse import csgraph
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,6 +32,54 @@ SURFACES = {'linen': ('plain', 1.25, .16, .86, 0), 'cotton': ('plain', 1.0, .10,
             'knit': ('knit', 3.6, .7, .92, 0), 'silk': ('twill', .9, .03, .38, 0), 'felt': ('fuzz', 2.2, .15, .97, 0),
             'leather': ('grain', 2.2, .16, .50, 0), 'suede': ('fuzz', 1.4, .1, .92, 0), 'wood': ('fuzz', 1.5, .05, .62, 0),
             'metal': ('fuzz', 1.0, .02, .34, 1)}
+
+
+def drawn_shape(r, shape, to, k):
+    """A mask of one shape from the settings: a `line`, a `ring` (x, y, radius) or an `area`. `to` takes its points to the mask's
+    pixels, k of them to one of the points' own; `half` is half its width."""
+    m, half, at = np.zeros(shape, np.uint8), r.get('half', 1.5), lambda q: np.round(to(np.array(q, float)) * 16).astype(np.int32)  # noqa: E731
+    if 'area' in r:
+        cv2.fillPoly(m, [at(r['area'])], 1, cv2.LINE_8, 4)
+    elif 'ring' in r:
+        cv2.ellipse(m, tuple(int(v) for v in at(r['ring'][:2])), tuple(int(v * k * 16) for v in (r['ring'][2], r['ring'][-1])), 0, 0, 360, 1, max(int(2 * half * k), 1), cv2.LINE_8, 4)
+    else:
+        cv2.polylines(m, [at(r['line'])], False, 1, max(int(2 * half * k), 1), cv2.LINE_8, 4)
+    return m
+
+
+def move(im, pts, reach, k, nearest=False, what='pins', smooth=100.):
+    """The picture with what is drawn at (x, y) moved to (X, Y), for rows x, y, X, Y; `k` picture pixels to one of theirs."""
+    src, dst = pts[:, :2], pts[:, 2:]
+    x0, y0 = np.floor(dst.min(0) - reach - 2).astype(int)
+    x1, y1 = np.ceil(dst.max(0) + reach + 2).astype(int)
+    gx, gy = np.meshgrid(np.arange(x0, x1 + 1), np.arange(y0, y1 + 1))
+    q = np.c_[gx.ravel(), gy.ravel()].astype(float)
+    ring = cv2.convexHull(dst.astype(np.float32)).reshape(-1, 2).astype(float)
+    out = np.array([-cv2.pointPolygonTest(ring.astype(np.float32), (float(a), float(b)), True) for a, b in q])
+    A, E = ring, np.roll(ring, -1, 0) - ring                       # outside them, a place moves as the nearest place on their outline does
+    f = np.clip(((q[:, None] - A) * E).sum(2) / np.maximum((E * E).sum(1), 1e-9), 0, 1)
+    on = A + f[..., None] * E
+    on = on[np.arange(len(q)), np.linalg.norm(on - q[:, None], axis=2).argmin(1)]
+    on = np.where(out[:, None] > 0, on, q)
+    if len(pts) < 4:
+        d = np.tile((src - dst).mean(0), (len(q), 1))
+    else:
+        d = RBFInterpolator(dst, src - dst, kernel='thin_plate_spline', smoothing=smooth)(on)
+    t = np.clip(1 - out / reach, 0, 1)
+    d = (d * t[:, None]).reshape(*gx.shape, 2)
+    (dxy, dxx), (dyy, dyx) = np.gradient(d[..., 0]), np.gradient(d[..., 1])
+    area = (1 + dxx) * (1 + dyy) - dxy * dyx
+    if area.min() < .02:                                           # below 0 it folds; near 0 one pixel is smeared over fifty
+        y, x = np.unravel_index(area.argmin(), area.shape)
+        raise SystemExit(f'PINS ({what}): the picture would fold over itself at {x + x0}, {y + y0}. Longer reach, or points that agree better there.')
+    h, w = im.shape[:2]
+    X0, Y0, X1, Y1 = (int(v) for v in (max(x0 * k, 0), max(y0 * k, 0), min(x1 * k, w), min(y1 * k, h)))
+    x, y = np.meshgrid(np.arange(X0, X1, dtype=np.float32), np.arange(Y0, Y1, dtype=np.float32))
+    a, b = ((x + .5) / k - x0).astype(np.float32), ((y + .5) / k - y0).astype(np.float32)
+    D = cv2.remap(d.astype(np.float32), a, b, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE) * k
+    im = im.copy()
+    im[Y0:Y1, X0:X1] = cv2.remap(im, x + D[..., 0], y + D[..., 1], cv2.INTER_NEAREST if nearest else cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    return im.clip(0, 1) if im.dtype.kind == 'f' else im
 
 
 class Character:
@@ -61,6 +110,15 @@ class Character:
 
     def opt(self, name, default):
         return (self.spec.get('settings') or {}).get(name, default)
+
+    def pinned(self, name, im, wide, nearest=False):
+        """A drawing (or its map) with the details in the `pins` setting moved onto the sculpted ones; `wide`: the picture's width in the pins' pixels.
+
+        A redrawn ear, a nostril, a clasp never lies quite where the scan has it, and no registration of the whole picture moves
+        one without the others. Each group moves by its own points and leaves the picture alone `reach` pixels outside them."""
+        for g in self.opt('pins', {}).get(name, []):
+            im = move(im, np.array(g['points'], float), g.get('reach', 20), im.shape[1] / wide, nearest, f"{name}, {g.get('what', 'pins')}", g.get('smooth', 100.))
+        return im
 
     def hz(self, z):
         """A height on the reference head -> on this one."""

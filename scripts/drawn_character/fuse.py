@@ -50,6 +50,20 @@ w = np.clip(.5 + w / fade, 0, 1).astype(np.float32)
 w = w * w * (3 - 2 * w)
 B.fill(tuple(lo.tolist()), tuple((hi - 1).tolist()), B.background, False)       # empty space is not copied: the body's own head would stay in blocks
 B.copyFromArray(b * (1 - w) + h * w, ijk=tuple(lo.tolist()))
+for i in range(sum(k.endswith('_H') for k in z.files)):   # pieces.levels: the front surface laid even, what stood out of it cut off, gaps in it filled
+    H, on, (x0, z0, cell) = z[f'level{i}_H'], z[f'level{i}_in'] > 0, z[f'level{i}_at']
+    lo = np.floor(np.array([x0, H[on].min() - .03, z0 - H.shape[0] * cell]) / voxel).astype(int)
+    hi = np.ceil(np.array([x0 + H.shape[1] * cell, H[on].max() + .012, z0]) / voxel).astype(int)
+    q = dense(B)
+    X, Y, Z = (np.arange(a, b) * voxel for a, b in zip(lo, hi))
+    u, v = np.clip((X - x0) / cell, 0, H.shape[1] - 1.001), np.clip((z0 - Z) / cell, 0, H.shape[0] - 1.001)
+    a, b, s, t = u.astype(int)[:, None], v.astype(int)[None], (u % 1)[:, None], (v % 1)[None]
+    h = (H[b, a] * (1 - s) + H[b, a + 1] * s) * (1 - t) + (H[b + 1, a] * (1 - s) + H[b + 1, a + 1] * s) * t
+    front = h[:, None, :] - Y[None, :, None]                      # above 0 in front of the even surface
+    new = np.minimum(np.maximum(q, front), np.maximum(front, -front - .006))
+    q = np.where(on[b, a][:, None, :], np.clip(new, -BAND * voxel, BAND * voxel), q).astype(np.float32)
+    B.fill(tuple(lo.tolist()), tuple((hi - 1).tolist()), B.background, False)
+    B.copyFromArray(q, ijk=tuple(lo.tolist()))
 P, Q = B.convertToQuads()
 T = np.concatenate([Q[:, [0, 1, 2]], Q[:, [0, 2, 3]]]).astype(np.int32)
 f = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])

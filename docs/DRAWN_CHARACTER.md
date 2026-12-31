@@ -177,6 +177,31 @@ A picture takes about 20 seconds with `Qwen-Image-Edit-2511-Lightning-4steps-V1.
 folder, about 2 minutes without. The paint is the picture model's idea of what is there: two boots may not match stitch
 for stitch, and the straight back is never repainted, because the model draws the front of the clothes there.
 
+### Clothes drawn again on the finished sculpt
+
+```json
+"settings": {"redraw": "on"}
+```
+
+Side and back pictures are made before there is a sculpt, and a seam, a hem or a lace in them never lies quite where the sculpt
+has it. No setting repairs that for good, since every new character is off in other places. With this setting the `gaps` step
+goes the other way round. It turns the painted model, takes a picture from six sides of the clothes without head and arms, and
+four round each forearm that has something of its own on it, and has the picture model draw what is missing in those pictures.
+
+- Only what nobody has drawn is free to change. All else in the picture is held still, the outline too, so nothing can turn, grow
+  arms or move. Each try draws what the ones before it left blank, up to four fixed seeds a turn.
+- Each turn starts from what the turns before it painted, so that laces and trims go on round the corner.
+- Leather, canvas and denim are drawn wherever the artist's drawings do not show them squarely; `gaps` names other garments. A
+  linen shirt comes back blotchy, so there only what no picture saw at all is drawn. Sleeves on an arm keep their paint.
+- Every picture is measured: nothing outside the sculpt, the artist's lines still there, the old colours. Something nobody asked
+  for, like a second pouch, is cut out.
+
+Look at `scratch/redraw.jpg`: asked, drawn and used, one above the other, pink where nothing was taken. `redraw/report.json`
+has the seeds and what was measured. The way back is `redraw.py <character.json> --undo`, then the two commands it names.
+
+It draws over the sculpt; it does not mend it. A hem cut ragged by `label` stays ragged, and what lies on the hidden side of a
+bracer is still the picture model's idea.
+
 ## How heavy it is
 
 `reduce` keeps the finished model inside the triangle budget of its tier (`profiles/triangle-budgets.json`): 80,000 for a
@@ -249,10 +274,26 @@ How a common fault looks on the model, and where it comes from:
 | A thin lip on the floor round the soles | The scan took the drawn floor shadow for a surface | Taken in by `pieces`; the log says how wide it was |
 | White or grey marks along a boot or an edge | The paper or the shadowed floor of a drawing counted as clothes | Trimmed off every picture by `paint`; clothes that are white all over keep all but their rim |
 | A small dark mark on a creature's face | A drawn eye, brow or lock lands beside the modelled one | Dropped in `paint` when it is small. A large one means a view is out of line |
-| Laces or seams drawn twice | Two views disagree about where they are | Redraw the side view |
+| Laces or seams drawn twice | Two views disagree about where they are | `"redraw": "on"`, or redraw the side view |
+| Shirt or skin colour on something worn on a bare arm | The garment's outline in `ref/map-right.png` or `map-left.png` is loose, or the drawn arm hangs otherwise than the model's | Outline it exactly and set `"maps": "exact"`; `paint` then lays the drawn bracer onto the model's (`what is worn on the arm`) |
+| A clasp, a seam or a brow's end painted a second time further round | A side picture has it elsewhere than the front drawing | Nothing to set: where the front drawing sees the spot, the others may not add to it. If it still shows, no part of it is in the front's sight; use `worn` |
+| A patch of skin on the shirt under an arm | No drawing sees there, and `label` had run the arm's skin on | Nothing to set for bare arms: what faces out on the body's side of the arm bone is shirt |
+| Laces, belts or trims that stop short at the side | No drawing shows that side squarely | `"redraw": "on"` |
+| A dark curl painted on the shirt beside the real strand | The drawn strand counted as shirt | Leave the strand white in the map, to its very tip, and set `"maps": "exact"` |
+| A dark wedge on the jaw, a dot on the chin | The shadow drawn under the chin, or a strand's end, lies a few millimetres up on the face | `"jaw_shadow": "clean"` |
+| Loose strands like strings of beads, or a dark patch of hair on the cheek behind them | So the scan has them; the pictures show hair where the cheek is behind it | `"strands": "smooth"`, with `"voxel_mm": 0.9` and more `hair_triangles` |
+| An ear, a nostril, a clasp or a hem is painted beside the sculpted one | The scan has it elsewhere than the drawing; no registration of the whole picture moves one detail alone | `pins`, read off the grid `pins.py` draws |
+| Hem or gold trim painted on the seat of the trousers | The drawn hem hangs lower than the sculpted one | `pins` for that picture, the drawn edge onto the sculpted edge |
+| Cords and lumps beside a chain or a clasp that the drawing does not have | The scan made them up | `level`, with the drawn ring or clasp under `raised` |
+| Trousers with ragged edges on the tunic behind the arm, cloth on the thigh behind a flap | No picture sees there, and the build guessed | `worn` |
+| The cloth inside a ring shines like a mirror | The ring was outlined as a solid disc | The ring under `raised` in `level` |
+| Brown or pale streaks on dark hair from every side | Light drawn on the hair, baked in | `"hair_shine": "plain"` |
 
 `label` learns the colours of skin, hair and cloth from each drawing. Skin and cloth of nearly the same colour are the
 hard case; the cuff is still found, because it is fitted as one slanted ring round the forearm.
+  An arm the drawing shows bare nearly from the shoulder has no cuff to find: skin and whatever is worn on it, a bracer or a band,
+  then go by the front and back pictures, and the cut settles into the sculpted crease.
+  Loose strands and collars are told from skin and shirt by being a few millimetres thick, each piece as a whole.
 
 Optional settings go under `"settings"` in the character file:
 
@@ -265,8 +306,19 @@ Optional settings go under `"settings"` in the character file:
 | `hands` | `template` | `scan` keeps the scan's hands, for gloves and claws; with `face_points` that is the default |
 | `outfit_texture` | 8192 | Size of the outfit's pictures; 4096 for a small card |
 | `gaps` | the leather, suede, canvas and denim ones | Garments the `gaps` step paints |
+| `redraw` | `off` | `on` draws the clothes again over pictures of the finished sculpt; takes the place of what `gaps` does |
 | `teeth` | `human` | `pointed` draws every tooth of a talking face to a tip |
 | `palms` | `as drawn` | `flat` keeps the template's palm square to the viewer |
+| `maps` | `redrawn` | `exact` when `ref/map-*.png` and `ref/map-head-*.png` were made on the pictures themselves, pixel for pixel: they are then taken at their word. For clothes of nearly one colour, or when the picture model gets the garments wrong |
+| `voxel_mm` | 1.3 | How fine the joined surface is; 0.9 for loose strands of hair a few millimetres thick |
+| `hair_triangles` | 17000 | What the hair asks of the triangle budget; more for many thin strands |
+| `strands` | `as scanned` | `smooth` when loose strands of hair come out like strings of beads: they are smoothed and keep their thickness |
+| `jaw_shadow` | `as drawn` | `clean` when the shadow drawn under the chin shows as a dark wedge on the jaw. Not for a beard |
+| `pins` | none | Moves a drawn detail onto the sculpted one: `{"head-left": [{"what": "ear", "reach": 110, "points": [[x, y, X, Y], ...]}]}`. Run `pins.py` for the numbers. `reach`: how far outside the points the move fades out. `smooth` (100): lower holds the points harder. Two details that pull against each other go in two groups, one after the other. Rebuild from `label` |
+| `level` | none | Regions of the front drawing (`points`, its pixels) where the front surface is laid even from edge to edge; `raised` lists what stands up from it again: a `ring` (x, y, radius), a `line` or an `area`, with `half` its half width in pixels and `mm` its height. Rebuild from `pieces` |
+| `worn` | none | Says what is worn where no picture sees: `{"in": "left", "what": "tunic", "points": [...]}`, `what` a word out of one material's name, the points off `pins.py`. `"away": true` means the back of the sheet that picture sees (the inside of a flap; a number such as 0.3 takes its rim in), `"behind": true` the leg close behind it, `out` only what stands out so many metres from the middle. Later entries win. Rebuild from `paint` |
+| `smooth` | none | Regions of the front drawing where wrinkles are eased away, front and back alike (`rounds`, 60) |
+| `hair_shine` | `as drawn` | `plain` takes light drawn in another colour than the hair's own back to it |
 
 ## Known limits
 
