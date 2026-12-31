@@ -12,7 +12,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from numba import njit
-from scipy import sparse
+from scipy import ndimage, sparse
 from scipy.interpolate import RBFInterpolator
 from scipy.sparse import csgraph
 
@@ -158,10 +158,23 @@ def at_neckline(c, P):
     return get(d['far'], -1.), get(d['trust'], 0.)
 
 
+def on_the_neck(P, N, neck, z_chin, r):
+    """1 where a surface faces away from the middle of the neck, as skin does, 0 where it faces in, as the inside of a collar does.
+    `neck`: points of the close-up's skin."""
+    ring = neck[(neck[:, 2] < z_chin - .02 * r) & (neck[:, 2] > z_chin - .06 * r) & (np.abs(neck[:, 0]) < .08 * r)]
+    y = (ring[:, 1].min() + ring[:, 1].max()) / 2
+    away = np.c_[P[:, 0], P[:, 1] - y]
+    dot = (away * N[:, :2]).sum(1) / np.maximum(np.linalg.norm(away, axis=1), 1e-6)
+    return np.clip(.5 + dot / .3, 0, 1)
+
+
 def head_rules(z, P):
     """Above 0 where the close-up head scan is the one to go by, in metres from where the body scan takes over (`z`: body/fuse-in.npz)."""
     zs, xs, _ = z['join']
     low = np.minimum(P[:, 2] - zs, xs - np.abs(P[:, 0]))              # its bust, not as far out as it was cut off
+    if 'apart' in z:                                                  # `collar: body`: nearer his neck and hair than any cloth
+        at = (P - z['apart_at'][:3]) / z['apart_at'][3]
+        low = np.minimum(low, ndimage.map_coordinates(z['apart'], at.T, order=1, mode='nearest'))
     return np.maximum(low, P[:, 2] - z['chin']) if 'chin' in z else low          # above the chin all of it, long ears and all
 
 

@@ -4805,3 +4805,22 @@ front drawing disagreed, was worse than the fault: half of the side paint went w
 stretched outline came in its place, as dark blotches, pale panels and a hem without its trim. Now only a small mark that stands out
 from its own surroundings goes, and the side picture's own cloth closes the spot. It has to run after `lined_up`, which reads the
 side picture anew and put the clasp back. A preview on the sculpt's points did not show that; the texels of the real build did.
+
+## 2026-12-31 - A standing collar and a side close-up that is not the sculpt's face
+
+Ennix, the second hero built by the painted-in-parts road, failed in places Remora never showed.
+
+- His side close-up was fitted at 62 % of its size, so hair colour landed on his ears and skin on his hair. The fit measured its error
+  in the picture's pixels, where a smaller picture always errs less. It now measures against the scale. His drawn profile still fits
+  the sculpted face at no scale, and three points on it (`side_face`) do what no better search did.
+- Head and body scans each have a collar. Blending them left black slots and a ragged edge; with `"collar": "body"` the head stops at the
+  neck and the body keeps its collar whole. Trusting the drawn neckline all the way up then put skin on the inside of the collar, since
+  from the front both lie in the same place. Which way the surface faces tells them apart: a neck faces out, a collar's inside faces in.
+  Switching that trust on at one height tore a row of small holes under the chin; it now fades in.
+- The cloth a hanging arm hides belongs to no picture. Outlines on the front and back drawings missed it, because the coat bulges
+  further out behind the arm. Between the coat and the cuffs there was a clear gap at every height, so a distance from the middle
+  (`worn` with `out`, `to` and `arm`) does it.
+- Hard-edged plates on the cheeks were not in any picture. Drawing what each picture gives the face, next to the blend, showed it in one
+  look after three rebuilds spent on the pictures: `agree` matched the side close-up's skin to the front's spot by spot, and at the edge
+  of the drawn face that is a sideburn and a rim of light. `"skin_match": "even"` moves it as a whole. Look at the parts of a blend first.
+- `head/front.png` is made by the `fit` step. A change to `ref/head-front.png` does nothing in a build that starts later.

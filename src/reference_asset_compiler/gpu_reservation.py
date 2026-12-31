@@ -16,6 +16,9 @@ import tempfile
 import time
 
 
+RESERVED = "[GPU] Reserved"  # drawn_character/scan.py counts a launcher's start from here
+
+
 def lock_path() -> str:
     return os.environ.get("RAC_GPU_LOCK_PATH", "/tmp/reference-asset-compiler-gpu0.lock")
 
@@ -175,6 +178,7 @@ def main(argv):
         contain_windows_worker()
         with windows_reservation():
             wait_for_memory(required)
+            print(RESERVED, file=sys.stderr, flush=True)
             return subprocess.call([sys.executable, __file__, "--run-tree", *command])
     with linux_reservation() as lock:
         wait_for_memory(required)

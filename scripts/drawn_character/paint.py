@@ -649,10 +649,11 @@ class Painter:
         at = np.floor(px * np.array(code.shape[::-1]) / v.image.shape[1::-1]).astype(int).clip(0, np.array(code.shape[::-1]) - 1)
         return code[at[:, 1], at[:, 0]].astype(int)
 
-    def agree(self, P, base, bw, col, w, near=48, kind=None):
+    def agree(self, P, base, bw, col, w, near=48, kind=None, even=False):
         """A picture's colours moved to what is already painted, garment by garment and place by place, where both see the surface.
 
-        `kind` says which garment each point belongs to. Without it lightness has to tell them apart."""
+        `kind` says which garment each point belongs to. Without it lightness has to tell them apart. `even`: one skin, moved as a
+        whole and gently, whatever a sideburn or a rim of light at the drawing's edge says."""
         both = np.flatnonzero((bw > .25) & (w > .05))         # not where the drawing itself only has its rim of light
         if len(both) < 4000:
             both = np.flatnonzero((bw > .03) & (w > .03))
@@ -666,6 +667,11 @@ class Painter:
             same = np.linalg.norm(off[:, 1:], axis=1) < 16
             if same.sum() > 400:
                 both, off = both[same], off[same]
+        if even:
+            usual = np.median(off, 0)
+            same = np.linalg.norm(off - usual, axis=1) < 14
+            if same.sum() > 400:
+                both, off = both[same], off[same]
         # 8 steps of lightness count like a centimetre; another garment is a metre away
         key = (lambda i: np.c_[P[i], L[i] * .0012]) if kind is None else (lambda i: np.c_[P[i], L[i] * .0004, kind[i] * 1.])
         tree = cKDTree(key(both))
@@ -673,7 +679,7 @@ class Painter:
         pick = rng.permutation(some)[:60000]
         far, j = tree.query(key(pick), k=min(near, len(both)), workers=CORES)
         d = np.median(off[j], 1)
-        if self.calm and kind is None:                         # far from where both saw it: what holds for all of it
+        if (self.calm or even) and kind is None:                # far from where both saw it: what holds for all of it
             usual = np.median(off, 0)
             d = usual + np.clip(d - usual, [-9, -5, -5], [9, 5, 5]) * np.exp(-(np.median(far, 1) / .03) ** 2)[:, None]
             _, j = cKDTree(P[pick]).query(P[pick], k=min(80, len(pick)), workers=CORES)
@@ -739,7 +745,7 @@ class Painter:
             if n and again[n]:
                 col = again[n](acc / np.maximum(ws, 1e-9)[:, None], np.where(ws > 1e-6, bw, 0), col)
             if n:
-                col = self.agree(P, acc / np.maximum(ws, 1e-9)[:, None], np.where(ws > 1e-6, bw, 0), col, w, kind=kind)
+                col = self.agree(P, acc / np.maximum(ws, 1e-9)[:, None], np.where(ws > 1e-6, bw, 0), col, w, kind=kind, even=skin and self.c.opt('skin_match', 'close') == 'even')
             bw = np.maximum(bw, w)
             q = w * (w / m) ** (3 if skin else 5)               # two drawings of one lace never lie quite alike: take one
             acc += col * q[:, None]

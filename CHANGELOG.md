@@ -7,6 +7,13 @@ and any attached wheel.
 
 ### Characters, December 2026
 
+- Drawn characters: a sculpt launcher that freezes before its scan begins is closed and
+  started again, up to three times. A scan that has begun is never repeated.
+- Drawn characters: the side close-up can no longer shrink away from the face, and a poor
+  fit is reported. `"collar": "body"` keeps a standing collar whole and `"side_face"` lays the
+  side close-up on by eye, chin and nose. [Guide](docs/DRAWN_CHARACTER.md)
+- Drawn characters: `"skin_match": "even"` matches the side close-up's skin to the front's without plates on the cheeks. `worn` can
+  reach the cloth behind a cuff and the inside of a collar.
 - Drawn characters: ears, laces, clasps and hems can be moved onto the sculpted ones by
   points read off a grid, a clasp or seam is no longer painted twice, and
   `"redraw": "on"` draws what no picture saw over pictures of the finished sculpt.

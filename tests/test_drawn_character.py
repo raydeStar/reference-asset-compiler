@@ -56,6 +56,17 @@ def character(root):
     return work
 
 
+def test_a_launcher_that_freezes_before_its_scan_is_started_again(tmp_path):
+    held, out, log = f"import pathlib, sys, time; print({scan.RESERVED!r}, flush=True); ", tmp_path / "attempt", tmp_path / "run.log"
+    froze_once = held + f"p = pathlib.Path({str(tmp_path / 'once')!r}); first = not p.exists(); p.touch(); time.sleep(60 if first else 0)"
+    assert scan.launch([sys.executable, "-c", froze_once], log, out, patience=1) == 0
+    assert (tmp_path / "run-frozen1.log").exists() and not (tmp_path / "run-frozen2.log").exists()
+    with pytest.raises(SystemExit, match="froze 2 times"):
+        scan.launch([sys.executable, "-c", held + "time.sleep(60)"], log, out, patience=1, tries=2)
+    begun = held + f"pathlib.Path({str(out)!r}).mkdir(); time.sleep(5); sys.exit(3)"             # slow and failing, but it did begin
+    assert scan.launch([sys.executable, "-c", begun], log, out, patience=1) == 3
+
+
 def test_scan_request_binds_its_pictures_and_never_reuses_an_attempt(tmp_path):
     work = character(tmp_path)
     folder, out = scan.request(SPEC, work, "head")
@@ -103,6 +114,45 @@ def test_profile_match_stays_on_the_face(scale, high):
     assert err < 15
     assert abs((got.scale * mid + got.translation)[1] - (scale * mid + [500.0, ty])[1]) < 25
     assert abs(got.scale / scale - 1) < .1
+
+
+def test_a_profile_that_does_not_match_cannot_shrink_the_picture():
+    """In picture pixels a smaller face always fits better: a drawn fringe and collar took one to 0.6 of its size."""
+    z = np.linspace(1.30, 1.66, 361)
+    n, i = len(z), np.arange(len(z) - 1)
+    tris = np.concatenate([np.c_[i, i + 1, i + n], np.c_[i + 1, i + n + 1, i + n]])
+    front = -face(np.clip(z, 1.42, 1.52), .03)
+    verts = np.concatenate([np.c_[np.zeros_like(z), front, z], np.c_[np.zeros_like(z), np.full_like(z, .15), z]])
+    drawn = verts.copy()
+    drawn[:n, 1] = front - np.clip(14 * (z - 1.475) ** 2, 0, .06)          # a fringe above and a collar below stand before the face
+    ax, ay, _ = vp.VIEW_AXES["left"]
+    scale, move = 2800., np.array([500., 640. + 2800. * 1.47])
+    mask = vp.rasterize_mask(np.stack([drawn @ ax, drawn @ ay], 1) * scale + move, tris, (1024, 1024)) > 0
+    start = vp.View("left", np.zeros((1024, 1024, 3)), scale, np.eye(2), move, mask=mask)
+    got, err = vp.register_profile(start, verts, tris, 1.52, 1.42)
+    assert .87 * scale < got.scale < 1.14 * scale
+    assert err > 5
+
+
+def test_the_close_up_gives_the_neck_and_the_body_scan_its_collar():
+    """Two copies of a standing collar, 2 cm apart, came out as black slots across the chest."""
+    pytest.importorskip('numba')
+    import pieces
+    from common import CLOTH, SKIN, head_rules, on_the_neck
+
+    def ring(r, lo, hi):
+        a, z = np.meshgrid(np.linspace(0, 2 * np.pi, 90), np.linspace(lo, hi, 60))
+        return np.c_[r * np.cos(a.ravel()), r * np.sin(a.ravel()), z.ravel()]
+    neck, near, far = ring(.06, 1.4, 1.65), ring(.10, 1.4, 1.55), ring(.12, 1.4, 1.55)
+    P, lab = np.concatenate([neck, near]), np.repeat([SKIN, CLOTH], [len(neck), len(near)])
+    B, lb = np.concatenate([neck, far]), np.repeat([1, 0], [len(neck), len(far)])
+    z = {'join': (1.45, .2, .012), **pieces.apart(P, lab, B, lb, 1.45)}
+    high = lambda q: q[(q[:, 2] > 1.47) & (q[:, 2] < 1.54)]  # noqa: E731
+    assert (head_rules(z, high(neck)) > 0).all()
+    assert (head_rules(z, high(near)) < 0).all() and (head_rules(z, high(far)) < 0).all()
+    assert (head_rules(z, neck[neck[:, 2] < 1.44]) < 0).all()                       # below the join the body's own neck
+    out = np.c_[neck[:, :2] / .06, np.zeros(len(neck))]                             # the neck's skin faces out, a collar's inside faces it
+    assert (on_the_neck(neck, out, neck, 1.6, 1.) > .9).all() and (on_the_neck(near, -near * [10, 10, 0], neck, 1.6, 1.) < .1).all()
 
 
 def test_garment_edges_line_up_and_plain_cloth_is_stretched_evenly():
@@ -1063,3 +1113,24 @@ def test_a_side_is_copied_from_its_own_half_of_the_front():
     right, left = redraw.near_half(front, 'br'), redraw.near_half(front, 'fl')
     assert (right[60, 20] == (0, 0, 200)).all() and (right[60, 50] == 217).all()
     assert (left[60, 50] == (200, 0, 0)).all() and (left[60, 20] == 217).all()
+
+
+def test_one_skin_is_matched_evenly_past_a_sideburn():
+    """A side picture's cheek, duller all over than the front's: a sideburn where the front's face ends may not dent the match."""
+    import cv2
+    from types import SimpleNamespace
+    paint = pytest.importorskip("paint")
+    rng = np.random.default_rng(0)
+    P = np.c_[rng.uniform(0, .10, 12000), rng.uniform(0, .10, 12000), np.zeros(12000)]
+    rgb = lambda L: cv2.cvtColor(np.float32([L]), cv2.COLOR_LAB2RGB)[0]  # noqa: E731
+    base = np.repeat(rgb([[62, 18, 34]]), len(P), 0)
+    side = np.repeat(rgb([[57, 17, 25]]), len(P), 0)
+    burn = (P[:, 0] > .05) & (P[:, 1] > .06)
+    base[burn] = rgb([[40, 8, 14]])
+    seen = np.where(P[:, 0] < .06, 1., 0.)                       # the front reaches this far round, the sideburn at its edge
+    self = SimpleNamespace(calm=False)
+    dent = {}
+    for even in (False, True):
+        L = paint.lab(paint.Painter.agree(self, P, base, seen, side, np.ones(len(P)), even=even)[None])[0]
+        dent[even] = np.linalg.norm(L - [62, 18, 34], axis=1).max()
+    assert dent[True] < 2 < 10 < dent[False], dent
