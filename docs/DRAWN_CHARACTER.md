@@ -286,6 +286,8 @@ How a common fault looks on the model, and where it comes from:
 | Shirt or skin colour on something worn on a bare arm | The garment's outline in `ref/map-right.png` or `map-left.png` is loose, or the drawn arm hangs otherwise than the model's | Outline it exactly and set `"maps": "exact"`; `paint` then lays the drawn bracer onto the model's (`what is worn on the arm`) |
 | A clasp, a seam or a brow's end painted a second time further round | A side picture has it elsewhere than the front drawing | Nothing to set: where the front drawing sees most of such a mark and does not have it, it is painted over with the cloth round it. If it still shows, most of it lies out of the front's sight; use `worn` |
 | A patch of skin on the shirt under an arm | No drawing sees there, and `label` had run the arm's skin on | Nothing to set for bare arms: what faces out on the body's side of the arm bone is shirt |
+| A gold trim that stops in the middle of the cloth, or skips part of a hem | It ran on behind an arm, where no picture sees it, and the redraw fills in plain cloth | `trims` |
+| A hair or a stroke painted on the clothes | It lay over them in the drawing | `again` |
 | Laces, belts or trims that stop short at the side | No drawing shows that side squarely | `"redraw": "on"` |
 | A dark curl painted on the shirt beside the real strand | The drawn strand counted as shirt | Leave the strand white in the map, to its very tip, and set `"maps": "exact"` |
 | A dark wedge on the jaw, a dot on the chin | The shadow drawn under the chin, or a strand's end, lies a few millimetres up on the face | `"jaw_shadow": "clean"` |
@@ -319,6 +321,8 @@ Optional settings go under `"settings"` in the character file:
 | `hands` | `template` | `scan` keeps the scan's hands, for gloves and claws; with `face_points` that is the default |
 | `outfit_texture` | 8192 | Size of the outfit's pictures; 4096 for a small card |
 | `gaps` | the leather, suede, canvas and denim ones | Garments the `gaps` step paints |
+| `again` | none | With `redraw`: spots to draw once more on the finished clothes, all else held: `{"in": "front", "points": [...], "say": "The collar is plain cloth."}`, the points off `pins.py`. Good for taking a stray stroke away, not for adding a trim. Alone: `redraw.py <character.json> --again`, 2 min |
+| `trims` | none | Carries a trim on where no picture shows it: `{"in": "left", "what": "tunic", "wide": 3.7, "like": [474, 469], "points": [...]}`. Begin on the painted trim; along a hem the points go on its very edge; `"seam": [[x, y], [x, y]]` ends it cleanly on a seam. Rebuild from `gaps`, or `paint` without `redraw` |
 | `redraw` | `off` | `on` draws the clothes again over pictures of the finished sculpt; takes the place of what `gaps` does |
 | `teeth` | `human` | `pointed` draws every tooth of a talking face to a tip |
 | `palms` | `as drawn` | `flat` keeps the template's palm square to the viewer |

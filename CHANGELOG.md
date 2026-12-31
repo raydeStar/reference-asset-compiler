@@ -14,6 +14,8 @@ and any attached wheel.
   side close-up on by eye, chin and nose. [Guide](docs/DRAWN_CHARACTER.md)
 - Drawn characters: `"skin_match": "even"` matches the side close-up's skin to the front's without plates on the cheeks. `worn` can
   reach the cloth behind a cuff and the inside of a collar.
+- Drawn characters: `trims` carries a trim on where no picture shows it, and `again` has named spots of the finished clothes drawn
+  once more with everything else held still.
 - Drawn characters: ears, laces, clasps and hems can be moved onto the sculpted ones by
   points read off a grid, a clasp or seam is no longer painted twice, and
   `"redraw": "on"` draws what no picture saw over pictures of the finished sculpt.
