@@ -86,6 +86,10 @@ def redrawn(path):
     return how == 'on'
 
 
+def setting(path, name):
+    return (json.loads(path.read_text(encoding='utf-8')).get('settings') or {}).get(name)
+
+
 def trellis(path):
     """Whether TRELLIS.2 makes this character's shape, or Hunyuan3D."""
     return trellis2.generator(json.loads(path.read_text(encoding='utf-8'))) == 'trellis2'
@@ -119,13 +123,15 @@ def commands(step, path, before):
     if step == 'reduce':
         return [blend('reduce.py', str(work))]
     if step == 'paint':
-        return [[py('paint.py', '--only', m) for m in ('Skin', 'Hair', 'Outfit')], *model_files(path, blend)]
+        trims = [py('trims.py'), py('paint.py', '--only', 'Outfit', '--surfaces-only')] if setting(path, 'trims') else []
+        return [[py('paint.py', '--only', m) for m in ('Skin', 'Hair', 'Outfit')], *trims, *model_files(path, blend)]
     if step == 'gaps':
         again = redrawn(path)
         if not (again or production(path)):
             return []
         need('RAC_COMFY_ROOT')
-        return [py('redraw.py' if again else 'fill_gaps.py'), py('paint.py', '--only', 'Outfit', '--surfaces-only'), *model_files(path, blend)]
+        return [py('redraw.py' if again else 'fill_gaps.py'), *([py('redraw.py', '--again')] if again and setting(path, 'again') else []),
+                *([py('trims.py')] if setting(path, 'trims') else []), py('paint.py', '--only', 'Outfit', '--surfaces-only'), *model_files(path, blend)]
     if step == 'sheet':
         out = py('sheet.py', str(work / 'character.glb'), str(work / 'scratch/compare.jpg'), *(['--before', before] if before else []))
         return [[out, py('faces.py')]] if json.loads(path.read_text(encoding='utf-8')).get('face') == 'talking' else [out]

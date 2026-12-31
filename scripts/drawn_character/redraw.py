@@ -1,6 +1,7 @@
 """Draw the clothes again over pictures of the finished sculpt, so that every line lies on the shape it belongs to.
 
   python redraw.py <character.json> [--turns right fr br arm_r]     (build.py runs it with "settings": {"redraw": "on"})
+  python redraw.py <character.json> --again                         only the spots the setting `again` names, on the clothes as they are now
   python redraw.py <character.json> --undo                          the clothes as `paint` left them
 
 Side and back pictures are made up before there is a sculpt, and a picture model never puts a seam, a hem or a lace quite
@@ -165,8 +166,8 @@ def reference(c, turn, name, folder):
     return out
 
 
-def words(c, names, shown, name, on_arm):
-    """What to ask for. Only what shows in the picture is named, from the character file's own list."""
+def words(c, names, shown, name, on_arm, also=''):
+    """What to ask for. Only what shows in the picture is named, from the character file's own list. `also`: what the setting `again` says."""
     worn = [names[g] for g in shown]
     how = ' '.join(f"{k[:1].upper() + k[1:]}: {FINISH.get(c.spec['materials'][k], CLOTHLIKE)}." for k in worn)
     who, way = c.spec['person'], FACING[name.rsplit('_', 1)[-1]]
@@ -176,8 +177,9 @@ def words(c, names, shown, name, on_arm):
     else:
         first = f'Picture 1 shows the clothes of a {who} without head and arms, {way}: keep it so. Do not turn it.'
         last = 'Belts, hems and their trim go on all the way round. No neck, no arms, no hands. Add no bag, pouch, pocket, strap or buckle that picture 1 does not show.'
+    also += ' ' if also else ''
     return (f'{first} Restore the plain, blurry and smeared areas of picture 1 so that every surface is as sharp and finished as in picture 2, the same clothes. '
-            f'{how} {last} Keep the exact camera, outline, size, position, folds and colours of picture 1. Same even flat lighting, plain light grey background, no ground shadow.')
+            f'{how} {last} {also}Keep the exact camera, outline, size, position, folds and colours of picture 1. Same even flat lighting, plain light grey background, no ground shadow.')
 
 
 def unknown(on, codes, known):
@@ -316,18 +318,46 @@ def spared(own, seen, kind, names, gains, on_the_arm, arm):
     return np.where(arm & ~np.isin(kind, np.flatnonzero(on_the_arm)), 1, out).astype(np.float32)
 
 
-def survey(c):
-    """Which garment each texel is, how squarely the artist's own drawings show it, and any picture at all."""
+def spots(c, painter, P, N, arm, listed=None):
+    """Which of the places that are to be drawn again each texel lies in, from 1; 0 for all that stays as it is.
+
+    A place is outlined on one of the pictures, like `worn`, but takes the clothes behind a hanging arm too: that is where a trim stops."""
+    from paint import materials
+    out = np.zeros(len(P), np.int16)
+    for i, g in enumerate(c.opt('again', None) or [] if listed is None else listed):
+        out[materials.outlined(painter, g, P, N, arm)] = i + 1
+    return out
+
+
+def where_best(shown, least=400):
+    """The pictures to take for some places, {picture: {place: how many pixels show it}}: each place from the one that shows most of it."""
+    out = []
+    for i in sorted({k for q in shown.values() for k in q}):
+        n = max(shown, key=lambda v: shown[v].get(i, 0))
+        if shown[n].get(i, 0) >= least and n not in out:
+            out.append(n)
+    return out
+
+
+def survey(c, again=False):
+    """Which garment each texel is, how squarely the artist's own drawings show it, and any picture at all. `again`: only the places
+    the character file lists count as not known."""
     import paint
     from common import CLOTH
     s, painter = Clothes(c, SMALL), paint.Painter(c, SMALL)
     names, kind = paint.materials.worn(painter, s)
     kind = settled(kind, s.P, s.ok, 900, {i for i, k in enumerate(names) if SURFACES[c.spec['materials'][k]][4]})
     w = {n: painter.look(v, s.P, s.N, (CLOTH,), tol=.006)[1] for n, v in painter.body.items()}
+    if again:
+        at = spots(c, painter, s.P, s.N, paint.materials.on_an_arm(c, s.P))
+        for i, g in enumerate(c.opt('again', None)):
+            print(f"again {i + 1}, {g['in']}: {(at == i + 1).sum()} texels")
+        own = (at == 0).astype(np.float32)
+        return names, s.full(kind).astype(np.int16), s.full(own), s.full(own), s.full(at)
     own = np.max([w[n] for n in w if n == 'front' or n in c.spec.get('drawn', [])], 0)
     seen = np.max(list(w.values()), 0)
     own = spared(own, seen, kind, names, chosen(c.spec), paint.materials.arm_wear(c, names), paint.materials.on_an_arm(c, s.P) | in_a_sleeve(c, s.P))
-    return names, s.full(kind).astype(np.int16), s.full(own.astype(np.float32)), s.full(seen.astype(np.float32))
+    return names, s.full(kind).astype(np.int16), s.full(own.astype(np.float32)), s.full(seen.astype(np.float32)), s.full(np.zeros(len(s.P), np.int16))
 
 
 def plain(s, sheet, kind, seen):
@@ -341,7 +371,22 @@ def plain(s, sheet, kind, seen):
     return s.full(c).astype(np.uint8)
 
 
-def draw_all(c, folder, asked, seeds, before, names, kind, own, seen):
+def closed(s, colours, kind, hole):
+    """The colours with the cloth beside a hole run on across it, each garment by itself: for the bit of a named spot no picture reached."""
+    out, todo = colours.copy(), hole.copy()
+    for px in (4, 12, 36, 108):
+        for g in np.unique(kind[todo]):
+            have = ((kind == g) & ~hole).astype(np.float32)
+            share, i = s.soft(have, px), np.flatnonzero(todo & (kind == g))
+            i = i[share[i] > .05]
+            for k in range(3):
+                out[i, k] = s.soft(have * colours[:, k], px)[i] / share[i]
+            todo[i] = False
+    return out
+
+
+def draw_all(c, folder, asked, seeds, before, names, kind, own, seen, at=None):
+    """`at`: the numbered places `spots` found, when only they are to be drawn."""
     small, model = Layer(c, names, kind, own, SMALL), Model(c)
     s, skins = small.s, [cv2.resize(cv2.imread(c.f(f'tex/{k}_C.png')), (SMALL, SMALL), interpolation=cv2.INTER_AREA) for k in ('Skin', 'Hair')]
     now = plain(s, cv2.resize(before, (SMALL, SMALL), interpolation=cv2.INTER_AREA), small.kind, seen[s.ok])
@@ -351,12 +396,17 @@ def draw_all(c, folder, asked, seeds, before, names, kind, own, seen):
     # What to copy the finish from: our own front, which the artist's drawing painted, cut like the picture asked for. The drawing
     # itself has a head and arms, and a picture model that sees them puts them back.
     front = views.pop('front')[0].shot([cv2.imread(c.f(f'tex/{k}_C.png')) for k in ('Skin', 'Hair')] + [before])[0]
+    if at is not None:
+        place = s.full(s.take(at.astype(np.float32), cv2.INTER_NEAREST).round().astype(np.uint8))
+        shown = {n: turn.codes(n, place) for n, (turn, on_arm) in views.items() if not on_arm}
+        shown = {n: dict(zip(*(q.tolist() for q in np.unique(v[v > 0].round().astype(int), return_counts=True)))) for n, v in shown.items()}
+        views, here = {n: views[n] for n in where_best(shown)}, shown
     with make_views.server(c.work) as root:
         fast = make_views.fast_name()
         for name, (turn, on_arm) in views.items():
             codes, known = turn.codes(name, sheet), turn.codes(name, vouched)
             shown = [g for g in range(len(names)) if (codes == g + 1).sum() > .01 * (codes > 0).sum()]
-            copy, text = folder / f'{name}-front.png', words(c, names, shown, name, on_arm)
+            copy, text = folder / f'{name}-front.png', words(c, names, shown, name, on_arm, ' '.join(dict.fromkeys(g['say'] for i, g in enumerate(c.opt('again', None)) if g.get('say') and here.get(name, {}).get(i + 1, 0) >= 400)) if at is not None else '')
             if on_arm:
                 copy = reference(c, turn, name, folder)
             else:
@@ -366,7 +416,7 @@ def draw_all(c, folder, asked, seeds, before, names, kind, own, seen):
             left = unknown(on, codes, turn.codes(name, s.full(sofar)))
             first = left.sum()
             for go in range(ROUNDS):                                    # the second draws only what the first left out
-                if left.sum() < .02 * (codes > 0).sum() or go and left.sum() < .1 * first:
+                if left.sum() < (.02 * (codes > 0).sum() if at is None else 400) or go and left.sum() < .1 * first:
                     break
                 old, tries = turn.shot([*skins, bgr(s.full(col))])[0], {}
                 asked, free = (folder / f'{name}-{go}-{k}.png' for k in ('asked', 'free'))
@@ -404,11 +454,14 @@ def main():
     p.add_argument('character')
     p.add_argument('--turns', nargs='+', default=[*TRUNK, 'arm_l', 'arm_r'], choices=[*TRUNK, 'arm_l', 'arm_r'])
     p.add_argument('--undo', action='store_true')
+    p.add_argument('--again', action='store_true')
     p.add_argument('--holding-gpu', action='store_true', help=argparse.SUPPRESS)
     a = p.parse_args()
     c, sha = Character(a.character), lambda q: hashlib.sha256(q.read_bytes()).hexdigest()
     folder, now = c.work / 'redraw', c.work / 'tex/Outfit_C.png'
     kept, mark = folder / 'painted.png', folder / 'result.sha256'
+    if a.again and not c.opt('again', None):
+        raise SystemExit('REDRAW: the character file has no setting `again` to say where')
     folder.mkdir(exist_ok=True)
     if a.undo:
         if kept.exists() and mark.exists() and mark.read_text() == sha(now):
@@ -416,16 +469,22 @@ def main():
             mark.unlink()
         print('the clothes are as paint left them; run paint.py --only Outfit --surfaces-only, then export_glb.py')
         return
+    base = folder / 'before-again.png' if a.again else kept
     if not a.holding_gpu:                                               # what needs no card first, then queue for it
         if not (kept.exists() and mark.exists() and mark.read_text() == sha(now)):
             shutil.copy2(now, kept)                                     # a second run starts from the paint, never from the first one's result
-        names, kind, own, seen = survey(c)
-        np.savez(folder / 'survey.npz', names=np.array(names, dtype=str), kind=kind, own=own, seen=seen)
+        if a.again:
+            shutil.copy2(now, base)                                     # but a spot is mended in what is there
+        names, kind, own, seen, at = survey(c, a.again)
+        np.savez(folder / 'survey.npz', names=np.array(names, dtype=str), kind=kind, own=own, seen=seen, at=at)
         sys.exit(subprocess.call([sys.executable, str(HERE.parents[1] / 'src/reference_asset_compiler/gpu_reservation.py'), '18000',
                                   sys.executable, *sys.argv, '--holding-gpu']))
     z = np.load(folder / 'survey.npz')
-    names, before = [str(k) for k in z['names']], cv2.imread(str(kept))
-    done = draw_all(c, folder, a.turns, SEEDS, before, names, z['kind'], z['own'], z['seen'])
+    names, before = [str(k) for k in z['names']], cv2.imread(str(base))
+    done = draw_all(c, folder, a.turns, SEEDS, before, names, z['kind'], z['own'], z['seen'], z['at'] if a.again else None)
+    if a.again and not done:
+        print('every picture was refused; the clothes are as they were')
+        return
     if not done:
         shutil.copy2(kept, now)
         mark.unlink(missing_ok=True)
@@ -435,6 +494,10 @@ def main():
     col, got = lab(before)[full.s.ok], np.zeros(len(full.s.P), np.float32)
     for one in done:
         full.add(col, got, *one)
+    if a.again:
+        missed = (full.s.take(z['at'].astype(np.float32), cv2.INTER_NEAREST) > 0) & (got < .2)
+        col = closed(full.s, col, full.kind, missed)
+        print(f'{missed.sum()} texels of the spots no picture reached: the cloth beside them runs on')
     cv2.imwrite(str(now), bgr(full.s.full(col)))
     mark.write_text(sha(now))
     print(f'{len(done)} pictures used, {float(((got > .1) & (full.have < .5)).mean()):.0%} of the clothes drawn again; look at scratch/redraw.jpg')

@@ -1134,3 +1134,77 @@ def test_one_skin_is_matched_evenly_past_a_sideburn():
         L = paint.lab(paint.Painter.agree(self, P, base, seen, side, np.ones(len(P)), even=even)[None])[0]
         dent[even] = np.linalg.norm(L - [62, 18, 34], axis=1).max()
     assert dent[True] < 2 < 10 < dent[False], dent
+
+
+def test_a_place_drawn_again_is_drawn_where_it_shows_best():
+    import redraw
+    shown = {"left": {1: 5000, 2: 300}, "fl": {1: 2000, 2: 900}, "front": {3: 80}}
+    assert redraw.where_best(shown) == ["left", "fl"]                 # the third shows nowhere well enough to draw
+
+
+def test_an_outline_takes_the_cloth_behind_an_arm_but_not_the_arm(tmp_path):
+    import cv2
+    from types import SimpleNamespace
+    import materials
+    (tmp_path / "body").mkdir()
+    cv2.imwrite(str(tmp_path / "body/map-front.png"), np.zeros((100, 100), np.uint8))
+    at = np.array([[.5, -.1, .5], [.5, -.1, .5], [.5, -.1, .5], [.9, -.1, .5]])
+    ways = np.array([[0, -1., 0], [0, -1., 0], [0, 1., 0], [0, -1., 0]])
+    look = SimpleNamespace(image=np.zeros((200, 200, 3)), pixels=lambda P: P[:, [0, 2]] * 200, depth=lambda P: P[:, 1])
+    painter = SimpleNamespace(body={"front": look}, c=SimpleNamespace(f=lambda n: str(tmp_path / n)))
+    spot = {"in": "front", "points": [[40, 40], [60, 40], [60, 60], [40, 60]]}
+    got = materials.outlined(painter, spot, at, ways, np.array([False, True, False, False]))
+    assert got.tolist() == [0]                                        # not the arm, not the far side, not what lies outside
+
+
+def test_a_trim_is_carried_on_in_its_own_colour_and_nowhere_else():
+    import trims
+    x, y = np.meshgrid(np.arange(0, 100, .5), np.arange(0, 60, .5))
+    px = np.c_[x.ravel(), y.ravel()]
+    cloth, gold = np.array([170., 200, 220]), np.array([40., 130, 180])
+    colours = np.where(((np.abs(px[:, 1] - 30) < 4) & (px[:, 0] < 30))[:, None], gold, cloth)
+    kind, near = np.where(px[:, 1] > 50, 1, 0), px[:, 0] < 95                    # trousers below; past 95 the picture sees nothing
+    g = {"in": "left", "what": "tunic", "wide": 4, "like": [20, 30], "points": [[20, 30], [50, 30], [80, 50]]}
+    out, count = trims.lay(colours, px, near, kind, g, ["the tunic", "the trousers"])
+    at = lambda a, b: out[np.argmin(np.linalg.norm(px - [a, b], axis=1))]  # noqa: E731
+    assert np.allclose(at(50, 30), gold) and np.allclose(at(50, 20), cloth) and np.allclose(at(70, 53), cloth)
+    assert np.allclose(at(20, 26.2), colours[np.argmin(np.linalg.norm(px - [20, 26.2], axis=1))])   # it begins gently on the painted one
+    again, _ = trims.lay(out, px, near, kind, g, ["the tunic", "the trousers"])
+    same = (out == colours).all(1)
+    assert np.allclose(again[same], out[same]) and np.allclose(again[(out == gold).all(1)], gold) and count > 500   # twice reaches nothing new
+    brass = np.where((colours == gold).all(1), 2, kind)
+    thin, _ = trims.lay(colours, px, near, brass, {**g, "wide": 1.4}, ["the tunic", "the trousers", "the brass"])
+    assert np.allclose(thin[np.argmin(np.linalg.norm(px - [50, 30], axis=1))], gold)                  # a trim counted as brass, and a thin one
+    cut, _ = trims.lay(colours, px, near, kind, {**g, "seam": [[50, 0], [50, 60]]}, ["the tunic", "the trousers"])
+    where = np.argmin(np.linalg.norm(px - [55, 32], axis=1))
+    assert np.allclose(cut[where], cloth) and not np.allclose(out[where], cloth)                      # it ends on the seam
+    with pytest.raises(SystemExit, match="fits 0"):
+        trims.lay(colours, px, near, kind, {**g, "what": "boots"}, ["the tunic", "the trousers"])
+
+
+def test_the_build_mends_spots_and_trims_after_the_redraw(tmp_path, monkeypatch):
+    import build
+    monkeypatch.setenv("RAC_COMFY_ROOT", str(tmp_path))
+    monkeypatch.setattr(build, "find_blender", lambda: "blender")
+    path = tmp_path / "character.json"
+    path.write_text(json.dumps({"settings": {"redraw": "on", "again": [{}], "trims": [{}]}}))
+    ran = [Path(c[3]).name + (" again" if "--again" in c else "") for c in build.commands("gaps", path, None) if len(c) > 3 and str(c[3]).endswith(".py")]
+    assert ran[:4] == ["redraw.py", "redraw.py again", "trims.py", "paint.py"]
+
+
+def test_what_no_picture_reached_takes_the_cloth_beside_it():
+    import cv2
+    import redraw
+    n = 64
+    ok = np.ones((n, n), bool)
+
+    def soft(v, px):
+        return cv2.GaussianBlur(v.reshape(n, n).astype(np.float32), (0, 0), px / 4).ravel()
+    row, column = np.mgrid[:n, :n].reshape(2, -1)
+    kind = (row >= 40).astype(int)
+    colours = np.where(kind[:, None] == 1, 20., 200.) * np.ones((n * n, 3))
+    hole = (abs(row - 36) < 3) & (abs(column - 30) < 3)
+    dirty = colours.copy()
+    dirty[hole] = 90
+    got = redraw.closed(SimpleNamespace(soft=soft, ok=ok), dirty, kind, hole)
+    assert np.allclose(got[hole], 200, atol=.5) and np.array_equal(got[~hole], dirty[~hole])          # not the trousers' colour
