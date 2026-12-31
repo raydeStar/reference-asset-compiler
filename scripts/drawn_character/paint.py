@@ -266,6 +266,34 @@ def ivory(P, ends, own):
     return np.clip(own * (1 + .06 * t) * (1 - root * [.30, .42, .62]), 0, 1).astype(np.float32)
 
 
+def not_worn(k, worn, exact):
+    """Skin (1) and hair (2) without what the coded picture knows as clothes. Only an `exact` one is sure enough to say that a dark coat
+    below dark hair is not more of it."""
+    return np.where((worn > 0) & (exact | (k == 1)), 0, k).astype(k.dtype)
+
+
+def no_say(c, name, mask, k):
+    """Take what `skip` outlines on this picture out of its mask, k of the mask's pixels to one of the picture's; the others paint it."""
+    for g in c.opt('skip', None) or []:
+        if g['in'] == name:
+            cv2.fillPoly(mask, [np.round(np.array(g['points'], float) * k).astype(np.int32)], 0)
+
+
+def whole_hand(arm, bare, reach):
+    """The arm with its shaded fingertips: what the coded picture says is no cloth, joined to the arm and within `reach` of it."""
+    near = cv2.dilate(arm, np.ones((2 * reach + 1, 2 * reach + 1), np.uint8)) & (bare > 0)
+    n, cc = cv2.connectedComponents((near | (arm > 0)).astype(np.uint8))
+    has = np.bincount(cc[arm > 0], minlength=n) > 0
+    has[0] = False
+    return has[cc].astype(np.uint8)
+
+
+def which(at, known, apart):
+    """Which of the front drawing's buttons this one is: the nearest, as buttons in a row stand closer than two pictures agree."""
+    d = [np.linalg.norm(at - p) for p in known]
+    return int(np.argmin(d)) if d and min(d) < apart else None
+
+
 class Painter:
     wet = ()
 
@@ -323,7 +351,7 @@ class Painter:
                 r_ = int(.006 * c.S * big[0] / h) | 1
                 shade = np.zeros(big, bool)
                 shade[low_:] = cv2.dilate(worn[low_:], np.ones((r_, r_))) == 0
-                k[(k == 1) & (worn > 0)] = 0
+                k = not_worn(k, worn, c.opt('maps', 'redrawn') == 'exact')
             wide = cv2.dilate(k, np.ones((r, r)))
             if name == 'front' and (c.work / 'body/neckline.npz').exists():      # there the cut lies on the drawn line itself
                 y = int((c.floor - c.hz(1.15) * c.S) * big[0] / h)
@@ -341,6 +369,7 @@ class Painter:
         gap = np.linalg.norm(f4 - np.median(f4[:80].reshape(-1, 3), 0), axis=2) < .16       # backdrop between the fingers
         cls[(cv2.dilate(gap.astype(np.uint8), np.ones((9, 9))) > 0) & (cls == SKIN)] = 0
         fv.mask = cv2.resize(backdrop_mask(front).astype(np.uint8), f4.shape[1::-1], interpolation=cv2.INTER_NEAREST)
+        no_say(c, 'front', fv.mask, k)
         views = {'front': self.view(fv, cls, 1.6, 2., 13)}
         cloth = (cls[::4, ::4] == CLOTH) & (views['front'].mask[::4, ::4])
         cloth[:int((c.floor - c.hz(1.40) * c.S))] = False
@@ -361,13 +390,18 @@ class Painter:
                     arm |= larger(np.isin(cv2.imread(c.f(f'body/map-{n}.png'), 0), 1 + np.flatnonzero(own)), arm.shape).astype(np.uint8)
                 arm[:int((c.floor - c.hz(1.25) * c.S) * 2)] = 0
                 arm = cv2.morphologyEx(arm, cv2.MORPH_OPEN, np.ones((9, 9)))
+                if c.opt('maps', 'redrawn') == 'exact' and (c.work / f'body/map-{n}.png').exists():
+                    bare = larger(cv2.imread(c.f(f'body/map-{n}.png'), 0) == 0, arm.shape) & v.mask
+                    arm = whole_hand(arm, bare, int(.05 * c.k * c.S * 2))
                 arm = ndimage.binary_fill_holes(cv2.dilate(arm, np.ones((61, 61))))
                 v.mask = v.mask * ~arm
+            no_say(c, n, v.mask, 2)
             views[n] = self.view(v, cl, 1., 3., 9)
         if 'right' not in views:
             m = views['left']
             r = vp.mirrored(m)
-            r.cls, r.mask = m.cls[:, ::-1], m.mask[:, ::-1]
+            r.cls, r.mask = m.cls[:, ::-1], np.ascontiguousarray(m.mask[:, ::-1])
+            no_say(c, 'right', r.mask, 2)
             views['right'] = self.view(r, r.cls, 1., 3., 1)
         self.one_button(views)
         return views
@@ -391,6 +425,8 @@ class Painter:
             Z = cv2.resize(np.where(v.Z < 1e8, v.Z, np.nan).astype(np.float32), code.shape[::-1], interpolation=cv2.INTER_AREA)
             gy, gx = np.gradient(cv2.GaussianBlur(np.nan_to_num(Z), (0, 0), 1.5))
             facing = 1 / np.sqrt(1 + (gx ** 2 + gy ** 2) * (v.scale / k) ** 2)
+            says = np.ones(code.shape, np.uint8)
+            no_say(c, n, says, 1)
             _, cc, st, at = cv2.connectedComponentsWithStats(cv2.dilate(np.isin(code, shiny).astype(np.uint8), np.ones((3, 3))))
             ax, _, dr = vp.VIEW_AXES[n]
             for i in range(1, len(st)):
@@ -398,14 +434,16 @@ class Painter:
                 if m.sum() < 12:
                     continue
                 u, h = (at[i] * k - v.translation) / v.scale
-                found.append((float(np.median(facing[m])) + .15 * (n == 'front'), n, i, ax * u + dr * np.median(Z[m]) + np.array([0, 0, -h]), cc, int(np.bincount(code[m & (code > 0)]).argmax())))
+                face = float(np.median(facing[m])) + .15 * (n == 'front') if says[m].mean() > .5 else -1.   # known of, but not its to paint
+                found.append((face, n, i, ax * u + dr * np.median(Z[m]) + np.array([0, 0, -h]), cc, int(np.bincount(code[m & (code > 0)]).argmax())))
         kept, off = [], {}
         front = [q[3] for q in found if q[1] == 'front']
         for one in sorted(found, key=lambda q: -q[0]):
             face, n, i, at, cc, _ = one
-            if n != 'front' and not any(np.linalg.norm(at - p) < apart * c.k for p in front):
+            same = which(at, front, apart * c.k)
+            if same is None:
                 continue                                              # nothing the drawing knows of
-            if face > .5 and not any(m != n and np.linalg.norm(at - p) < apart * c.k for _, m, _, p, _, _ in kept):
+            if face > .5 and not any(q[1] != n and which(q[3], front, apart * c.k) == same for q in kept):
                 kept.append(one)
                 views[n].metal[cc == i] = one[5]
             else:
@@ -480,6 +518,8 @@ class Painter:
             if c.opt('maps', 'redrawn') == 'exact':        # nor is a lock's edge and its shadow part of the skin or shirt under it
                 low = np.arange(2048)[:, None] > (0 if n != 'front' else 2 * (c.face[36:48, 1].max() - c.head_box[1]) * 1024 / c.head_box[2])
                 seg[(cv2.dilate((seg == HAIR).astype(np.uint8), np.ones((15, 15))) > 0) & (seg != HAIR) & low] = 0
+            if n != 'front' and c.opt('collar', 'close-up') == 'body':
+                seg[seg == CLOTH] = 0                       # its coat is made up, without the trims; the body's own pictures have them
             hair = np.median(im[seg == HAIR], 0)
             tone = hair if n == 'front' else tone
             im[seg == HAIR] = np.clip(im[seg == HAIR] * np.clip(tone / np.maximum(hair, .01), .75, 1.4), 0, 1)     # one head, one hair colour

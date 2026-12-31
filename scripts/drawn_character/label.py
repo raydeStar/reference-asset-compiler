@@ -773,7 +773,7 @@ def trace_metal(c, code, solid):
         soft = cv2.GaussianBlur(got.astype(np.float32), (0, 0), 1.2 * k) > .5
         out[y0:y1, x0:x1] |= soft.astype(np.uint8) * 255
     for g in c.opt('level', None) or []:                        # what is raised there is the metal, and a ring has a middle
-        if g.get('raised'):
+        if g.get('raised') and g.get('in', 'front') == 'front':
             here = np.zeros_like(out)
             cv2.fillPoly(here, [np.round(np.array(g['points'], float) * k).astype(np.int32)], 1)
             _, cc = cv2.connectedComponents((out > 0).astype(np.uint8))

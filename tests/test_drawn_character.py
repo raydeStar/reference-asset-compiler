@@ -1187,9 +1187,11 @@ def test_the_build_mends_spots_and_trims_after_the_redraw(tmp_path, monkeypatch)
     monkeypatch.setenv("RAC_COMFY_ROOT", str(tmp_path))
     monkeypatch.setattr(build, "find_blender", lambda: "blender")
     path = tmp_path / "character.json"
-    path.write_text(json.dumps({"settings": {"redraw": "on", "again": [{}], "trims": [{}]}}))
+    path.write_text(json.dumps({"settings": {"redraw": "on", "again": [{}], "trims": [{}], "plain": [{}], "hairline": [{}]}}))
     ran = [Path(c[3]).name + (" again" if "--again" in c else "") for c in build.commands("gaps", path, None) if len(c) > 3 and str(c[3]).endswith(".py")]
-    assert ran[:4] == ["redraw.py", "redraw.py again", "trims.py", "paint.py"]
+    assert ran[:5] == ["redraw.py", "plain.py", "redraw.py again", "trims.py", "paint.py"]
+    ran = [Path(c[3]).name for c in build.commands("paint", path, None)[1:] if len(c) > 3 and str(c[3]).endswith(".py")]
+    assert ran[:4] == ["hairline.py", "plain.py", "trims.py", "paint.py"]
 
 
 def test_what_no_picture_reached_takes_the_cloth_beside_it():
@@ -1208,3 +1210,163 @@ def test_what_no_picture_reached_takes_the_cloth_beside_it():
     dirty[hole] = 90
     got = redraw.closed(SimpleNamespace(soft=soft, ok=ok), dirty, kind, hole)
     assert np.allclose(got[hole], 200, atol=.5) and np.array_equal(got[~hole], dirty[~hole])          # not the trousers' colour
+
+
+def test_a_badge_on_a_sleeve_is_levelled_from_the_side(tmp_path):
+    import pieces
+    (tmp_path / "body").mkdir()
+    (tmp_path / "body/views.json").write_text(json.dumps({"left": [1000., 500., 1500., .9]}))
+    n = 161
+    y, z = np.meshgrid(np.linspace(-.08, .08, n), np.linspace(.92, 1.08, n))
+    x = .3 + .1 * y + .012 * (np.hypot(y, z - 1) < .01)                 # the left sleeve, with a lump on it
+    P, i = np.c_[x.ravel(), y.ravel(), z.ravel()], np.arange(n * n).reshape(n, n)
+    T = np.concatenate([np.stack([i[:-1, :-1], i[:-1, 1:], i[1:, 1:]], -1).reshape(-1, 3), np.stack([i[:-1, :-1], i[1:, 1:], i[1:, :-1]], -1).reshape(-1, 3)])
+    box = [[455, 470], [545, 470], [545, 530], [455, 530]]
+    c = SimpleNamespace(S=800., cx=400., floor=1400., f=lambda k: str(tmp_path / k), opt=lambda k, d: [{"in": "left", "points": box, "raised": [{"ring": [525, 500, 8], "half": 2, "mm": 3}]}])
+    pieces.head_rules, was = lambda z, X: np.full(len(X), -1.), pieces.head_rules
+    try:
+        got = pieces.levels(c, {"body_V": P, "body_T": T, "head_V": P[:3], "head_T": T[:0]})
+    finally:
+        pieces.head_rules = was
+    H, (x0, z0, cell) = got["level0_H"], got["level0_at"]
+    at = lambda px, py: H[int((z0 - (1500 - py) / 1000) / cell), int(((px - 500) / 1000 - x0) / cell)]  # noqa: E731
+    assert got["level0_side"].tolist() == [1, 1, 0, -1]                 # across is y, away from the picture is -x
+    assert abs(at(500, 500) + .3) < .0025 and at(533, 500) < -.3 - .1 * .033 - .0015
+
+
+def test_a_smudge_goes_and_the_folds_stay():
+    import plain
+    own = np.array([80., 3, 6])
+    L = np.array([[80., 3, 6], [76, 3.5, 6.5], [84, 3, 6], [50, 14, 24]])      # cloth, a fold, a light, a brown smudge
+    out = plain.cleaned(L, own)
+    assert np.abs(out[:3] - L[:3]).max() < .6
+    assert out[3, 0] >= 73 and np.abs(out[3, 1:] - own[1:]).max() <= 1.5
+
+
+def test_a_hand_keeps_its_knuckles_even_and_its_thumb_whole():
+    pytest.importorskip('cv2')
+    import measure
+    kn = np.array([[840., 759], [820, 771], [813, 774], [788, 776]])
+    got = measure.in_a_row(kn)
+    assert np.array_equal(got[[0, 1, 3]], kn[[0, 1, 3]]) and abs(got[2, 0] - 803.6) < .1
+    mask = np.zeros((100, 200), bool)
+    mask[40:60, 10:150] = True
+    h = np.zeros((21, 2))
+    h[2:5] = [[60, 50], [70, 50], [130, 50]]
+    out = measure.whole_thumb(h, mask)
+    assert 144 <= out[4, 0] <= 149 and 98 < out[3, 0] < 108                 # out to its end, and bent in the middle
+    h[2:5] = [[60, 50], [105, 50], [146, 50]]
+    assert np.abs(measure.whole_thumb(h.copy(), mask) - h).max() < 1.5       # a thumb found whole stays
+
+
+def test_fingers_grow_round_and_not_long():
+    pytest.importorskip('numba')
+    import pieces
+    J = np.zeros((21, 3))
+    for f in range(5):
+        J[1 + 4 * f:5 + 4 * f] = np.c_[np.full(4, f * .02), np.zeros(4), -np.arange(4) * .02]
+    ix = {f'{f}_0{q}_l': 3 * i + q - 1 for i, f in enumerate(pieces.FINGERS) for q in (1, 2, 3)}
+    V = np.array([[.028, 0, -.03], [.02, .008, -.03], [.028, 0, -.03]])
+    w = np.zeros((3, 15))
+    w[:2, ix['index_02_l']] = 1                                               # the third belongs to the palm
+    got = pieces.thicker(V, w, ix, 'l', J, 1.5)
+    assert np.allclose(got, [[.032, 0, -.03], [.02, .012, -.03], [.028, 0, -.03]])
+
+
+def test_the_skin_between_two_fingers_moves_evenly():
+    pytest.importorskip('numba')
+    import pieces
+    n = 41
+    V = np.c_[np.repeat(np.arange(n), 2) * .002, np.zeros(2 * n), np.tile([0, .002], n)]
+    a = np.arange(0, 2 * n - 2, 2)
+    T = np.r_[np.c_[a, a + 2, a + 1], np.c_[a + 1, a + 2, a + 3]]
+    w = np.zeros((len(V), 15))
+    w[:, 1] = np.clip((np.repeat(np.arange(n), 2) - 17) / 6, 0, 1)
+    grown = V + np.c_[np.zeros(len(V)), .004 * (w[:, 1] > .5), np.zeros(len(V))]
+    got = pieces.web(V, grown, T, w)
+    step = lambda Q: np.abs(np.diff(Q[::2, 1])).max()  # noqa: E731
+    assert step(got) < .4 * step(grown)
+    assert np.allclose(got[[0, -1]], grown[[0, -1]])
+
+
+def test_shaded_fingertips_belong_to_the_drawn_hand():
+    pytest.importorskip('numba')
+    import paint
+    arm, bare = np.zeros((120, 60), np.uint8), np.zeros((120, 60), np.uint8)
+    arm[10:50, 20:30] = 1
+    bare[10:70, 20:30] = 1                                                     # its tip, in shadow
+    bare[60:70, 45:55] = 1                                                     # something else bare
+    got = paint.whole_hand(arm, bare, 30)
+    assert got[10:70, 20:30].all() and got.sum() == 600
+    assert paint.whole_hand(arm, bare, 10)[61:].sum() == 0
+
+
+def test_a_button_is_known_by_the_nearest_drawn_one():
+    pytest.importorskip('numba')
+    import paint
+    row = [np.array([0, 0, z]) for z in (1.22, 1.16, 1.11)]
+    assert [paint.which(np.array([.01, 0, z]), row, .08) for z in (1.21, 1.165, 1.10)] == [0, 1, 2]
+    assert paint.which(np.array([.3, 0, 1.2]), row, .08) is None and paint.which(row[0], [], .08) is None
+
+
+def test_smoothing_eases_lumps_inside_its_outline_only():
+    pytest.importorskip('numba')
+    pytest.importorskip('cv2')
+    import types
+
+    import pieces
+    n = 60
+    x, z = np.meshgrid(np.arange(n), np.arange(n), indexing='ij')
+    P = np.c_[x.ravel() / 100, .004 * (np.indices((n, n)).sum(0).ravel() % 4 < 2), z.ravel() / 100]
+    a = (np.arange(n - 1)[:, None] * n + np.arange(n - 1)).ravel()
+    T = np.r_[np.c_[a, a + n, a + 1], np.c_[a + 1, a + n, a + n + 1]]
+    area = [{'points': [[0, 0], [300, 0], [300, 590], [0, 590]], 'rounds': 40}]
+    c = types.SimpleNamespace(S=1000., cx=0., floor=590., opt=lambda name, other: area)
+    Q = pieces.smoothed(c, P, T)
+    left, right = (P[:, 0] > .05) & (P[:, 0] < .25) & (P[:, 2] > .05) & (P[:, 2] < .5), P[:, 0] > .31
+    assert np.ptp(Q[left, 1]) < .3 * np.ptp(P[left, 1]) and np.array_equal(Q[right], P[right])
+    area[0]['points'] = [[2000, 0], [2100, 0], [2100, 90]]
+    with pytest.raises(SystemExit, match='SMOOTH'):
+        pieces.smoothed(c, P, T)
+
+
+def test_a_long_coat_is_not_torn_at_the_hips():
+    pytest.importorskip('numba')
+    from common import trunk_ends
+    out = trunk_ends(np.linspace(.3, .6, 301), .19, .27)
+    assert out[0] == .27 and out[-1] == .19 and np.abs(np.diff(out)).max() < .001
+    assert (trunk_ends(np.array([.3, .6]), .19, .1) == .19).all()
+
+
+def test_a_dark_coat_below_dark_hair_is_not_hair():
+    pytest.importorskip('numba')
+    import paint
+    k, worn = np.array([1, 2, 2, 1, 0], np.uint8), np.array([1, 1, 0, 0, 1], np.uint8)
+    assert paint.not_worn(k, worn, True).tolist() == [0, 0, 2, 1, 0]
+    assert paint.not_worn(k, worn, False).tolist() == [0, 2, 2, 1, 0]
+
+
+def test_a_picture_has_no_say_where_skip_outlines_it():
+    pytest.importorskip('numba')
+    import paint
+    c = SimpleNamespace(opt=lambda name, default: [{'in': 'front', 'points': [[10, 10], [20, 10], [20, 20], [10, 20]]}])
+    front, left = np.ones((80, 80), np.uint8), np.ones((80, 80), np.uint8)
+    paint.no_say(c, 'front', front, 2)
+    paint.no_say(c, 'left', left, 2)
+    assert not front[22:39, 22:39].any() and front[:18].all() and front[44:].all()
+    assert left.all()
+
+
+def test_a_hairline_ends_in_tips_and_is_solid_at_its_roots():
+    import hairline
+    root = np.zeros((400, 600), bool)
+    root[60:220, 60:540] = True
+    own = np.full((400, 600, 3), .1, np.float32)
+    colour, cover = hairline.strands(root, [0, 1], 20, own)
+    assert cover[110:160, 100:500].min() > .9                           # no skin shows between the roots
+    full = [(cover[y, 60:540] > .5).mean() for y in (225, 265, 305, 380)]
+    assert full[0] > full[1] > full[2] > full[3] == 0                   # below the outline ever fewer tips, and not far
+    im = np.zeros((90, 90, 3), np.float32) + np.linspace(.4, .6, 90, dtype=np.float32)[None, :, None]
+    known = np.ones((90, 90), bool)
+    known[30:60, 30:60] = False
+    assert np.abs(hairline.filled(np.where(known[..., None], im, 0), known) - im).max() < .05

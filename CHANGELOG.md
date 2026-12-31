@@ -16,6 +16,16 @@ and any attached wheel.
   reach the cloth behind a cuff and the inside of a collar.
 - Drawn characters: `trims` carries a trim on where no picture shows it, and `again` has named spots of the finished clothes drawn
   once more with everything else held still.
+- Drawn characters: `hairline` ends sideburns and napes in strands and takes hair painted on a bare cheek back to skin,
+  `plain` takes smudges and flecks off plain cloth, and `level` works on the side and back pictures too, for a badge on a sleeve.
+  `skip` keeps one picture from painting a place the others see better.
+- Drawn characters: with `"maps": "exact"` a dark coat below dark hair is no longer taken for hair, so piping on the shoulders and collar
+  is painted. With `"collar": "body"` the made-up coat in the side and back close-ups is left out.
+- Drawn characters: with `"maps": "exact"` the shaded fingertips of the side pictures are no longer painted on the coat behind them.
+- Drawn characters: bare hands take the thickness of their fingers from the drawing, a thumb's middle joint found too near its
+  knuckle is put right, and the hand joins the forearm without a ring. Buttons closer together than 8 cm are all painted.
+- Drawn characters: fitting no longer tears a long coat across its front at hip height, and `smooth` says so when its outline
+  touches nothing.
 - Drawn characters: ears, laces, clasps and hems can be moved onto the sculpted ones by
   points read off a grid, a clasp or seam is no longer painted twice, and
   `"redraw": "on"` draws what no picture saw over pictures of the finished sculpt.

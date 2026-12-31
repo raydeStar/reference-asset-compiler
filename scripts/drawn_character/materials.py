@@ -321,14 +321,14 @@ def said(painter, P, N, kind, names):
     """What the setting `worn` says is worn where no picture sees: on a hip behind the hanging arm, on the inside of a flap (`away`; a number
     takes its rim in too), on the leg close `behind` it. `out`: only what stands
     out so many metres from the middle, `to`: only what stands out no further than that.
-    `arm`: a forearm's garments too, else left alone, for the coat close behind a cuff.
+    `arm`: a forearm's garments too, else left alone, for the coat close behind a cuff. A `plain` place that is `whole` counts too.
     Returns the garments, and which points take the garment's plain colour."""
     c, kind, plain = painter.c, kind.copy(), np.zeros(len(P), bool)
     arm = on_an_arm(c, P)
-    for g in c.opt('worn', None) or []:
+    for g in [*(c.opt('worn', None) or []), *(q for q in c.opt('plain', None) or [] if q.get('whole'))]:
         v, m = painter.body[g['in']], [i for i, k in enumerate(names) if g['what'] in k]
         if len(m) != 1:
-            raise SystemExit(f"WORN: \"{g['what']}\" fits {len(m)} of the materials, not one.")
+            raise SystemExit(f"WORN or PLAIN: \"{g['what']}\" fits {len(m)} of the materials, not one.")
         i, px, d, cos, k = outline(painter, g, P, N, arm)
         if g.get('away') or g.get('behind'):                           # the back of the sheet that picture sees, or what is close behind it
             y, x = (px[i, ::-1] * k).astype(int).T
