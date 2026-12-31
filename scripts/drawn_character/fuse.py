@@ -44,7 +44,14 @@ for e in ('ear_l', 'ear_r'):
         h = h * (1 - t) + q * t - .001 * t * (1 - t)
 x, zz = np.abs(np.arange(lo[0], hi[0]) * voxel)[:, None, None], (np.arange(lo[2], hi[2]) * voxel)[None, None, :]
 w = np.minimum(zz - zs, xs - x)
-if 'chin' in z:                                        # common.head_rules, on the grid
+if 'apart' in z:                                       # common.head_rules, on the grid
+    A, at = z['apart'], z['apart_at']
+    for k in range(3):                                 # linear in between, one direction at a time
+        p = np.clip((np.arange(lo[k], hi[k]) * voxel - at[k]) / at[3], 0, A.shape[k] - 1.001)
+        i, f = p.astype(int), (p % 1).astype(np.float32).reshape([-1 if j == k else 1 for j in range(3)])
+        A = np.take(A, i, k) * (1 - f) + np.take(A, i + 1, k) * f
+    w = np.minimum(w, A)
+if 'chin' in z:
     w = np.maximum(w, zz - z['chin'])
 w = np.clip(.5 + w / fade, 0, 1).astype(np.float32)
 w = w * w * (3 - 2 * w)

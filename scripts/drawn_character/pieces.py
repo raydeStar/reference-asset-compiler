@@ -11,7 +11,7 @@ import sys
 
 import cv2
 import numpy as np
-from common import CLOTH, CORES, HAIR, SKIN, Character, at_neckline, averaging, big_pieces, compact, drawn_shape, graph, head_rules, islands, look, normals, zbuf
+from common import CLOTH, CORES, HAIR, SKIN, Character, at_neckline, averaging, big_pieces, compact, drawn_shape, graph, head_rules, islands, look, normals, on_the_neck, zbuf
 from joblib import Parallel, delayed
 from joblib.externals.loky import get_reusable_executor
 from reference_asset_compiler import template_hands as th
@@ -146,26 +146,43 @@ def drape(c, P, T, fr, bare=()):
     return P
 
 
-def onto_body(c, P, T, B, BT, bare=(), hair=None):
-    """Where the close-up head meets the body scan it leans onto the body's own shirt. Returns the join too, and the height
-    above which all of the close-up counts."""
+def apart(P, lab, B, lb, zs, cell=.004):
+    """On a grid round the head: above 0 nearer to skin and hair than to cloth, in metres from the middle between them. With
+    `collar: body` the close-up rules there only. Its own copy of a standing collar, cut off flat, never lies on the body's."""
+    high = B[:, 2] > zs
+    own = cKDTree(np.concatenate([P[lab != CLOTH], B[high & (lb != 0)]]))
+    worn = cKDTree(np.concatenate([P[lab == CLOTH], B[(B[:, 2] > zs - .1) & (lb == 0)]]))
+    lo, hi = P.min(0) - .03, P.max(0) + .03
+    ax = [np.arange(a, b, cell) for a, b in zip(lo, hi)]
+    q = np.stack(np.meshgrid(*ax, indexing='ij'), -1).reshape(-1, 3)
+    d = (worn.query(q, workers=CORES)[0] - own.query(q, workers=CORES)[0]) / 2
+    return {'apart': d.reshape([len(a) for a in ax]).astype(np.float32), 'apart_at': np.array([*lo, cell])}
+
+
+def onto_body(c, P, T, B, BT, bare=(), hair=None, lab=None, lb=None):
+    """Where the close-up head meets the body scan it leans onto the body's own shirt. Returns the join too, the height
+    above which all of the close-up counts, and what `apart` found."""
     N, NB = normals(P, T), normals(B, BT)
     zs = P[:, 2].min() + .013
     if c.creature:                                   # a big head's close-up shows his elbows too: it rules from the shoulders up
         zs = max(zs, c.joint('l_shoulder')[1])
     xs = np.percentile(np.abs(P[(P[:, 2] < zs + .01) & (P[:, 2] > zs - .02), 0]), 99.5) - .022
-    over = c.chin_z
+    over, room = c.chin_z, {}
+    if c.opt('collar', 'close-up') == 'body':        # the join goes round the neck, under the chin
+        zs = max(zs, c.chin_z - .035 * c.r)
+        room = apart(P, lab, B, lb, zs)
+        over = max(over, np.percentile(B[lb == 0, 2], 99.99) + .02)      # a standing collar is higher than the chin
     if len(bare):                                    # clear of an armhole, where two scans never quite agree, but with all of a wide head of hair
         far = np.abs(c.joint('l_shoulder')[0])
         q = (np.abs(np.abs(B[:, 0]) - far) < .01) & (B[:, 2] < c.joint('l_shoulder')[1] + .08)
         xs, over = min(xs, .8 * far), min(over, B[q, 2].max() + .012)
 
     def inside(X):                                   # above 0 the head's scan rules, below it the body's
-        low = np.minimum(X[:, 2] - zs, xs - np.abs(X[:, 0]))
+        low = head_rules({'join': (zs, xs, 0), **room}, X)
         return np.maximum(low, X[:, 2] - over) if len(bare) else low
     in_ = inside(P)
     near = np.flatnonzero(in_ < .10)
-    pick = near[np.abs(in_[near]) < .012]
+    pick = near[(np.abs(in_[near]) < .012) & ((lab[near] == SKIN) if room else True)]
     pick = np.random.default_rng(1).choice(pick, min(4000, len(pick)), replace=False)
     d, j = cKDTree(np.c_[B, NB * .02]).query(np.c_[P[pick], N[pick] * .02], workers=CORES)
     o = B[j] - P[pick]
@@ -182,7 +199,7 @@ def onto_body(c, P, T, B, BT, bare=(), hair=None):
         w = w * ~hair[near]
     P = P.copy()
     P[near] += mv * (w * w * (3 - 2 * w))[:, None]
-    return P, (zs, xs, .012), over
+    return P, (zs, xs, .012), over, room
 
 
 def own_hands(c, B, fr):
@@ -429,8 +446,8 @@ def prepare(c):
     B, T, lb, fr = drape(c, b['P'].astype(float), b['T'], b['fr'], b['bare']), b['T'], b['l'], b['fr']
     B = no_lip(B, T, np.ptp(B[:, 2]))
     np.savez(c.f('body/clean.npz'), P=B.astype(np.float32), T=T, l=lb, fr=fr, sure=b['sure'], bare=b['bare'])
-    P, join, over = onto_body(c, P, HT, B, T, b['bare'], lab == HAIR)
-    d = {'body_V': B.astype(np.float32), 'body_T': T, 'head_V': P.astype(np.float32), 'head_T': HT, 'head_l': lab, 'head_s': h['sure'], 'join': np.array(join), 'chin': np.array(over)}
+    P, join, over, room = onto_body(c, P, HT, B, T, b['bare'], lab == HAIR, lab, lb)
+    d = {'body_V': B.astype(np.float32), 'body_T': T, 'head_V': P.astype(np.float32), 'head_T': HT, 'head_l': lab, 'head_s': h['sure'], 'join': np.array(join), 'chin': np.array(over), **room}
     if (c.work / 'head/ears.npz').exists():
         e = np.load(c.f('head/ears.npz'))
         for s in 'lr':
@@ -519,6 +536,8 @@ def cut_up(c):
         Z = zbuf(at - .5, dep, T, int(at[:, 1].max()) + 2, 400)
         x, y = np.clip(at[:, 0].astype(int), 0, 399), at[:, 1].astype(int)
         w = (lab != 2) * trust * np.clip(2 - (dep - Z[y, x]) / .010, 0, 1)                 # what the viewer sees, ledges and their undersides too
+        if c.opt('collar', 'close-up') == 'body':
+            w = w * on_the_neck(P, normals(P, T), H[z['head_l'] == SKIN], c.chin_z, c.r)
         s = np.clip(.5 + far / .012, 0, 1)
         F = F * (1 - w[:, None]) + w[:, None] * np.stack([1 - s, s, 0 * s], 1)
         P = ease(P, T, w * np.clip(far / .002, 0, 1), 500)                    # the scan's own, higher, collar edge is not on his chest

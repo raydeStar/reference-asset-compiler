@@ -301,7 +301,8 @@ def by_the_creases(painter, P, N, kind, sure, side, names, rounds=1000):
 def said(painter, P, N, kind, names):
     """What the setting `worn` says is worn where no picture sees: on a hip behind the hanging arm, on the inside of a flap (`away`; a number
     takes its rim in too), on the leg close `behind` it. `out`: only what stands
-    out so many metres from the middle.
+    out so many metres from the middle, `to`: only what stands out no further than that.
+    `arm`: a forearm's garments too, else left alone, for the coat close behind a cuff.
     Returns the garments, and which points take the garment's plain colour."""
     c, kind, plain = painter.c, kind.copy(), np.zeros(len(P), bool)
     arm = on_an_arm(c, P)
@@ -312,7 +313,7 @@ def said(painter, P, N, kind, names):
         k = v.image.shape[0] / cv2.imread(c.f(f"body/map-{g['in']}.png"), 0).shape[0]
         px, d, cos = v.pixels(P) / k, v.depth(P), N @ -vp.VIEW_AXES[g['in']][2]
         (x0, y0), (x1, y1) = np.min(g['points'], 0), np.max(g['points'], 0)
-        i = np.flatnonzero((px > [x0, y0]).all(1) & (px < [x1, y1]).all(1) & ~arm & (d < (np.inf if g.get('behind') else -g.get('out', 0))))
+        i = np.flatnonzero((px > [x0, y0]).all(1) & (px < [x1, y1]).all(1) & (~arm | bool(g.get('arm'))) & (d < (np.inf if g.get('behind') else -g.get('out', 0))) & (d > -g.get('to', np.inf)))
         shape = np.zeros((int(y1 - y0) * 4 + 5, int(x1 - x0) * 4 + 5), np.uint8)
         cv2.fillPoly(shape, [np.round((np.array(g['points'], float) - [x0, y0]) * 4).astype(np.int32)], 1)
         at = ((px[i] - [x0, y0]) * 4).astype(int)

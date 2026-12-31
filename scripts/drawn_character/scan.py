@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -22,6 +23,7 @@ REPO = HERE.parents[1]
 sys.path[:0] = [str(HERE.parent), str(REPO / 'src')]
 from rac_env import find_blender  # noqa: E402
 
+from reference_asset_compiler.gpu_reservation import RESERVED  # noqa: E402
 from reference_asset_compiler.trellis2 import generator  # noqa: E402
 
 PICTURES = {'body': {'front': 'front', 'left': 'left', 'back': 'back'},
@@ -110,6 +112,30 @@ def trellis(spec, work, parts):
                 raise SystemExit(f'no scan of the {part}; see {work / "scan/run/run.log"}')
 
 
+def launch(command, log, out, patience=120, tries=3, **how):
+    """Run the launcher and give its exit code. One that holds the graphics card but has not made `out` after `patience` seconds
+    has frozen in its own checks: no scan has begun, so it is closed and started again. A scan that has begun is never repeated."""
+    for n in range(1, tries + 1):
+        with open(log, 'w', encoding='utf-8') as f:
+            p, since = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, **how), None
+            while True:
+                try:
+                    return p.wait(2)
+                except subprocess.TimeoutExpired:
+                    pass
+                if out.exists():
+                    return p.wait()
+                if since is None and RESERVED in log.read_text(encoding='utf-8', errors='replace'):
+                    since = time.monotonic()
+                if since is not None and time.monotonic() - since > patience:
+                    break
+            p.kill()                                          # its job object takes everything below it along
+            p.wait()
+        log.replace(log.with_name(f'{log.stem}-frozen{n}.log'))
+        print(f'the launcher froze before the scan began (try {n} of {tries})', flush=True)
+    raise SystemExit(f'the launcher froze {tries} times before the scan began; no scan was run. See {log.parent}')
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('character')
@@ -128,10 +154,9 @@ def main():
     (work / 'candidates').mkdir(exist_ok=True)
     for part in [a.part] if a.part else PICTURES:
         folder, out = request(spec, work, part)
-        with open(folder / 'run.log', 'w', encoding='utf-8') as log:
-            code = subprocess.call([sys.executable, str(REPO / 'src/reference_asset_compiler/gpu_reservation.py'), '10000',
-                                    shutil.which('pwsh') or 'powershell', '-NoProfile', '-File', str(repo / 'scripts/run_hy3d_geometry.ps1'),
-                                    '-Request', str(folder / 'request.json')], cwd=repo, env=env, stdout=log, stderr=subprocess.STDOUT)
+        code = launch([sys.executable, str(REPO / 'src/reference_asset_compiler/gpu_reservation.py'), '10000',
+                       shutil.which('pwsh') or 'powershell', '-NoProfile', '-File', str(repo / 'scripts/run_hy3d_geometry.ps1'),
+                       '-Request', str(folder / 'request.json')], folder / 'run.log', out, cwd=repo, env=env)
         if code or not (out / 'candidate.glb').exists():
             raise SystemExit(f'the {part} scan did not finish (exit {code}); see {folder / "run.log"}')
         (work / part).mkdir(exist_ok=True)

@@ -13,7 +13,7 @@ import codes as codes_
 import cv2
 import ears
 import numpy as np
-from common import (CLOTH, CORES, HAIR, SKIN, Character, at_neckline, averaging, backdrop_mask, big_pieces, coarse, drawn_shape, graph, islands, look, normals,
+from common import (CLOTH, CORES, HAIR, SKIN, Character, at_neckline, averaging, backdrop_mask, big_pieces, coarse, drawn_shape, graph, islands, look, normals, on_the_neck,
                     settle, vote, vp, zbuf)
 from scipy import ndimage, sparse
 from scipy.sparse.csgraph import breadth_first_order, connected_components, maximum_flow
@@ -429,6 +429,18 @@ def whole_ears(c, segs, P, T, view):
     return P, foot
 
 
+def by_marks(c, view, P):
+    """The side close-up laid on by the setting `side_face`: the heights of its pupil and of the underside of its chin, and where its
+    nose ends, in pixels of a picture 1024 across. For a face whose drawn profile is not the sculpted one."""
+    eye, chin, nose = c.opt('side_face', None)
+    z = (c.floor - c.face[36:48, 1].mean()) / c.S
+    s = (chin - eye) / (z - c.chin_z)
+    face = P[(np.abs(P[:, 0]) < .01 * c.r) & (P[:, 2] > c.chin_z) & (P[:, 2] < z)]
+    x = vp.VIEW_AXES['left'][0] @ face[face[:, 1].argmin()]
+    print(f'side close-up by its marks: {s / view.scale:.2f} times the size its outline gave')
+    return vp.View('left', view.image, s, np.eye(2), np.array([nose - s * x, chin + s * c.chin_z]), mask=view.mask)
+
+
 def label_head(c, segs):
     z = np.load(c.f('head/placed.npz'))
     P, T = z['P'].astype(float), z['T']
@@ -442,6 +454,10 @@ def label_head(c, segs):
     vv, vt = coarse(P, T, .002)
     V['left'], err = vp.register_profile(V['left'], vv, vt, hz(1.52), hz(1.42))
     print('profile off by px', round(err, 2))
+    if c.opt('side_face', None):
+        V['left'] = by_marks(c, V['left'], P)
+    elif err > 12:
+        print('LOOK: the side close-up does not fit the sculpted face; ear, jaw and hair will be painted in the wrong place. Set "side_face"')
     P, foot = whole_ears(c, segs, P, T, V['left'])
     N = normals(P, T)
     json.dump({'front': [F.scale, *F.translation], **{n: [v.scale, *map(float, v.translation)] for n, v in V.items()}}, open(c.f('head/views.json'), 'w'))
@@ -805,6 +821,8 @@ def neckline(c, front, code=None):
     far = cv2.distanceTransform(skin.astype(np.uint8), cv2.DIST_L2, 5) - cv2.distanceTransform((~skin).astype(np.uint8), cv2.DIST_L2, 5)
     far = cv2.GaussianBlur(far, (0, 0), 3) / up / S
     trust = np.clip((.07 * c.r - (tip - np.arange(h)) / up / S) / (.025 * c.r), 0, 1)[:, None] * np.ones(w)
+    if c.opt('collar', 'close-up') == 'body':                # no close-up tells there: the drawing does, all the way up
+        trust[:] = np.clip(np.arange(h) / up / S / (.03 * c.r), 0, 1)[:, None]      # fading out: a hard edge there tears the skin
     if tip > h - 4 or tip < 8:                               # no collar at all, or a bare chest: nothing to find here
         trust[:] = 0
     z_tip = (c.floor - y0 - tip / up) / S
@@ -1045,12 +1063,14 @@ def label_body(c, segs, hP, hl):
         cuffs[s] = co.tolist()
     # round the neck the close-up decides
     low = max(hz(1.30), c.joint('l_shoulder')[1]) if c.creature else hz(1.30)      # a big head's scale would reach his elbows
+    if c.opt('collar', 'close-up') == 'body':                                      # the shirt's opening and its collar are the body's own
+        low = max(low, c.chin_z - .035 * r)
     hi = np.flatnonzero(zz > low)
     _, j = cKDTree(hP[::2]).query(P[hi], workers=CORES)
     h2 = hl[::2][j]
     q = np.where(h2 == SKIN, 1, np.where(h2 == HAIR, 2, 0))
     q[(P[hi, 2] > hz(1.41)) & (h2 != CLOTH)] = 2
-    q[P[hi, 2] > hz(1.475)] = 2
+    q[(P[hi, 2] > hz(1.475)) & ((h2 != CLOTH) | (c.opt('collar', 'close-up') != 'body'))] = 2
     q[(np.abs(P[hi, 0]) > .13 * r) & (P[hi, 2] < (c.chin_z if c.creature else np.inf))] = 0
     lab[hi] = q
     lab = islands(lab, g, 3000)
@@ -1070,6 +1090,8 @@ def label_body(c, segs, hP, hl):
         far, trust = at_neckline(c, P)
         q = (trust > .5) & (P[:, 1] < mid) & (P[:, 1] < Z[np.clip(px[:, 1].astype(int), 0, len(Z) - 1), np.clip(px[:, 0].astype(int), 0, Z.shape[1] - 1)] + .006)
         lab[q] = far[q] > 0
+        if c.opt('collar', 'close-up') == 'body':                                  # the inside of the collar shows in the opening as well
+            lab[q] = (far[q] > 0) & (on_the_neck(P[q], N[q], hP[hl == SKIN], c.chin_z, r) > .5)
     sure = np.clip((np.abs(fr) - .012) / .015, 0, 1)     # a cuff's line is only known to a centimetre
     for s in bare_arms:
         q, skin, known = by_picture(c, s, P, N, T, g, cams, pic)
