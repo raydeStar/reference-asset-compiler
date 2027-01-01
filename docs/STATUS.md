@@ -26,7 +26,7 @@ All are on `main`. No ledger approval changed. Details are in [HANDOFF.md](HANDO
 | [`rac body-live`](BODY_LIVE.md), `rac live-finish` | The artist approved the look | He retests turning and the tongue on his webcam |
 | [`rac body-fit`](BODY_FIT.md) | Default in both rig routes where GNM is set up | No corrected build has moved in a game or been passed |
 | [Drawing to character](DRAWN_CHARACTER.md) | Neighbor (CH-01.1) approved; Porter (CH-01.2) and the goblin, the first creature with a talking face, are built | The artist's review of Porter revision 8, Neighbor revision 7 and goblin revision 6 |
-| Ennix in The Aether Wars | V6 is the game's playable hero, installed at the artist's request | His review in play; the triangle budget failure (137,012) is not waived |
+| Ennix in The Aether Wars | The Ennix painted in parts (`EnnixParts/V2`) is the playable hero and hangs in the tomb's opening, installed at the artist's request on 2026-12-31. The portrait Ennix he replaced is kept whole; `work/ennix-install-20261231/switch.py old` brings him back | The artist's review in play. Fingertips hover slightly on a plank ledge; the shirt's edge against the neck is ragged in close-ups. Nothing is cooked |
 | Remora V28 | Built with automatic hands, hips, climb and glider | Not reviewed in motion; V25 stays her passed build |
 
 The Ennix entries below dated 2026-12-20 and earlier describe review builds from before V6 was installed.

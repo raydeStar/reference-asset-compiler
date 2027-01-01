@@ -304,5 +304,41 @@ if hair_flow_needed():
         key = m.name.replace('.', '_')
         if key in out and out[key].get('base') and is_hair(m.name, job):
             out[key]['flow'], out[key]['flow_report'] = bake_hair_flow(m.name, key)
+
+
+def skin_on_hair():
+    """Skin painted past the hairline, onto the hair's own surface, gets the face's finish (hair_skin.py)."""
+    sys.path.insert(0, str(Path(job['repo_root']) / 'src'))
+    from reference_asset_compiler import hair_skin
+    from reference_asset_compiler.game_review import is_hair
+
+    def pixels(name):
+        image = bpy.data.images.load(str(tex / name), check_existing=False)
+        values = np.empty(len(image.pixels), np.float32)
+        image.pixels.foreach_get(values)
+        return image, values.reshape(image.size[1], image.size[0], -1)
+
+    skins = [out[k]['base'] for k in (n.replace('.', '_') for n in job.get('skin_materials', ()))
+             if k in out and out[k].get('base')]
+    hairs = [m.name.replace('.', '_') for m in bpy.data.materials if is_hair(m.name, job)]
+    if not skins:
+        return
+    colour = hair_skin.typical(pixels(skins[0])[1][..., :3])
+    for key in hairs:
+        if key not in out or not out[key].get('base'):
+            continue
+        image, values = pixels(out[key]['base'])
+        fixed, share = hair_skin.match_skin(values[..., :3], colour, job['skin_look'], job['hair_look'])
+        if share <= 0:
+            continue
+        values[..., :3] = fixed
+        image.pixels.foreach_set(values.ravel())
+        image.filepath_raw = str(tex / out[key]['base'])
+        image.file_format = 'PNG'
+        image.save()
+        out[key]['skin_on_hair_share'] = round(share, 6)
+
+
+skin_on_hair()
 (tex / 'textures.json').write_text(json.dumps(out, indent=1), encoding='utf-8')
 print('GAME_REVIEW_EXPORT', fbx, len(out), 'materials')

@@ -11186,3 +11186,17 @@ one by one, and the line that used to cross his palms is gone. Porter and the fi
 
 Next, if someone takes TRELLIS.2 further: its scan now carries its own colours. They could tell hair from skin at the temples, and
 the side and back drawings could go in as further pictures. No ledger approval changed.
+
+## 2026-12-31 · The Ennix painted in parts is the game's hero
+
+Installed at the artist's request ("Put Ennix in the game", "make sure you dont undo stuff"). The game had moved on since the last
+install: its own move set, sword grip, foot planting and opening were fitted to the portrait Ennix, on another skeleton. All of it was
+made again for the new body in `/Game/AetherWars/Characters/Ennix/Parts`, beside the old. What that took is now a list in
+[GAME_REVIEW_FIXES.md](GAME_REVIEW_FIXES.md). Blades through his body or face: none in 592 frames of running, cutting, blocking,
+jumping and throwing; 11 frames where the left one brushes the coat (the old hero had none). The game's tests pass.
+
+Two faults showed in the tomb and not in the review: skin on the hair's surface lit as hair (now handled by the export,
+`src/reference_asset_compiler/hair_skin.py`) and cloth with Unreal's stock shine (a recipe setting).
+
+Evidence, backups and the way back are in `work/ennix-install-20261231`. The game's own repository was left uncommitted. Not yet seen
+by the artist in play, and not cooked. No ledger approval changed.
