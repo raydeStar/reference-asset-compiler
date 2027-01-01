@@ -55,6 +55,8 @@ reuse an attempt it says which setting differs; build in full then.
 | Trouser knees stick out sideways over the boots, on a character with a long coat | The knee bags out further than `coat.leg_clearance_m`, so the coat's bones carried it | Rebuild from `04-finish`. Since 2026-12-31 a whole sheet is coat or trousers (`sheets_all_coat`, `sheets_all_legs` in `*.coat.json`; expect at least one of each). Both 0: coat and trousers are joined under the belt, raise `leg_clearance_m` |
 | A dark crack between collar and neck when the head turns | The neck follows the head, the shirt the chest | Rebuild from `04-finish`. Since 2026-12-31 the collar moves with the neck for 3 cm from the seam (`collar` in the finish log counts the points) |
 | Every expression on `face.jpg` looks like idle | The game's face keeps an expression of its own (the portrait Ennix's smile) | Rebuild from `07-closeups`. The review now compares the mesh with what it asked for and sets the shapes itself (`set_by_review` in `done.json`). The game's own table still has to be set when the head is installed |
+| A hard orange patch of skin beside the ear, under the sideburn | The painter carried the temple's skin onto the hair's surface, and the hair's settings light it | Rebuild from `05-export`. Since 2026-12-31 the export finds it by the character's own skin colour and gives it the face's finish (`skin_on_hair_share` in `textures.json`) |
+| Cloth shines like satin in torchlight | Cloth without a `specular` of its own takes Unreal's 0.5 | `"material_look": {"Outfit": {"specular": 0.12}}`. Metal buttons keep their shine. A skirt that goes pale only where it swings up into a lamp is the room's light: film it with `viewmode unlit` before changing the paint |
 | Everything is flat grey, once | Shaders were still compiling | Nothing. Take the picture again |
 
 **Recolouring cloth.** `cloth_tint` moves grey and blue cloth and leaves gold, leather and teal detail alone. `tint` is
@@ -83,6 +85,24 @@ review's `/Game/RAC/GameReview/<Name>/<Version>` folder: the game now plays from
 
 Then run the game's own test suite. A new body moves the hands, and Ennix's first install missed a low urn the old hero
 hit. `-Set melee_trace_radius=90` on the install widened his strike; the number is his, so measure yours.
+
+### When the game's hero has a move set of his own
+
+`install_game_review.ps1` puts on what the review made. A game that has gone further since has moves, a grip and scenes
+fitted to the old body, and a plain swap breaks them. Ennix (2026-12-31) needed each of these made again for the new
+body, in a new folder, with the old ones left in place:
+
+1. **Moves and montages.** Retarget the hero's current clips, not the stock ones, and compare the strike times.
+2. **Grip.** Measure the new palms: where the handle sits, which way it points and how far each finger bends. Look for
+   every place the code uses the old hand, aiming included.
+3. **Soles** for the foot planting.
+4. **Scenes that hold him.** Solve the performance again so hands and feet stay on the old marks.
+5. **Clearance.** Count the frames where a blade goes through him, old body first. Ennix's fringe and wider coat needed a
+   guard tilted forward and arms opened a few degrees.
+6. **Checks that look for the old file's name.**
+
+Film the old hero before touching anything, keep both files the install changes, and test the way back before you
+need it.
 
 ## When the table has no row
 
