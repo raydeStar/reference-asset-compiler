@@ -55,11 +55,12 @@ def jaw_fit(rest, opened, teeth):
 def eye_fit(rest, left, up):
     """Two nonparallel turns locate the eyeball even when the mesh is only a corneal cap."""
     use = np.ones(len(rest), bool)
-    for _ in range(12):                     # a ball that keeps its narrow side with the head does not turn as one piece there
+    for share in np.r_[np.linspace(.9, .3, 18), [.3] * 6]:        # narrow eyes show, and turn, less than half their ball
+        # a ball that keeps its narrow side with the head does not turn as one piece there
         (xy, turn, _), (yz, tilt, _) = (fit_hinge(rest[use], m[use], k, strict=False) for m, k in ((left, [0, 1]), (up, [1, 2])))
         off = np.maximum(np.linalg.norm((rest[:, :2] - xy) @ turn.T + xy - left[:, :2], axis=1),
                          np.linalg.norm((rest[:, 1:] - yz) @ tilt.T + yz - up[:, 1:], axis=1))
-        use = off <= max(np.quantile(off, .6), 1e-6)
+        use = off <= max(np.quantile(off, share), 1e-6)
     xy, _, yaw = fit_hinge(rest[use], left[use], [0, 1])
     yz, _, pitch = fit_hinge(rest[use], up[use], [1, 2])
     if abs(xy[1] - yz[0]) > 0.25 * np.ptp(rest[:, 0]):

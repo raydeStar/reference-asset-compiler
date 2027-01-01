@@ -26,7 +26,7 @@ args = sys.argv[sys.argv.index('--') + 1:]
 job = json.loads(Path(args[0]).read_text(encoding='utf-8'))
 out, pose_png = Path(args[1]), Path(args[2])
 sys.path.insert(0, str(Path(job['repo_root']) / 'src'))
-from reference_asset_compiler.game_review import blend_weights, head_chain, is_hair, material_kind, smoothstep  # noqa: E402
+from reference_asset_compiler.game_review import blend_weights, follow_neck, head_chain, is_hair, material_kind, smoothstep  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ink_shells import clear_mouth, follow_outlined  # noqa: E402
 from single_sided import cull_back_faces, single_sided  # noqa: E402
@@ -86,6 +86,37 @@ for i, k in kind.items():
     for b, w in new.items():
         groups[b].add([i], w, 'REPLACE')
     changed[k] += 1
+
+# A collar that is its own surface meets the neck edge to edge. There it moves as the neck does, or a dark crack opens.
+once = {}
+for p, mi in zip(me.polygons, mat_index):
+    if material_kind(mats[mi], job) == 'skin':
+        for a, b in p.edge_keys:
+            once[a, b] = once.get((a, b), 0) + 1
+rim = sorted({i for edge, count in once.items() if count == 1 for i in edge if co[i, 2] > chain['keep_below']})
+cloth = [i for i in range(n) if i not in kind and chain['keep_below'] - .03 < co[i, 2] < chain['head'] + .03]
+changed['collar'] = 0
+if rim and cloth:
+    near_cloth = KDTree(len(cloth))
+    for i in cloth:
+        near_cloth.insert(co[i], i)
+    near_cloth.balance()
+    seam = [i for i in rim if near_cloth.find(co[i])[2] < .004]
+    if seam:
+        seam_at = KDTree(len(seam))
+        for i in seam:
+            seam_at.insert(co[i], i)
+        seam_at.balance()
+        for i in cloth:
+            _, j, far = seam_at.find(co[i])
+            if far > .03:
+                continue
+            old, neck = ({names[g.group]: g.weight for g in me.vertices[v].groups} for v in (i, j))
+            for b in old:
+                groups[b].remove([i])
+            for b, w in follow_neck(old, neck, far).items():
+                groups[b].add([i], w, 'REPLACE')
+            changed['collar'] += 1
 
 # what now carries the chin (it should be the head)
 near = [i for i in front if abs(co[i, 2] - chin_z) < 0.015]

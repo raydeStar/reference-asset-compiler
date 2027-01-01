@@ -33,6 +33,8 @@ GAME_CHAIN = {"pelvis": .5312, "spine_01": .5515, "spine_02": .5885, "spine_03":
               "spine_05": .7816, "neck_01": .8464, "neck_02": .8739, "head": .9005}
 GAME_HIP = .5181
 BODY_README = "gnm/shape/README_BODY.md"
+LOOSE_ARM = 24.            # the same for an upper arm: further off, and a sleeve hides where it is
+SLEEVE = 40.               # and this far off it is no arm
 LOOSE_HAND = 9.            # mm between the fitted hand and the surface, at 1.75 m
 CHECK, WRONG, WRONG_CENTRE = .025, .04, .03     # of the character's height
 
@@ -220,7 +222,7 @@ def believable(run: dict, height: float) -> list[str]:
 
     # Not the neck: a hood or a high collar hides it, and the head and chest either side of it hold it in place.
     checks = (("head", part("head"), 16), ("torso", part("hips", "spine_1", "spine_2", "spine_3"), 24),
-              ("left arm", part("left_arm", "left_elbow"), 24), ("right arm", part("right_arm", "right_elbow"), 24),
+              ("left arm", part("left_arm", "left_elbow"), SLEEVE), ("right arm", part("right_arm", "right_elbow"), SLEEVE),
               ("left leg", part("left_leg", "left_knee"), 24), ("right leg", part("right_leg", "right_knee"), 24))
     return [f"{name}: the body misses the surface by {value:.0f} mm (limit {limit})"
             for name, value, limit in checks if value > limit]
@@ -229,6 +231,13 @@ def believable(run: dict, height: float) -> list[str]:
 def loose_hands(run: dict, height: float) -> set[str]:
     """Wrists not to be judged: a hand that did not lock on slides along the arm (Ennix's beside his coat, 5 cm)."""
     return {f"hand_{s}" for s, side in SIDES if run["off_mm"][f"{side}_hand"] * 1.75 / height > LOOSE_HAND}
+
+
+def loose_arms(run: dict, height: float) -> set[str]:
+    """Joints of an arm in a thick or rolled-up sleeve: it says nothing about that arm, and nothing against the rest of the
+    body. One sleeve 1 mm over the limit had cost Ennix his hips, neck and head."""
+    return {f"{joint}_{s}" for s, side in SIDES for joint in ("upperarm", "lowerarm", "hand")
+            if max(run["off_mm"][f"{side}_{n}"] for n in ("arm", "elbow")) * 1.75 / height > LOOSE_ARM}
 
 
 def judge(rig: dict, fitted: dict, spread: dict, height: float, loose=()) -> list[dict]:
@@ -449,7 +458,7 @@ def run(args: argparse.Namespace) -> dict:
         report.update(status="failed", error=str(exc))
         write_json(out / "body-fit.json", report)
         raise ValueError(f"The body fit failed ({exc}). See {out / 'fit.log'}") from exc
-    rows = [] if why_not else judge(rig, fitted, spread, height, loose_hands(chosen, height))
+    rows = [] if why_not else judge(rig, fitted, spread, height, loose_hands(chosen, height) | loose_arms(chosen, height))
     report.update(chosen_fit={k: chosen[k] for k in ("seed", "start", "loss", "off_mm", "unexplained")},
                   usable=not why_not, why_not=why_not, joints=rows,
                   body_joints={k: [round(float(x), 4) for x in v + np.array([0, floor, 0])] for k, v in fitted.items()})

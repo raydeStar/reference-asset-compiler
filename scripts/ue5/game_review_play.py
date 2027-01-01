@@ -157,7 +157,8 @@ def configure_face(pawn, quiet):
     named = set(JOB['face']['mouth_morph_gain']) | set(blink)
     for table in list(tables.values()) + list(visemes.values()):
         named |= set(table)
-    STATE['face'] = {'component': face, 'tables': tables, 'visemes': visemes, 'blink': blink,
+    STATE['face'] = {'component': face, 'morphs': morphs, 'by_hand': False, 'tables': tables,
+                     'controls': set((JOB.get('face_rig') or {}).get('controls', [])), 'visemes': visemes, 'blink': blink,
                      'gain': dict(JOB['face']['mouth_morph_gain']),
                      'intensity': float(face.get_editor_property('lip_sync_intensity')),
                      'blink_weight': float(face.get_editor_property('blink_weight')),
@@ -186,6 +187,21 @@ def face_targets(part, state):
     for m, w in f['visemes'].get(state, {}).items():
         mouth[m] += w * f['gain'].get(m, 1.0) * f['intensity']
     return {**idle, **{m: round(w, 4) for m, w in mouth.items()}}
+
+
+def face_shows(body, wanted):
+    """Whether the mesh shows these weights and nothing else on the names the game drives or the recipe made."""
+    f = STATE['face']
+    names = {m for table in list(f['tables'].values()) + list(f['visemes'].values()) for m in table} | set(f['blink']) | set(wanted)
+    return all(abs(body.get_morph_target(m) - min(1.0, wanted.get(m, 0.0))) < .06 for m in (names | f['controls']) & f['morphs'])
+
+
+def pose_face(body, part, state):
+    """The same weights set on the mesh itself, with the game's face component held still."""
+    STATE['face']['component'].set_component_tick_enabled(False)
+    body.clear_morph_targets()
+    for m, w in face_targets(part, state).items():
+        body.set_morph_target(m, min(1.0, w), False)
 
 
 def hold_face(part, state):
@@ -450,7 +466,7 @@ def closeups(pawn, t):
                         'targets': {('' if part == 'expr' else 'viseme_') + state: face_targets(part, state)
                                     for part, states in (('expr', JOB['face_states']), ('viseme', JOB['visemes']))
                                     for state in states},
-                        **STATE['swap']['face']}
+                        'set_by_review': STATE['face']['by_hand'], **STATE['swap']['face']}
             (SHOTS / 'done.json').write_text(json.dumps({'shots': shots, 'looks': LOOKS, 'poses': [p[0] for p in POSES],
                                                          'motion': motion, 'motion_problems': STATE['motion_empty'],
                                                          'motion_fractions': list(MOTION_FRACTIONS),
@@ -472,7 +488,12 @@ def closeups(pawn, t):
         state, view = view
         if STATE.get('face_state') != (part, state):
             STATE['face_state'] = (part, state)
-            hold_face(part, state)
+            (pose_face(body, part, state) if STATE['face']['by_hand'] else hold_face(part, state))
+        # The game may have a face of its own in mind: since 2026-12-30 a pawn that starts as the portrait Ennix keeps his
+        # smile on whatever body it is given, and every expression here looked alike. Then the review sets the shapes itself.
+        if STATE.get('frames', 0) == STEP_FRAMES - 1 and not STATE['face']['by_hand'] and not face_shows(body, face_targets(part, state)):
+            STATE['face']['by_hand'], STATE['frames'] = True, 0
+            pose_face(body, part, state)
     if part == 'motion':
         clip, fraction, view = view
         key = (clip[1], fraction)

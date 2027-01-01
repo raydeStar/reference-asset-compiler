@@ -150,8 +150,19 @@ has none to spare. The mouth line of the drawing becomes two lips: they touch on
 face, and take the colour of the clean skin round them, with the drawn line only down in the crease. The line
 stops where the mouth does; a small tick drawn across the end of a smile is a dimple. A tusk drawn on the mouth line becomes a tooth
 of its own, with the drawn foot, tip, width and lean, and its root in the lip. The teeth behind are drawn in where a cheek has no
-room for them in some expression. None of this has a setting. What the drawing cannot tell with the mouth shut is what the teeth look like:
+room for them in some expression. A person's eyes are found by their whites, a creature's by `face_points`. None of this has a setting. What the drawing cannot tell with the mouth shut is what the teeth look like:
 `"teeth": "pointed"` in the character file draws every tooth to a tip, for goblins and other biters.
+
+### Added to a finished character
+
+```powershell
+python scripts\drawn_character\add_face.py work\porter work\porter-face
+```
+
+When a character is approved with a still face, this gives it one that talks and leaves the rest alone. The first folder is only
+read. The finished paint is laid back onto the new skin line for line; hair and clothes keep their sheets and give up about a
+fifth of their triangles for the eyes and teeth. It takes four to eight minutes on a 75,000-triangle hero. Look at the four pictures above, and at the old
+and the new face side by side: only the eyes should differ. They are round now, so they no longer break up seen from below.
 
 ## Production finish
 
@@ -286,7 +297,8 @@ How a common fault looks on the model, and where it comes from:
 | Crinkled skin round a big cartoon eye | GNM's narrow lids folded over in a wide opening, and the scan's bumps of its own eyes in the normal map | Both are evened out for eyes that get lids of their own; the log of `pieces` says `a cartoon's eyes`. If it shows, look at the outline in `face-marks.jpg` |
 | Dark cracks at the corners of the mouth in a smile | The line in `face-marks.jpg` runs past the mouth, or a cheek too short to take up the smile | Ticks are cut off the ends and 4 cm of cheek past them moves along. If it shows, correct `mouth` in `face_points` |
 | Brown or dark marks on the lips | The dark lining behind them counted as shade on the skin | Left out of the evening of the light by `paint` |
-| Blue or white glints on the back teeth in the game | Wet teeth mirror the sky, which should not reach in there | `teeth_look` in `game-review.json`: a talking face starts at roughness 0.7, specular 0.15 |
+| The coat's colour in the fold between neck and shirt collar | No picture sees in there, so the nearest paint won | `plain` with `"whole": true`, once per picture that looks into the fold (`front`, and both sides with `"out": -0.3` so the far wall counts), each with `inside` a second outline. Then `--from mend` |
+| Blue or white glints on the back teeth in the game | Wet teeth mirror the sky, which should not reach in there | `teeth_look` in `game-review.json`: a talking face starts at roughness 0.7, specular 0.15, albedo 1.5 |
 | Teeth come out through a cheek | A wide mouth, and a cheek an expression draws in | `face` draws the back teeth in and says how far (`FACE back teeth drawn in to`). Under 80% the mouth in `face-marks.jpg` is likely too wide |
 | A tusk is missing, or an odd lump | Too few white points on the mouth line | It must be outlined in light blue in `face-marks.jpg`; draw it whiter or larger |
 | The inside of the boots or legs is a smear | No picture sees it | `"finish": "production"` |

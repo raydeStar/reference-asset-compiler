@@ -349,6 +349,18 @@ def blend_weights(z: float, old: dict[str, float], chain: dict[str, float]) -> d
     return {bone: weight for bone, weight in new.items() if weight > 1e-4}
 
 
+def follow_neck(old: dict[str, float], neck: dict[str, float], distance_m: float,
+                hold_m: float = 0.004, free_m: float = 0.03) -> dict[str, float]:
+    """A collar's weights beside the neck it is sewn to, `distance_m` from that seam: the neck's own on the seam, its own again
+    `free_m` away. The neck follows the head and a shirt the chest, so the seam between them opened when he turned his head."""
+    s = smoothstep(distance_m, hold_m, free_m)
+    total, whole = sum(old.values()) or 1.0, sum(neck.values()) or 1.0
+    new = {bone: s * weight / total for bone, weight in old.items()}
+    for bone, weight in neck.items():
+        new[bone] = new.get(bone, 0.0) + (1 - s) * weight / whole
+    return {bone: weight for bone, weight in new.items() if weight > 1e-4}
+
+
 def face_rig_info(source: Path) -> dict[str, Any] | None:
     """What step 01 and the import need from a `rac face-rig` GLB's extras (None for any other source)."""
     try:
@@ -378,7 +390,8 @@ def face_rig_info(source: Path) -> dict[str, Any] | None:
             "head_part_materials": pick(n for n in rig.get("head_parts", []) if n != skin),
             "teeth_materials": pick(mouth.get("teeth", [])),
             "tongue_materials": pick(["Tongue"]),
-            "eye_materials": pick(eyes.get("eyes", []))}
+            "eye_materials": pick(eyes.get("eyes", [])),
+            "own_teeth": (rig.get("teeth_fit") or {}) == {"back_mm": 0, "scale_xz": 1}}
 
 
 def material_kind(name: str, job: dict[str, Any]) -> str | None:
@@ -728,6 +741,8 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
         raise GameReviewError("face must be an object (mouth_morph_gain, aliases, depth_offset_cm)")
     aliases_setting: Any = "auto"
     depth = dict(FACE_RIG_DEPTH_OFFSET_CM)
+    if rig and rig["own_teeth"]:      # GNM's teeth behind GNM's own lips: none poke through, and pushed back they sink into the tongue
+        depth["teeth"] = 0.0
     for key, value in raw_face.items():
         if key == "aliases":
             aliases_setting = value
@@ -820,6 +835,12 @@ def resolve(recipe_path: Path, output_directory: Path, repo_root: Path) -> dict[
     teeth_look = {**TEETH_LOOK, **(_look({"teeth": recipe["teeth_look"]}, "teeth_look")["teeth"]
                                    if recipe.get("teeth_look") else {})}
     material_look = _look(recipe["material_look"], "material_look") if recipe.get("material_look") else {}
+    if rig and recipe.get("teeth_look"):      # a face rig's teeth and tongue are slots of their own, lit as the recipe asks for teeth
+        asked = {k: teeth_look[k] for k in ("roughness", "specular", "albedo") if k in recipe["teeth_look"]}
+        for slot in rig["teeth_materials"]:
+            material_look[slot] = {**asked, **material_look.get(slot, {})}
+        for slot in rig["tongue_materials"]:      # enamel in the lips' shadow wants lifting, a tongue does not
+            material_look[slot] = {**{k: v for k, v in asked.items() if k != "albedo"}, **material_look.get(slot, {})}
     two_sided = recipe.get("two_sided_materials", [])
     if not isinstance(two_sided, list) or not all(isinstance(s, str) and s for s in two_sided):
         raise GameReviewError("two_sided_materials must be a list of slot names")

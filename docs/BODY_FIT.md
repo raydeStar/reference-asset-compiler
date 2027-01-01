@@ -60,6 +60,7 @@ $env:GNM_CACHE_DIR  = "C:\path\to\cache"
 |---|---|---|
 | `Not a body this can judge` | The shape is not close enough to a person: a mascot, an animal, a huge skirt | Keep the ordinary landmarks. Do not raise the limits. |
 | The character faces -Z | A GLB must face +Z | Turn it, export again |
+| `unsure` on one arm | A thick or rolled sleeve: that arm of the body sits 24 to 40 mm off the surface | Only that arm keeps its old joints; hips, spine and the rest are used. Over 40 mm the whole fit is refused |
 | `unsure` on a hand | A cuff or a fist hides the wrist | Look at the picture; the old joint was kept |
 
 ## Check the result on the model
