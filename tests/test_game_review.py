@@ -9,6 +9,7 @@ import importlib.util
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from reference_asset_compiler import game_review as gr
@@ -65,6 +66,14 @@ def test_chain_weights_sum_to_one_and_blend_above_the_collar():
     mid = gr.blend_weights(1.42, {"spine_05": 1.0}, chain)
     assert 0 < mid["spine_05"] < 1 and sum(mid.values()) == pytest.approx(1.0)
     assert gr.blend_weights(1.50, {"spine_05": 0.3, "neck_01": 0.7}, chain) == {"head": 1.0}
+
+
+def test_a_collar_moves_with_the_neck_where_it_is_sewn_to_it():
+    shirt, neck = {"spine_05": 1.0}, {"neck_02": 0.6, "head": 0.4}
+    assert gr.follow_neck(shirt, neck, 0.0) == pytest.approx(neck)
+    assert gr.follow_neck(shirt, neck, 0.05) == pytest.approx(shirt)
+    between = gr.follow_neck(shirt, neck, 0.017)
+    assert sum(between.values()) == pytest.approx(1) and 0 < between["spine_05"] < 1
 
 
 def test_material_kinds(tmp_path):
@@ -387,7 +396,7 @@ def rig_recipe(tmp_path, **fields):
     return path
 
 
-def test_a_face_rig_gets_the_game_names_and_keeps_its_own_fits(tmp_path):
+def test_a_face_rig_gets_the_game_names_and_keeps_its_own_fits(tmp_path, monkeypatch):
     plain = gr.resolve(recipe(tmp_path), tmp_path / "plain", ROOT)
     assert plain["face_rig"] is None and plain["face_aliases"] == {}
     assert plain["closed_lids"] == {"clear": "auto"} and plain["mouth"] == {"fit": "auto"}
@@ -422,6 +431,14 @@ def test_a_face_rig_gets_the_game_names_and_keeps_its_own_fits(tmp_path):
     assert gr.resolve(rig_recipe(tmp_path, face={"aliases": False}), tmp_path / "f", ROOT)["face_aliases"] == {}
     deep = gr.resolve(rig_recipe(tmp_path, face={"depth_offset_cm": {"eyes": 0.2}}), tmp_path / "d", ROOT)
     assert deep["face_rig"]["depth_offset_cm"] == {"teeth": gr.FACE_RIG_DEPTH_OFFSET_CM["teeth"], "eyes": 0.2}
+    # matte teeth asked for reach the rig's own teeth and tongue; its enamel colour stays
+    matte = gr.resolve(rig_recipe(tmp_path, teeth_look={"roughness": 0.7, "albedo": 1.5}), tmp_path / "m", ROOT)["material_look"]
+    assert matte == {"Upper teeth (face rig)": {"roughness": 0.7, "albedo": 1.5}, "Tongue (face rig)": {"roughness": 0.7}}
+    # GNM's teeth still where GNM has them sit behind its lips already: they are not pushed back
+    assert rig["own_teeth"] is False
+    monkeypatch.setattr(gr, "face_rig_info", lambda source, real=gr.face_rig_info: {**real(source), "own_teeth": True})
+    sewn = gr.resolve(rig_recipe(tmp_path), tmp_path / "own", ROOT)["face_rig"]
+    assert sewn["depth_offset_cm"] == {"teeth": 0.0, "eyes": 0.0}
     with pytest.raises(gr.GameReviewError, match="controls the face rig does not have"):
         gr.resolve(rig_recipe(tmp_path, face={"aliases": {"mouth-open": {"jaw_open": 1}}}), tmp_path / "x", ROOT)
     with pytest.raises(gr.GameReviewError, match="depth_offset_cm"):
@@ -587,3 +604,19 @@ def test_a_talking_face_loses_the_ink_across_its_mouth(tmp_path):
 def test_reject_invalid_portrait_corrections(tmp_path, settings):
     with pytest.raises(gr.GameReviewError, match="portrait_fit|clear_face_ink"):
         gr.resolve(rig_recipe(tmp_path, **settings), tmp_path / "bad", ROOT)
+
+
+def test_a_sheet_of_cloth_is_coat_or_trousers_all_over():
+    """A bagged-out knee is further from the leg than the coat rule allows, and hung on the coat's bones."""
+    def grid(x):
+        points = np.array([[x, i * .01, j * .01] for i in range(20) for j in range(20)])
+        edges = [(i * 20 + j, i * 20 + j + 1) for i in range(20) for j in range(19)] + [(i * 20 + j, (i + 1) * 20 + j) for i in range(19) for j in range(20)]
+        return points, np.array(edges)
+    (trousers, e), (coat, _) = grid(0.0), grid(0.2)
+    points, edges = np.vstack([trousers, coat]), np.vstack([e, e + 400])
+    factor = np.r_[np.zeros(400), np.ones(400)]
+    factor[:40], factor[400:420] = 1.0, 0.2           # the knee; a tail where it brushes the leg
+    got, coats, legs = gr._coat_profile(ROOT).by_sheet(points, edges, factor, np.ones(800, bool))
+    assert (coats, legs) == (1, 1) and not got[:400].any() and (got[400:] == 1).all()
+    joined, coats, legs = gr._coat_profile(ROOT).by_sheet(points, np.vstack([edges, [[0, 400]]]), factor, np.ones(800, bool))
+    assert (coats, legs) == (0, 0) and (joined == factor).all()

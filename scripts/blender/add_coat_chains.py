@@ -352,6 +352,10 @@ def main():
     # Skin the coat.
     d_leg = leg_distance(pos)
     coat_factor = smoothstep((d_leg - coat["leg_clearance_m"]) / CLEARANCE_RAMP_M)
+    edges = np.empty(len(me.edges) * 2, int)
+    me.edges.foreach_get("vertices", edges)
+    coat_factor, coat_sheets, leg_sheets = coat_profile.by_sheet(
+        pos, edges, coat_factor, lower_body & (pos[:, 2] < top_z - 0.02))
     coat_factor[~lower_body | (pos[:, 2] < floor_z)] = 0.0
     depth = top_z - pos[:, 2]
     handover = smoothstep(depth / blend_len)
@@ -437,6 +441,8 @@ def main():
                                 else round(c["coat_bottom_z_m"], 4),
                                 **per_chain[c["chain"]]} for c in chains},
         "bones": bones,
+        "sheets_all_coat": int(coat_sheets),
+        "sheets_all_legs": int(leg_sheets),
         "outfit_vertices": nv,
         "coat_vertices": int((on_chains > 0).sum()),
         "coat_vertices_fully_on_chains": int((on_chains >= 0.999).sum()),

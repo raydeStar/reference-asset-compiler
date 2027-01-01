@@ -190,7 +190,8 @@ toward the character's left (`side_l: 90` adds a hip chain). The roots sit
 the knee plus `hem_above_knee_m` (or at `hem_z_m`, absolute; not both).
 `leg_clearance_m`: outfit vertices further than this from every
 thigh/calf/foot axis are coat; nearer ones (trousers, boots) keep their
-weights. `open_front: true` keeps each front panel on its own side's chain.
+weights. Under the belt a sheet of cloth that is three quarters one or the other
+is that all over, so a bagged-out knee stays with the leg. `open_front: true` keeps each front panel on its own side's chain.
 `top_blend_m` (default one segment) is how far below the roots the coat hands
 over from the pelvis/thigh weights to the chains. `scripts/coat_profile.py`
 documents and checks the block; a bad one stops the build before it starts.

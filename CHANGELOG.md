@@ -7,6 +7,21 @@ and any attached wheel.
 
 ### Characters, December 2026
 
+- Drawn characters: people get talking faces, not only creatures. Their narrow eyes are found by the whites, GNM's face goes on as one
+  sheet that does not fold, the lids close, and `add_face.py` gives an approved character such a face with its paint kept.
+  [Guide](docs/DRAWN_CHARACTER.md#added-to-a-finished-character)
+- Body fit: a thick sleeve costs only its own arm, where it used to throw away the whole fit, hips and all.
+- Face bones: narrow eyes, of which the lids hide more than half, get their pivots at the centre of the ball.
+- Sewn faces: only GNM's own points follow it, so a hair strand or lip corner beside the seam no longer jumps in a laugh; specks along
+  the hairline, slits at the collar and folded bits of neck are closed at the same step.
+- Drawn characters: a `plain` place marked `whole` is cleaned however small it is, such as the fold between a neck and its collar.
+- Game review: a long coat and the trousers under it are told apart by the sheet of cloth, not point by point, so a bagged-out knee no
+  longer hangs on the coat's bones and sticks out over the boot.
+- Game review: a shirt collar moves with the neck it is sewn to, so no crack opens when the head turns; the recipe's matte teeth reach a
+  talking face's own teeth and tongue; expressions are checked on the mesh and set by the review when the game's face keeps its own;
+  a crash while the bend pictures are made no longer stops the build.
+- Game review: eye textures are kept sharp in memory (Unreal showed a 64-pixel copy, without pupils), and teeth that are GNM's own are
+  no longer pushed back into the tongue.
 - Drawn characters: the sensible pass. Before the scan the four drawings are compared with each other, before the paint the drawn
   lines are laid over the bare sculpt, and at the end the paint is searched for lines no drawing shows, each with its picture and
   place and the `plain` entry that cleans it. [Guide](docs/DRAWN_CHARACTER.md#the-sensible-pass)

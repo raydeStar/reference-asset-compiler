@@ -52,7 +52,7 @@ def main():
         if len(m) != 1:
             raise SystemExit(f"PLAIN: \"{g['what']}\" fits {len(m)} of the materials, not one.")
         i, px, _, cos, _ = materials.outline(painter, g, big.P, big.N, arm)
-        i = i[(cos[i] > 0) & (kind[i] == m[0])]
+        i = i[(cos[i] > 0) & (bool(g.get('whole')) | (kind[i] == m[0]))]      # said to be all that garment: `settled` rubs a small place out again
         if len(i) < 50:
             raise SystemExit(f"PLAIN {n + 1}: no {g['what']} inside the outline on the {g['in']} picture.")
         spot = i

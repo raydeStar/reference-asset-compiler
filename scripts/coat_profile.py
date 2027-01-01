@@ -121,3 +121,36 @@ def bone_names(chain, bones_per_chain):
     group, side = CHAIN_NAME.match(chain).groups()
     return (["coat_{0}_{1:02d}_{2}".format(group, i + 1, side) for i in range(bones_per_chain)]
             + ["coat_{0}_end_{1}".format(group, side)])
+
+
+def by_sheet(points, edges, factor, below, smallest=200, sure=0.75):
+    """How much of each point is coat, settled for a whole sheet of cloth at a time: (factor, sheets that are coat, sheets that are legs).
+
+    `factor` says it point by point from the distance to the leg, and a trouser knee that bags out passes for coat: Ennix's stuck
+    out sideways over his boots, hung on the coat's bones (2026-12-31). Under the belt (`below`) a coat's tails and the trousers
+    are seldom joined, so a sheet that is mostly one thing is that thing all over. A mixed or tiny sheet keeps what its points say.
+    """
+    import numpy as np
+    _, at = np.unique(np.round(np.asarray(points) * 2e4).astype(np.int64), axis=0, return_inverse=True)   # a UV seam is no gap
+    at = at.ravel()
+    edges = np.asarray(edges).reshape(-1, 2)
+    edges = at[edges[below[edges].all(axis=1)]]
+    label = np.arange(at.max() + 1)
+    while len(edges):
+        low = np.minimum(label[edges[:, 0]], label[edges[:, 1]])
+        new = label.copy()
+        np.minimum.at(new, label[edges[:, 0]], low)
+        np.minimum.at(new, label[edges[:, 1]], low)
+        new = new[new]
+        if (new == label).all():
+            break
+        label = new
+    label, factor, coats, legs = label[at], factor.copy(), 0, 0
+    for sheet in np.unique(label[below]):
+        mine = below & (label == sheet)
+        share = float((factor[mine] > 0.5).mean())
+        if mine.sum() < smallest or 1 - sure < share < sure:
+            continue
+        factor[mine] = float(share >= sure)
+        coats, legs = coats + (share >= sure), legs + (share < sure)
+    return factor, coats, legs

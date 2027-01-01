@@ -35,7 +35,7 @@ def own_modules():
 
 def test_every_step_has_a_script():
     for name in ("measure", "scan", "label", "ears", "codes", "fuse", "materials", "pieces", "make_views", "fit_scans", "reduce", "paint", "export_glb", "sheet", "render_views",
-                 "face", "face_marks", "faces", "render_faces", "sewing", "export_scan", "sharpen", "sense", "sense_drawings"):
+                 "face", "face_marks", "faces", "render_faces", "sewing", "export_scan", "sharpen", "sense", "sense_drawings", "carry", "add_face"):
         assert (STEPS / f"{name}.py").is_file(), name
     assert build.STEPS[0] == "measure" and build.STEPS[-1] == "sheet"
 
@@ -439,6 +439,83 @@ def test_a_face_is_sewn_into_its_hole_without_a_gap():
     assert (f @ side > 0).mean() > .9                               # and it faces the way the sheet does, but for a few at the steps of so coarse a rim
 
 
+def test_no_stitch_is_folded_over_round_a_ragged_hole():
+    from sewing import loops, strip
+    V, T = grid(41, 1., keep=lambda r: .5 + .06 * np.sin(17 * r) < r)
+    B, BT = grid(21, .44, lift=-.02, keep=lambda r: r < .4)
+    hole, ring = min(loops(T), key=lambda q: np.linalg.norm(V[q], axis=1).max()), max(loops(BT), key=len)
+    P = np.concatenate([V, B])
+    side = np.cross(V[T[0, 1]] - V[T[0, 0]], V[T[0, 2]] - V[T[0, 0]])
+    S = strip(P, hole[::-1], ring + len(V), np.tile(side, (len(P), 1)))
+    left = loops(np.concatenate([T, BT + len(V), S]))
+    assert len(S) == len(hole) + len(ring) and [len(q) for q in left] == [160]
+    f = np.cross(P[S[:, 1]] - P[S[:, 0]], P[S[:, 2]] - P[S[:, 0]])
+    turn = f @ side / (np.linalg.norm(f, axis=1) * np.linalg.norm(side) + 1e-15)
+    assert (turn > -.05).all()
+
+
+def a_persons_eye():
+    """A narrow eye under a black lash line and a brow, as they are drawn: whites, an iris the lid cuts off, tan skin."""
+    cv2 = pytest.importorskip("cv2")
+    im = np.full((1024, 1024, 3), (90, 140, 200), np.uint8)
+    t = np.linspace(-1, 1, 80)
+    up, down = np.c_[500 + 60 * t, 500 - 22 * (1 - t ** 2)], np.c_[500 + 60 * t, 500 + 16 * (1 - t ** 2)]
+    m = np.zeros((1024, 1024), np.uint8)
+    cv2.fillPoly(m, [np.r_[up, down[::-1]].round().astype(np.int32)], 1)
+    iris = np.zeros_like(m)
+    cv2.circle(iris, (505, 496), 22, 1, -1)
+    im[m > 0] = (215, 225, 235)
+    im[(m & iris) > 0] = (110, 80, 50)
+    cv2.polylines(im, [(up - [0, 4]).round().astype(np.int32)], False, (25, 25, 30), 7)
+    cv2.line(im, (430, 440), (570, 430), (25, 25, 30), 16)
+    return cv2.GaussianBlur(im, (0, 0), .8), m, (505, 496, 22)
+
+
+def test_a_persons_narrow_eye_is_found_by_its_whites():
+    im, m, (x, y, r) = a_persons_eye()
+    from face_marks import iris, narrow_opening
+    outline, mask, whites = narrow_opening(im, np.array([512., 508.]), 120)
+    assert (mask & m).sum() / (mask | m).sum() > .85                # the opening, and neither lash line nor brow
+    assert outline.shape == (40, 2)
+    assert np.allclose(iris(mask, whites), (x, y, r), atol=4)    # a whole circle, though the lid covers its top
+    plain = np.full((1024, 1024, 3), (90, 140, 200), np.uint8)
+    assert narrow_opening(plain, np.array([512., 508.]), 120) is None
+
+
+def finished(at, **more):
+    for d in ("ref", "head", "body", "tex/final", "scratch"):
+        (at / d).mkdir(parents=True)
+    for f in ("points.json", "body/build.blend", "body/pieces.npz", "scratch/front4.png", "tex/final/Skin_C.jpg"):
+        (at / f).write_bytes(f.encode())
+    (at / "character.json").write_text(json.dumps({**SPEC, **more}), encoding="utf-8")
+    return at
+
+
+def test_a_talking_face_is_added_beside_the_finished_character(tmp_path, monkeypatch):
+    import add_face
+    monkeypatch.setattr(build, "find_blender", lambda: "blender")
+    old, new = finished(tmp_path / "old"), tmp_path / "new"
+    path = add_face.copy(old, new)
+    assert json.loads(path.read_text(encoding="utf-8"))["face"] == "talking"
+    assert "face" not in json.loads((old / "character.json").read_text(encoding="utf-8"))
+    assert (new / "tex/final/Skin_C.jpg").read_bytes() == b"tex/final/Skin_C.jpg"
+    steps = dict(add_face.steps(path, old))
+    assert steps["reduce"][0][-2:] == ["--keep", str(old)]
+    assert steps["paint"][0][-4:] == ["--only", "Skin", "--carry", str(old)]
+    assert any("face-rig" in c for c in steps["paint"])
+
+
+@pytest.mark.parametrize("what", ["half", "talking", "inside"])
+def test_a_talking_face_needs_a_finished_character_and_a_folder_of_its_own(tmp_path, what):
+    import add_face
+    old = finished(tmp_path / "old", **({"face": "talking"} if what == "talking" else {}))
+    if what == "half":
+        (old / "body/build.blend").unlink()
+    with pytest.raises(SystemExit):
+        add_face.copy(old, old / "new" if what == "inside" else tmp_path / "new")
+    assert not (tmp_path / "new").exists()
+
+
 def test_above_the_chin_the_close_up_scan_rules_even_far_out():
     pytest.importorskip('numba')
     from common import head_rules
@@ -477,7 +554,7 @@ def test_a_talking_face_is_rigged_after_the_paint(tmp_path, monkeypatch):
     last = build.commands('paint', f, None)[-1]
     assert 'face-rig' in last and str(tmp_path / 'face/fitted.npz') in last
     assert any('faces.py' in ' '.join(x) for x in build.commands('sheet', f, None)[0])
-    assert build.recipe(f)['teeth_look'] == {'roughness': .7, 'specular': .15}
+    assert build.recipe(f)['teeth_look'] == {'roughness': .7, 'specular': .15, 'albedo': 1.5}
 
 
 def test_a_lock_is_hair_only_where_there_is_a_forehead_behind_it():
@@ -1456,3 +1533,67 @@ def test_a_hairline_ends_in_tips_and_is_solid_at_its_roots():
     known = np.ones((90, 90), bool)
     known[30:60, 30:60] = False
     assert np.abs(hairline.filled(np.where(known[..., None], im, 0), known) - im).max() < .05
+
+
+def test_a_sliver_sewn_upside_down_is_turned_over():
+    from sewing import loops, turned
+    x, y = np.meshgrid(np.arange(6.), np.arange(6.), indexing='ij')
+    V = np.c_[x.ravel(), y.ravel(), 0 * x.ravel()]
+    i = (np.arange(5)[:, None] * 6 + np.arange(5)).ravel()
+    T = np.concatenate([np.c_[i, i + 6, i + 1], np.c_[i + 1, i + 6, i + 7]])
+    a, b = 14, 21                                                # a corner pushed a hair over the long edge across from it
+    V[a] = (V[20] + V[15]) / 2 + [.02, .02, 0]
+    up = lambda T: np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]])[:, 2]  # noqa: E731
+    assert (up(T) < 0).sum() == 1
+    U, n = turned(V, T, np.arange(len(T)))
+    assert n == 1 and (up(U) > 0).all() and len(U) == len(T) and b in U
+    assert sorted(map(len, loops(U))) == sorted(map(len, loops(T)))
+
+
+def test_a_point_that_folds_the_skin_goes_back_among_its_neighbours():
+    from sewing import ironed
+    x, y = np.meshgrid(np.arange(7.), np.arange(7.), indexing='ij')
+    V = np.c_[x.ravel(), y.ravel(), 0 * x.ravel()]
+    i = (np.arange(6)[:, None] * 7 + np.arange(6)).ravel()
+    T = np.concatenate([np.c_[i, i + 7, i + 1], np.c_[i + 1, i + 7, i + 8]])
+    flat = V.copy()
+    V[24] += [1.6, 0, .05]                                       # one point pulled over the next ones
+    up = lambda P: np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])[:, 2]  # noqa: E731
+    assert (up(V) < 0).any()
+    P, n = ironed(V, T, np.arange(len(T)))
+    assert n and (up(P) > 0).all()
+    rim = (flat[:, :2] % 6 == 0).any(1)
+    assert np.allclose(P[rim], flat[rim])
+    P, n = ironed(V, T, np.flatnonzero(~(T == 24).any(1)))      # a fold in the talking face itself is not this step's to change
+    assert n == 0 and np.allclose(P, V)
+
+
+def test_carried_paint_is_looked_up_straight_from_the_front():
+    import carry
+    x, z = (g.ravel() for g in np.meshgrid(np.linspace(0, .04, 41), np.linspace(0, .04, 41)))
+    k = np.arange(1640)
+    k = k[k % 41 < 40]
+    old = carry.Old.__new__(carry.Old)
+    old.V = np.c_[x, .002 * np.sin(x * 900), z]                            # ridged skin
+    old.T = np.r_[np.c_[k, k + 1, k + 42], np.c_[k, k + 42, k + 41]]
+    view = SimpleNamespace(image=np.zeros((400, 400, 3)), pixels=lambda P: np.c_[P[:, 0], .04 - P[:, 2]] * 10000. + .5)
+    new = np.array([[.0102, .0, .02], [.0251, .001, .02], [.03, -.02, .02], [.02, .0, .03]])
+    face = np.array([[0, -1., 0], [0, -1, 0], [0, -1, 0], [1, 0, 0]])
+    out = old.ahead(new, face, view)
+    assert np.abs(out[:, [0, 2]] - new[:, [0, 2]]).max() == 0              # a drawn line stays where it is seen
+    assert np.abs(out[:2, 1] - .002 * np.sin(new[:2, 0] * 900)).max() < 2e-4
+    assert np.abs(out[2:] - new[2:]).max() == 0                            # far off, or turned away: nothing moves
+
+
+def test_a_piece_of_skin_of_its_own_outlives_the_cut_for_the_face():
+    import face
+
+    def sheet(w, h, first):
+        i = (np.arange(h - 1)[:, None] * w + np.arange(w - 1)).ravel() + first
+        return np.r_[np.c_[i, i + 1, i + w + 1], np.c_[i, i + w + 1, i + w]]
+    T = np.r_[sheet(60, 40, 0), sheet(10, 10, 2400)]                       # the head, and a strip under the collar
+    over = np.zeros(2500, bool)
+    over[50:2400:60] = True                                # the cut leaves a crumb nine points wide
+    kept = np.unique(face.crumbs_out(T, over, 2500))
+    assert (kept >= 2400).sum() == 100
+    assert (kept[kept < 2400] % 60).max() == 49

@@ -26,7 +26,7 @@ POSES = {'rest': {}, 'smile': both(lip_corner_puller=1), 'jaw open': {'jaw_drop'
 
 def main():
     c = Character(sys.argv[1])
-    eyes, chin = float(c.head_metres(c.face[36:48])[:, 1].mean()), c.chin_z
+    eyes, chin = float(c.metres(c.face[36:48])[:, 1].mean()), c.chin_z
     out = c.f('scratch/faces')
     os.makedirs(out, exist_ok=True)
     poses = {k.replace(' ', '_'): v for k, v in POSES.items()}
@@ -40,7 +40,10 @@ def main():
     cells = []
     for k in poses:
         pair = [cv2.imread(f'{out}/f-{k}-{v}.png') for v in ('front', 'turned')]
-        cv2.putText(pair[0], k.replace('_', ' '), (12, 34), cv2.FONT_HERSHEY_SIMPLEX, 1, (30, 30, 30), 2, cv2.LINE_AA)
+        name = k.replace('_', ' ')
+        wide = cv2.getTextSize(name, cv2.FONT_HERSHEY_SIMPLEX, 1, 2)[0][0]
+        cv2.rectangle(pair[0], (0, 0), (wide + 24, 48), (28, 22, 20), -1)                        # on a plate: hair may be dark or light
+        cv2.putText(pair[0], name, (12, 34), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2, cv2.LINE_AA)
         cells.append(np.vstack(pair))
     cv2.imwrite(c.f('scratch/faces.jpg'), np.vstack([np.hstack(cells[:4]), np.hstack(cells[4:])]), [1, 92])
     print('FACE look at scratch/faces.jpg: every expression on the finished model')

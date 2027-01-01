@@ -66,6 +66,9 @@ def add_cli(commands) -> None:
     rig.add_argument("--no-lid-paint", action="store_true")
     rig.add_argument("--sewn", action="store_true",
                      help="GNM's face is sewn into another skin: match only its own points and let close neighbours move alike")
+    rig.add_argument("--whole-jaw", action="store_true",
+                     help="With --sewn: where the other skin lies on GNM's own head, the sides of the jaw move as GNM's do; "
+                          "where it ends against hair or cloth, it keeps still")
     rig.add_argument("--mouth-paint", type=int, nargs=3, default=(86, 30, 26), metavar=("R", "G", "B"))
     rig.add_argument("--no-mouth-paint", action="store_true")
     rig.add_argument("--rest-label", default="Sculpted expression at rest")
@@ -344,7 +347,10 @@ def assign_roles(doc, buf, world, placed, groups, named):
 
 
 def match_skin(reg_points, char_points, triangles, placed, groups, reach=.025):
-    """GNM vertex for each character skin vertex, or -1: exact first, then grown above the neck."""
+    """GNM vertex for each character skin vertex, or -1: exact first, then grown above the neck.
+
+    `reach`: how far off a grown one may lie. 0 for a face sewn in as it is: all of its points are exact, and a
+    point beside it that took one of GNM's would be drawn out of its own skin."""
     from scipy.spatial import cKDTree
 
     # The mouth bag is its own GNM group but part of the same closed skin surface.
@@ -366,7 +372,7 @@ def match_skin(reg_points, char_points, triangles, placed, groups, reach=.025):
     seeds = int((gw >= 0).sum())
     indptr, indices = adj.indptr, adj.indices
     gptr, gind = gnm_adj.indptr, gnm_adj.indices
-    for _ in range(400):
+    for _ in range(400 if reach else 0):
         grew = 0
         for u in np.nonzero((gw < 0) & (heights >= floor))[0]:
             known = gw[indices[indptr[u]:indptr[u + 1]]]
@@ -392,12 +398,13 @@ def match_skin(reg_points, char_points, triangles, placed, groups, reach=.025):
                                  growth_floor_m=round(floor, 4))
 
 
-def fill(gw, weld, char_points, triangles, deltas, pin_height, sewn=False):
+def fill(gw, weld, char_points, triangles, deltas, pin_height, sewn=False, head=None):
     """Matched welded vertices carry GNM deltas; the rest relax smoothly to zero below the pin.
 
     `sewn`: GNM's face sits in another skin, whose points lie anyhow along the seam. There close
     neighbours must move alike, or the seam folds: the shorter an edge, the tighter it holds, and
-    the movement dies away within a few centimetres."""
+    the movement dies away within a few centimetres. `head`: GNM's own skin, points and their numbers;
+    where the other skin lies on it, a jaw takes its sides along, or the chin is drawn out to a point."""
     count = weld.max() + 1
     points = np.zeros((count, 3))
     points[weld] = char_points
@@ -410,14 +417,65 @@ def fill(gw, weld, char_points, triangles, deltas, pin_height, sewn=False):
     x = np.zeros((count, 3 * len(names)), np.float32)
     x[known] = np.concatenate([deltas[n][gw[known]] for n in names], 1)
     if sewn:
-        x[free] = _held_by_length(adj, points, x, free)
+        near = _with_slits_closed(adj, points, free)
+        if head is not None:                                         # where the skin ends against hair or cloth, they stay, and so does it
+            free = free & ~_ends(weld[triangles], points, known)
+        x[free] = _held_by_length(near, points, x, free)
+        jaw = [n for n in names if "jaw" in n]
+        if head is not None and jaw:                                 # apart from the rest: an expression stays within the face
+            own = np.concatenate([np.arange(3 * names.index(n), 3 * names.index(n) + 3) for n in jaw])
+            y = x[:, own]
+            y[free] = _held_by_length(near, points, y, free, like=_as_gnm(points, free, jaw, deltas, head))
+            x[:, own] = y
     for _ in range(0 if sewn else 400):
         x[free] = (adj @ x)[free] / degree[free, None]
     out = {n: x[:, 3 * k:3 * k + 3].astype(float) for k, n in enumerate(names)}
     return out, dict(gnm=int(known.sum()), filled=int(free.sum()), pinned=int(pin.sum()))
 
 
-def _held_by_length(adj, points, x, free, reach=.04):
+def _with_slits_closed(adj, points, free, gap=.0015):
+    """Points a hair apart are neighbours though no edge joins them: two sides of a slit that nothing may open."""
+    from scipy.sparse import coo_matrix
+    from scipy.spatial import cKDTree
+
+    a, b = cKDTree(points).query_pairs(gap, output_type="ndarray").T
+    some = free[a] | free[b]
+    a, b = a[some], b[some]
+    near = coo_matrix((np.ones(2 * len(a)), (np.r_[a, b], np.r_[b, a])), shape=adj.shape).tocsr()
+    return ((adj + near) > 0).astype(float)
+
+
+def _ends(faces, points, known, gap=.0015):
+    """Points on the skin's open edges, but for those a hair away from the face that moves."""
+    from scipy.spatial import cKDTree
+
+    sides = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), 1)
+    pairs, used = np.unique(sides, axis=0, return_counts=True)
+    edge = np.zeros(len(points), bool)
+    edge[pairs[used == 1]] = True
+    edge &= ~known
+    if known.any():
+        edge[edge] = cKDTree(points[known]).query(points[edge])[0] > gap
+    return edge
+
+
+def _as_gnm(points, free, names, deltas, head, near=.004, far=.010):
+    """(how much, where to) each free point follows GNM's own head below it."""
+    if head is None:
+        return None
+    from scipy.spatial import cKDTree
+
+    placed, skin = head
+    d, j = cKDTree(placed[skin]).query(points, k=4)
+    w = 1 / (d + 1e-4)
+    w /= w.sum(1, keepdims=True)
+    to = np.zeros((len(points), 3 * len(names)), np.float32)
+    for k, n in enumerate(names):
+        to[:, 3 * k:3 * k + 3] = np.einsum("pk,pkc->pc", w, deltas[n][skin[j]])
+    return np.where(free, np.clip((far - d[:, 0]) / (far - near), 0, 1), 0), to
+
+
+def _held_by_length(adj, points, x, free, reach=.04, like=None):
     from scipy.sparse import coo_matrix, diags
     from scipy.sparse.linalg import splu
 
@@ -430,7 +488,11 @@ def _held_by_length(adj, points, x, free, reach=.04):
     system = (diags(weight + still) - held)[free][:, free]
     known = x.copy()
     known[free] = 0
-    return splu(system.tocsc()).solve((held @ known)[free].astype(float)).astype(np.float32)
+    right = (held @ known)[free].astype(float)
+    if like is not None:
+        pull = (like[0] * weight * (around / .006) ** 2)[free]        # firm past about six millimetres from the seam
+        system, right = system + diags(pull), right + pull[:, None] * like[1][free]
+    return splu(system.tocsc()).solve(right).astype(np.float32)
 
 
 # ---------------------------------------------------------------- paint
@@ -692,10 +754,11 @@ def build(character, shapes, settings, registration=None, placement=None, named=
         raise ValueError("The registration skin does not have the character's vertices")
     triangles = _faces(doc, buf, skin_prim).astype(int)
     gw, weld, floor, report["skin_match"] = match_skin(reg_points, char_points, triangles,
-                                                       placed, groups, .003 if settings.get("sewn") else .025)
+                                                       placed, groups, 0 if settings.get("sewn") else .025)
     pin = floor - .035
     skin_deltas, report["skin_fill"] = fill(gw, weld, char_points, triangles, deltas, pin,
-                                                 bool(settings.get("sewn")))
+                                                 bool(settings.get("sewn")),
+                                                 (placed, np.asarray(groups["g_skin"])) if settings.get("whole_jaw") else None)
     rot = world[i_skin][:3, :3]
     inverse = np.linalg.inv(rot)
 
@@ -921,6 +984,8 @@ def run(args: argparse.Namespace) -> dict:
                         mouth_paint=tuple(args.mouth_paint), rest_label=args.rest_label)
         if getattr(args, "sewn", False):
             settings["sewn"] = True
+            if getattr(args, "whole_jaw", False):
+                settings["whole_jaw"] = True
         report["settings"] = settings
         glb, built = build(character, _load_shapes(shapes_path), settings,
                            args.registration.resolve(strict=True) if args.registration else None,

@@ -602,3 +602,62 @@ def test_first_hits_finds_what_asking_every_triangle_finds():
                 if u >= 0 and v >= 0 and u + v <= 1 and 1e-7 < t < .03:
                     hits[k] = t
             assert g == (min(hits, key=hits.get) if hits else -1)
+
+
+def two_sheets(gap=.0005, rows=5):
+    """A strip 60 mm long whose far half is not joined to the near one: two sides of a slit, `gap` apart."""
+    n, step = 31, .002
+    x, z = np.meshgrid(np.arange(n) * step, np.arange(rows) * step, indexing="ij")
+    points = np.stack([x.ravel(), z.ravel(), 0 * x.ravel()], 1)
+    far = points[:, 0] > .0295
+    points[far, 0] += gap - step
+    i = (np.arange(n - 1)[:, None] * rows + np.arange(rows - 1)).ravel()
+    faces = np.concatenate([np.c_[i, i + rows, i + 1], np.c_[i + 1, i + rows, i + rows + 1]])
+    across = far[faces].any(1) & ~far[faces].all(1)
+    return points, faces[~across], far
+
+
+def test_a_slit_beside_a_sewn_face_does_not_open():
+    points, faces, far = two_sheets()
+    gw = np.where(points[:, 0] < .0205, np.arange(len(points)), -1)
+    deltas = {"jaw_drop": np.tile([0, -.01, 0.], (len(points), 1))}
+    out, _ = face_rig.fill(gw, np.arange(len(points)), points, faces, deltas, -1, sewn=True)
+    moved = out["jaw_drop"][:, 1]
+    edge = points[~far, 0].max()
+    near, beyond = np.isclose(points[:, 0], edge), np.isclose(points[:, 0], points[far, 0].min())
+    assert moved[near].mean() < -.003                                # the near side is drawn along, and the far side with it
+    assert np.abs(moved[near] - moved[beyond]).max() < .0006
+
+
+def test_the_sides_of_a_jaw_go_where_gnms_own_go():
+    points, faces, _ = two_sheets(gap=.002, rows=31)          # one sheet, wide enough to have a middle
+    gw = np.where(points[:, 0] < .0105, np.arange(len(points)), -1)
+    deltas = {"jaw_drop": np.tile([0, -.01, 0.], (len(points), 1)), "lip_pucker_l": np.tile([0, -.01, 0.], (len(points), 1))}
+    args = np.arange(len(points)), points, faces, deltas, -1
+    alone, _ = face_rig.fill(gw, *args, sewn=True)
+    whole, _ = face_rig.fill(gw, *args, sewn=True, head=(points, np.arange(len(points))))
+    end = (np.abs(points[:, 0] - .05) < .003) & (np.abs(points[:, 1] - .03) < .003)
+    assert whole["jaw_drop"][end, 1].max() < -.0075 < alone["jaw_drop"][end, 1].min()
+    assert np.abs(whole["lip_pucker_l"][end]).max() < .003     # an expression stays within the face
+
+
+def test_skin_that_ends_against_hair_keeps_still():
+    points, faces, far = two_sheets(gap=.004)
+    gw = np.where(points[:, 0] < .0205, np.arange(len(points)), -1)
+    deltas = {"jaw_drop": np.tile([0, -.01, 0.], (len(points), 1))}
+    out, _ = face_rig.fill(gw, np.arange(len(points)), points, faces, deltas, -1, sewn=True, head=(points, np.arange(len(points))))
+    end = np.isclose(points[:, 0], points[~far, 0].max())
+    assert np.allclose(out["jaw_drop"][end], 0)
+    assert np.allclose(out["jaw_drop"][gw >= 0], [0, -.01, 0])
+
+
+def test_a_point_beside_a_sewn_face_is_not_taken_for_one_of_gnms():
+    points, faces, _ = two_sheets(gap=.002, rows=11)
+    placed = points.copy()
+    mine = points[:, 0] < .0205
+    points[~mine] += [.0004, .0003, 0]                        # the scan's points lie near GNM's, and are not GNM's
+    groups = {"g_skin": np.arange(len(points)), "faces": faces}
+    gw, weld, _, _ = face_rig.match_skin(points, points, faces, placed, groups, 0)
+    assert (gw[weld[~mine]] == -1).all() and (gw[weld[mine]] >= 0).all()
+    grown, weld, _, _ = face_rig.match_skin(points, points, faces, placed, groups, .003)
+    assert (grown[weld[~mine]] >= 0).any()

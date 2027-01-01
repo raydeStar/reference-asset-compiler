@@ -269,14 +269,19 @@ foreach ($item in @($receipt.surface_check.look_at)) {
     Write-Host "  LOOK AT $($item.picture): $($item.fault). Fix: $($item.fix) (docs\GAME_REVIEW_FIXES.md)" -ForegroundColor Yellow
 }
 # The same character bent as the game bends it, with the weights the game gets: 02-rig bent only the first rig.
-Invoke-Logged -Step '04d-bend-check' -Exe $blenderPath -Arguments @('--background', '--python-exit-code', '1', $exportFrom,
-    '--python', (Join-Path $repoRoot 'scripts\blender\game_review_bend_check.py'), '--', $jobPath, $paths.bend)
-$receipt.bend_check = Read-Json (Join-Path $paths.bend 'bend-check.json')
+try {
+    Invoke-Logged -Step '04d-bend-check' -Exe $blenderPath -Arguments @('--background', '--python-exit-code', '1', $exportFrom,
+        '--python', (Join-Path $repoRoot 'scripts\blender\game_review_bend_check.py'), '--', $jobPath, $paths.bend)
+    $receipt.bend_check = Read-Json (Join-Path $paths.bend 'bend-check.json')
+} catch {      # pictures to look at, never a stop: Blender crashed here once (2026-12-31) and passed on the same data the next time
+    $receipt.bend_check = @{ failed = "$_"; look_at = @(); sheet = $null }
+    Write-Host "  NO BEND PICTURES: $_. The build goes on; run again with -ReuseFrom for them." -ForegroundColor Yellow
+}
 Save-Receipt
 foreach ($item in @($receipt.bend_check.look_at)) {
     Write-Host "  LOOK AT $($item.picture): $($item.fault), $($item.bend), $($item.material). Fix: $($item.fix) (docs\GAME_REVIEW_FIXES.md)" -ForegroundColor Yellow
 }
-Write-Host "  every bend: $($receipt.bend_check.sheet)"
+if ($receipt.bend_check.sheet) { Write-Host "  every bend: $($receipt.bend_check.sheet)" }
 Invoke-Logged -Step '05-export' -Exe $blenderPath -Arguments @('--background', '--python-exit-code', '1', $exportFrom,
     '--python', (Join-Path $repoRoot 'scripts\blender\export_game_review.py'), '--', $jobPath)
 $receipt.fbx = $paths.fbx

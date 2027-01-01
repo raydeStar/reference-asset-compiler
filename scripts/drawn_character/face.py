@@ -22,7 +22,7 @@ import lips as lips_
 import numpy as np
 import teeth
 import tusk
-from common import CORES, Character, averaging, graph, normals, zbuf
+from common import CORES, Character, averaging, compact, graph, normals, zbuf
 from numba import njit
 from scipy import ndimage, sparse
 from scipy.interpolate import RBFInterpolator
@@ -155,10 +155,15 @@ class Fit:
         self.V, self.T = q['face_V'].astype(float), q['face_T'].astype(int)
         self.N = normals(self.V, self.T)
         self.marks = face_marks.find(c)
+        self.person = all(w is not None for w in self.marks['whites'])   # eyes, lips and all: a scan with features of its own
         self.view = c.head_view(None)
-        px = self.view.pixels(self.V)
-        self.Z = zbuf(px - .5, self.view.depth(self.V), self.T, 1024, 1024)
+        depth = lambda: zbuf(self.view.pixels(self.V) - .5, self.view.depth(self.V), self.T, 1024, 1024)  # noqa: E731
+        self.Z = depth()
         self.Z[self.Z > 1e8] = np.inf
+        if self.person:
+            self.V = self.calm_lids()
+            self.N, self.Z = normals(self.V, self.T), depth()
+            self.Z[self.Z > 1e8] = np.inf
 
     def inset(self, *names):
         m = np.zeros(len(self.B), bool)
@@ -235,7 +240,7 @@ class Fit:
             size = int(.16 * np.sqrt(m.sum()))
             on[s] = self.V[front & (cv2.erode(m, np.ones((size, size)))[px[:, 1], px[:, 0]] > 0)]
             bulge.append(sphere(on[s])[1])
-        size, balls = float(np.clip(np.mean(bulge), 1.38 * half, 1.7 * half)), {}
+        size, balls = float(np.clip(np.mean(bulge), (1.05 if self.person else 1.38) * half, (1.12 if self.person else 1.7) * half)), {}
         for s, e in zip('rl', k['eyes']):
             x, z = c.head_metres((e.min(0) + e.max(0)) / 2)
             d2 = (on[s][:, 0] - x) ** 2 + (on[s][:, 2] - z) ** 2
@@ -260,7 +265,14 @@ class Fit:
         self.rims['mouth'] = ring
         line = c.head_metres(k['mouth'])
         laid = self.lip_rows(line)
+        if self.person:                                          # the scan has lips: only where they touch is laid down, in the crease between them
+            q = self.rows[lips_.MEET]
+            for path in self.lips:
+                y = self.lift(self.pixels(laid[path][:, [0, 2]]), 2)[:, 1]
+                laid[path, 1] = np.polynomial.Polynomial.fit(share(laid[path]), y, 6)(share(laid[path])) + .0005      # without the crease's own ups and downs
         for n, q in enumerate(self.rows):
+            if self.person and n != lips_.MEET:
+                continue
             self.pin.update(zip(q.tolist(), laid[q]))
             if n >= lips_.MEET:
                 add(B[q], laid[q], f'lip row {n}')
@@ -384,31 +396,34 @@ class Fit:
         _, t, d = lips_.nearest(self.c.head_metres(self.marks['mouth']), P[:, [0, 2]])
         loose = np.clip((d / self.lip_radius - 3) / (1.5 + 4.5 * np.clip(2 - np.minimum(t, 1 - t) / .12, 0, 1)), 0, 1)
         Fs = F[(skin & part)[F].all(1)]
-        for rounds, reach in ((60, .03), (30, .02), (15, .012), (8, .008), (4, .006), (2, .005), (1, .004)):
-            Pn = normals(P, F)
-            d, j = tree.query(P, k=6, workers=CORES)
-            fits = np.einsum('ijk,ik->ij', Sn[j], Pn)
-            d = np.where(fits > .3, d, 9)
-            b = d.argmin(1)
-            i = np.arange(len(P))
-            j, d = j[i, b], d[i, b]
-            use = outer & part & (d < reach)
-            to = np.where(use[:, None], ((S[j] - P) * Sn[j]).sum(1)[:, None] * Sn[j], 0)
-            w = use.astype(float)
-            w[pin] = 1
-            for _ in range(rounds):                         # what has no scan to go to follows its neighbours
-                q = np.maximum(M @ w, 1e-6)
-                to, w = (M @ (to * w[:, None])) / q[:, None], np.maximum(q * .98, use * 1.)
-                to[pin], w[pin] = 0, 1
-            P = self.untangle(no_folds(P, to * (skin * loose)[:, None], Fs), M, outer & part & (loose > .3), tree, Sn)
-            Pn = normals(P, F)                              # and spreads evenly along the surface: a big smile leaves little cheek
-            for _ in range(2 * rounds if reach > .006 else 0):
-                go = M @ P - P
-                P = no_folds(P, ((outer & part) * .5 * loose)[:, None] * (go - (go * Pn).sum(1, keepdims=True) * Pn), Fs)
-        for _ in range(3):                                 # what still lies folded between the lips and the pressed cheek
-            P = self.untangle(P, M, outer & part & (loose < 1), tree, Sn)
-        clear = np.min([np.linalg.norm(P - C, axis=1) - r for C, r in self.eyes.values()], 0) > .018        # the lids are seen to below
-        P = self.lay_down(P, M, outer & part & clear, loose, tree, S, Sn)
+        if self.person:
+            P = self.slide(P, pin, outer & part, S, Sn, tree)
+        else:
+            for rounds, reach in ((60, .03), (30, .02), (15, .012), (8, .008), (4, .006), (2, .005), (1, .004)):
+                Pn = normals(P, F)
+                d, j = tree.query(P, k=6, workers=CORES)
+                fits = np.einsum('ijk,ik->ij', Sn[j], Pn)
+                d = np.where(fits > .3, d, 9)
+                b = d.argmin(1)
+                i = np.arange(len(P))
+                j, d = j[i, b], d[i, b]
+                use = outer & part & (d < reach)
+                to = np.where(use[:, None], ((S[j] - P) * Sn[j]).sum(1)[:, None] * Sn[j], 0)
+                w = use.astype(float)
+                w[pin] = 1
+                for _ in range(rounds):                         # what has no scan to go to follows its neighbours
+                    q = np.maximum(M @ w, 1e-6)
+                    to, w = (M @ (to * w[:, None])) / q[:, None], np.maximum(q * .98, use * 1.)
+                    to[pin], w[pin] = 0, 1
+                P = self.untangle(no_folds(P, to * (skin * loose)[:, None], Fs), M, outer & part & (loose > .3), tree, Sn)
+                Pn = normals(P, F)                              # and spreads evenly along the surface: a big smile leaves little cheek
+                for _ in range(2 * rounds if reach > .006 else 0):
+                    go = M @ P - P
+                    P = no_folds(P, ((outer & part) * .5 * loose)[:, None] * (go - (go * Pn).sum(1, keepdims=True) * Pn), Fs)
+            for _ in range(3):                                 # what still lies folded between the lips and the pressed cheek
+                P = self.untangle(P, M, outer & part & (loose < 1), tree, Sn)
+            clear = np.min([np.linalg.norm(P - C, axis=1) - r for C, r in self.eyes.values()], 0) > .018        # the lids are seen to below
+            P = self.lay_down(P, M, outer & part & clear, loose, tree, S, Sn)
         self.P = P
         P = self.out_of_eyes(P, skin & ~inner)
         if self.cartoon:
@@ -453,6 +468,116 @@ class Fit:
         self.J['neck'], self.J['head'] = nk, np.array([self.mid, nk[1], c.chin_z + .02])
         self.P, self.D = P, D
         return self
+
+    def slide(self, P, pin, on, S, Sn, tree):
+        """A person's face onto the scan as one sheet: every point is drawn straight towards it and free to slide along it, and
+        neighbours keep their places to each other, more loosely each time. Nothing folds, so nothing needs untangling."""
+        F, n = self.F, len(P)
+        e = np.unique(np.sort(F[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), 1), axis=0)
+        E = sparse.coo_matrix((np.r_[np.ones(len(e)), -np.ones(len(e))], (np.tile(np.arange(len(e)), 2), np.r_[e[:, 0], e[:, 1]])), (len(e), n)).tocsr()
+        rim = np.concatenate([self.rims['r'], self.rims['l']])
+        lids = np.clip((cKDTree(P[rim]).query(P)[0] - .002) / .006, 0, 1)                    # the scan's own lids are not where these are
+        hold = np.zeros(n)
+        hold[pin] = 1e4
+        for stiff in (30, 30, 15, 15, 8, 8, 4, 4, 2, 2, 1, 1, 1):
+            N = normals(P, F)
+            d, j = tree.query(P, k=6, workers=CORES)
+            fits = np.einsum('ijk,ik->ij', Sn[j], N)
+            b = np.where(fits > .5, d, 9).argmin(1)
+            i = np.arange(n)
+            j, d, fits = j[i, b], d[i, b], fits[i, b]
+            w = on * lids * (fits > .5) * np.clip(2 - d / .008, 0, 1)
+            L = E.T @ E * stiff
+            # along the scan's normal in full, across it hardly at all: three coordinates, one system
+            q = Sn[j]
+            W = [[sparse.diags(w * (q[:, a] * q[:, b_] + (.02 if a == b_ else 0)) + (hold + 1e-6 if a == b_ else 0)) + (L if a == b_ else 0) for b_ in range(3)] for a in range(3)]
+            go = ((S[j] - P) * q).sum(1) * w
+            right = np.concatenate([go * q[:, a] for a in range(3)])                         # pinned points are where they belong already
+            P = P + spsolve(sparse.bmat(W, format='csc'), right).reshape(3, n).T
+        P = self.smooth_lids(P, E, on)
+        t = F[on[F].all(1)]
+        c = np.cross(P[t[:, 1]] - P[t[:, 0]], P[t[:, 2]] - P[t[:, 0]])
+        c /= np.linalg.norm(c, axis=1, keepdims=True) + 1e-15
+        bent = ((c * normals(P, F)[t].mean(1)).sum(1) < .5).sum()
+        print(f'FACE slid onto the scan as one sheet, {bent} of {len(t)} triangles folded')
+        return P
+
+    def flatten_folds(self, P, faces):
+        """Folds the fit left behind, flattened: wherever two neighbouring faces turn on each other and GNM's own do not, the skin
+        round there is stretched smooth between what lies about it. Nostrils and lips are folded in GNM too and stay."""
+        P, n = P.copy(), len(P)
+        T = self.F[faces]
+        e = np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), 1)
+        own, o = np.tile(np.arange(len(T)), 3), np.lexsort((e[:, 1], e[:, 0]))
+        e, own = e[o], own[o]
+        s = (e[1:] == e[:-1]).all(1)
+        a, b = own[:-1][s], own[1:][s]
+
+        def turn(X):
+            f = np.cross(X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]])
+            f /= np.linalg.norm(f, axis=1, keepdims=True) + 1e-15
+            return (f[a] * f[b]).sum(1)
+        own_folds = turn(self.B) < .4
+        M = averaging(graph(T, n))
+        fixed = np.zeros(n, bool)
+        fixed[np.concatenate([self.border, *self.rims.values()])] = True
+        fixed |= self.inset('eye_sockets', 'mouth_sock')
+        for _ in range(2):                                       # the edges of lids and lips are meant to be sharp
+            fixed |= (M @ fixed.astype(float)) > 0
+        own_folds |= fixed[T[a]].any(1) | fixed[T[b]].any(1)
+        nose = self.c.metres(self.c.face[30:36])            # the creases beside its wings are the face's own: there only what lies folded, and no further
+        d, _ = cKDTree(nose).query(P[:, [0, 2]])
+        nose = (d < .6 * np.linalg.norm(nose[1] - nose[5])) & (P[:, 1] < np.median(P[np.concatenate([self.rims['r'], self.rims['l']]), 1]) + .02)
+        least = np.where(nose[T[a]].any(1), .15, .3)
+        first = None
+        for round_ in range(8):
+            bad = (turn(P) < least) & ~own_folds
+            first = bad.sum() if first is None else first
+            if not bad.any():
+                break
+            near = np.zeros(n)
+            near[np.unique(T[np.r_[a[bad], b[bad]]])] = 1
+            for _ in range(1 + round_ // 2):
+                near = np.maximum(near, (M @ near > 0) * ~nose)
+            u = np.flatnonzero((near > 0) & ~fixed)
+            if not len(u):
+                break
+            for k in range(60):
+                go = u if k < 6 else u[~nose[u]]
+                P[go] += .7 * ((M @ P)[go] - P[go])
+            some = np.zeros(n, bool)
+            some[u] = True
+            P = self.out_of_eyes(P, some)
+        print(f'FACE folds flattened: {first} before, {((turn(P) < least) & ~own_folds).sum()} left')
+        return P
+
+    def smooth_lids(self, P, E, on, wide=.0100):
+        """The skin between a lid's edge and its crease, stretched smooth over the eyeball. GNM's eyes are wide open; squeezed into a
+        narrow drawn eye their lids crumple, and a crumpled lid does not close."""
+        P, rim = P.copy(), np.concatenate([self.rims['r'], self.rims['l']])
+        free = on & (cKDTree(self.B[rim]).query(self.B)[0] < wide)
+        free[rim] = False
+        # only what the open skin holds from outside: the strip ends where it still lies as it was pressed
+        A = (E.T @ E).tocsr()
+        skin = self.inset('skin') & ~self.inset('eye_sockets', 'mouth_sock') | np.isin(np.arange(len(P)), rim)
+        keep = sparse.diags(skin.astype(float))
+        A = keep @ (A - sparse.diags(A.diagonal())) @ keep
+        A = A - sparse.diags(np.asarray(A.sum(1)).ravel())
+        u, held = np.flatnonzero(free), np.flatnonzero(~free)
+        d = cKDTree(P[rim]).query(P)[0]                          # and past the crease the scan has the folds of its own, broken lid
+        w = np.where(on & ~np.isin(np.arange(len(P)), rim), np.clip((.018 - d) / .009, 0, 1), 0)[:, None]
+        G = -A.copy()
+        G.setdiag(0)
+        G = sparse.diags(1 / np.maximum(np.asarray(G.sum(1)).ravel(), 1)) @ G
+        for _ in range(8):
+            P += .5 * w * (G @ P - P)
+        P[u] = spsolve(A[u][:, u].tocsc(), -(A[u][:, held] @ P[held]))
+        for C, r in self.eyes.values():
+            v = P[u] - C
+            d = np.linalg.norm(v, axis=1)
+            q = d < r + self.clear + .0004
+            P[u[q]] = C + v[q] / d[q, None] * (r + self.clear + .0004)
+        return P
 
     def lip_rows(self, line):
         """Lips with a body, whatever the scan has there: often no more than a scratch, and a tusk across it."""
@@ -612,58 +737,83 @@ class Fit:
                 continue
             up, low = halves(P[:, [0, 2]], self.rims[s])
             tu, tl = share(P[up]), share(P[low])
-            meet = along(P[low], tu) + np.c_[0 * tu, 0 * tu, .0012 * np.sin(np.pi * tu)]
+            meet = along(P[low], tu) + np.c_[0 * tu, 0 * tu, (-.0002 if self.person else .0012) * np.sin(np.pi * tu)]       # a person's lids overlap by a hair
             rise = along(P[low] + 0, tl) * 0
             rise[:, 2] = .0008 * np.sin(np.pi * tl)
             mid = (P[up].mean(0) + P[low].mean(0)) / 2
             turn = lambda X: np.arctan2(X[:, 2] - mid[2], X[:, 0] - mid[0])  # noqa: E731
             wide = lambda X: np.hypot(X[:, 2] - mid[2], X[:, 0] - mid[0])  # noqa: E731
             rim, to = np.r_[up[1:-1], low], np.concatenate([(meet - P[up])[1:-1], rise])
-            o = np.argsort(turn(P[rim]))
+            to_edge, o = to, np.argsort(turn(P[rim]))
             q = np.flatnonzero(skin & (np.linalg.norm(P - C, axis=1) < 2.4 * r) & (P[:, 1] < C[1] + .2 * r))
             f = turn(P[q])
             want = np.stack([np.interp(f, turn(P[rim[o]]), to[o, i], period=2 * np.pi) for i in range(3)], 1)
             out = wide(P[q]) / np.interp(f, turn(P[rim[o]]), wide(P[rim[o]]), period=2 * np.pi)
             fade = np.clip((2. - out) / 1., 0, 1)
             fade = fade * fade * (3 - 2 * fade)
-            stop = self.under_the_brow(s, turn, wide, rim, o)             # a lid slides out from under the brow and leaves it where it is
-            if stop is not None:
-                end = np.interp(f, *stop, period=2 * np.pi)
-                fade = np.minimum(fade, np.clip((end - out) / np.maximum(end - 1, 1e-3), 0, 1))
+            over = P[q, 2] > np.interp(P[q, 0], *self.middle(P, up, low))
+            if over.any():                                           # the upper lid: by height over its own edge, evenly from the lashes to the brow
+                band, brow, edge = self.lid_rows(P[up])
+                x = P[q[over], 0]
+                h = P[q[over], 2] - np.interp(x, *edge)
+                k = np.clip((np.interp(x, edge[0], brow) - h) / np.interp(x, edge[0], brow - band), 0, 1)
+                row = np.argsort(P[up, 0])
+                want[over] = np.stack([np.interp(x, P[up[row], 0], (meet - P[up])[row, i]) for i in range(3)], 1)
+                side = np.maximum(np.maximum(edge[0][0] - x, x - edge[0][-1]), 0)
+                fade[over] = (k * k * (1.6 - .6 * k)) * np.clip(1 - side / .004, 0, 1)
             fade = fade[:, None]
             new = np.zeros_like(P)
             new[q] = want * fade
             at = P + new
             v = at[q] - C
             d = np.linalg.norm(v, axis=1, keepdims=True)
-            clear = r + .0014 + .0026 * np.minimum(np.linalg.norm(new[q], axis=1, keepdims=True) / (.3 * r), 1)      # wide faces cut the corner of a ball
+            extra = np.where(np.isin(q, rim), 0, .0012)[:, None] if self.person else .0026                        # the edges of small lids meet where they are
+            clear = r + .0014 + extra * np.minimum(np.linalg.norm(new[q], axis=1, keepdims=True) / (.3 * r), 1)      # wide faces cut the corner of a ball
             to = self.tuck(s, C + v / d * clear)
             at[q] = np.where((d < np.linalg.norm(to - C, axis=1, keepdims=True)) & (fade > 0), to, at[q])
+            if self.person:                                          # edge on edge, into both corners
+                v = P[rim] + to_edge - C
+                d = np.linalg.norm(v, axis=1, keepdims=True)
+                at[rim] = C + v / d * np.maximum(d, r + .0010)
             D[n] = (at - P) / self.BLINK
             D[n][self.G['eyes']] = 0
         return D
 
-    def under_the_brow(self, s, turn, wide, rim, o):
-        """How far out from the middle of the eye, counted in lids, its brow begins, for every direction it covers."""
+    def middle(self, P, up, low, n=60):
+        """The line half way between the two edges of an eye, from corner to corner."""
+        x = np.linspace(P[up][:, 0].min(), P[up][:, 0].max(), n)
+        z = [np.interp(x, *P[e][np.argsort(P[e][:, 0])][:, [0, 2]].T) for e in (up, low)]
+        return x, (z[0] + z[1]) / 2
+
+    def lid_rows(self, edge, n=60):
+        """Over each point of an upper lid's edge, corner to corner: how high the drawn lashes reach, and how high the brow begins."""
+        u = np.linspace(0, 1, n)
+        E = along(edge, u)
+        E = E if E[0, 0] < E[-1, 0] else E[::-1]
+        E[:, 0] = np.maximum.accumulate(E[:, 0]) + 1e-7 * np.arange(n)
         im = cv2.resize(cv2.imread(self.c.f('head/front.png')), (1024, 1024), interpolation=cv2.INTER_AREA)
-        L = cv2.cvtColor(im, cv2.COLOR_BGR2LAB)[..., 0].astype(float)
+        L = cv2.cvtColor(im, cv2.COLOR_BGR2LAB)[..., 0].astype(np.float32)
         skin = cv2.imread(self.c.f('head/seg-front.png'), 0) == 1
+        tone, r = np.median(L[skin]), np.mean([r for _, r in self.eyes.values()])
         eyes = np.any([cv2.dilate(np.asarray(m, np.uint8), np.ones((11, 11))) > 0 for m in self.marks['eye_masks']], 0)
-        dark = skin & ~eyes & (L < .62 * np.median(L[skin]))
-        y, x = np.nonzero(cv2.morphologyEx(dark.astype(np.uint8), cv2.MORPH_OPEN, np.ones((9, 9))))
-        if not len(x):
-            return None
-        xz = self.c.head_metres(np.c_[x, y].astype(float))
-        X = np.c_[xz[:, 0], 0 * xz[:, 0], xz[:, 1]]
-        a, far = turn(X), wide(X) / np.interp(turn(X), turn(self.P[rim[o]]), wide(self.P[rim[o]]), period=2 * np.pi)
-        near = (a > .1) & (a < np.pi - .1) & (far < 2.2)
-        if near.sum() < 200:
-            return None
-        cells = np.linspace(-np.pi, np.pi, 121)
-        mid, k = (cells[1:] + cells[:-1]) / 2, np.digitize(a[near], cells) - 1
-        end = np.array([np.percentile(far[near][k == i], 3) if (k == i).sum() > 3 else 2. for i in range(120)])
-        end = ndimage.gaussian_filter1d(ndimage.minimum_filter1d(end, 5, mode='wrap'), 2, mode='wrap')
-        return mid, np.clip(end - .03, 1.05, 2)
+        hair = cv2.morphologyEx((skin & ~eyes & (L < .62 * tone)).astype(np.uint8), cv2.MORPH_OPEN, np.ones((9, 9))).astype(np.float32)
+        h = np.arange(-.0004, 1.2 * r, .0001)
+        px = self.pixels(np.stack([np.repeat(E[:, 0], len(h)), (E[:, 2:] + h).ravel()], 1)).reshape(n, len(h), 2).astype(np.float32)
+        dark, brows = (cv2.remap(m, px[..., 0], px[..., 1], cv2.INTER_LINEAR) for m in (L, hair))
+        band, brow = np.full(n, .0008), np.full(n, .75 * r)
+        for i in range(n):
+            on = np.flatnonzero((dark[i] < .6 * tone) & (h < .15 * r))
+            if len(on):
+                off = np.flatnonzero(dark[i][on[0]:] >= .6 * tone)
+                band[i] = h[on[0] + off[0]] if len(off) else .0008
+            on = np.flatnonzero((brows[i] > .5) & (h > .2 * r))
+            if len(on):
+                brow[i] = min(brow[i], h[on[0]])
+        band = ndimage.gaussian_filter1d(ndimage.maximum_filter1d(ndimage.median_filter(band, 3), 7), 4) + .0002        # the tips of the lashes, not the dips between
+        brow = ndimage.gaussian_filter1d(ndimage.percentile_filter(brow, 30, 15), 5)
+        band = np.minimum(band, .65 * brow)
+        print(f'FACE lid: lashes {1000 * np.median(band):.1f} mm high, brow {1000 * np.median(brow):.1f} mm over the edge')
+        return band, brow, (E[:, 0], E[:, 2])
 
     def lip_lines(self, P, D, n=200):
         """The upper and the lower lip's edge, evenly spaced, and how every expression moves it."""
@@ -1050,13 +1200,48 @@ class Fit:
         for _ in range(4):
             s = M @ s
         ok = (s > .6) & skin & (far > .005)
-        if self.cartoon:                                         # all round an eye this big: the scan's own lids are lumps against its ball
-            d, _ = cKDTree(P[np.concatenate([self.rims[s] for s in 'rl'])]).query(P)
-            ok |= skin & (d < .018) & (far > .004)
+        # all round the eyes: the scan's own lids are lumps against a cartoon's ball, and a border at a person's lid would be evened out, lid and all
+        d, _ = cKDTree(P[np.concatenate([self.rims[s] for s in 'rl'])]).query(P)
+        ok |= skin & (d < .018) & (far > .004) if self.cartoon else skin & (d < .012) & (far > .002)
+        if self.person:                                          # but never up to where the scan's skin ends: the hole for the face would run out into that edge
+            e = np.sort(np.concatenate([self.T[:, [0, 1]], self.T[:, [1, 2]], self.T[:, [2, 0]]]), 1)
+            e, used = np.unique(e, axis=0, return_counts=True)
+            ends = np.unique(e[used == 1])
+            if len(ends):
+                ok &= (cKDTree(self.V[ends]).query(P)[0] > .006) | (d < .003)
         _, _, d = lips_.nearest(c.head_metres(self.marks['mouth']), P[:, [0, 2]])
         ok |= inner | skin & self.near_face(P) & (far > .004) & (d < 5 * self.lip_radius)
         ok[self.rims['mouth']] = ok[self.rims['l']] = ok[self.rims['r']] = True
-        return self.closed(ok[F].all(1) & skin[F].all(1), (chin + mouth) / 2)
+        keep = self.closed(ok[F].all(1) & skin[F].all(1), (chin + mouth) / 2)
+        for _ in range(12 if self.person else 0):                # a face that hangs on by one side folds over when the border is evened
+            nxt = np.full(len(P), -1)
+            nxt[self.border] = np.roll(self.border, -1)
+            on = sum((nxt[F[:, i]] == F[:, j]).astype(int) + (nxt[F[:, j]] == F[:, i]) for i, j in ((0, 1), (1, 2), (2, 0)))
+            if not (keep & (on > 1)).any():
+                break
+            keep = self.closed(keep & (on < 2), (chin + mouth) / 2)
+        return keep
+
+    def calm_lids(self, near=.011, gone=.021, soft=.004):
+        """The scan where the lids end at the outer corners: a lid it made up, all crumples, that a new one can neither lie on nor
+        be sewn to. Smoothed out before anything is fitted; the drawn lines there are in the paint."""
+        V, T = self.V.copy(), self.T
+        eyes = [self.c.head_metres(q) for q in self.marks['eyes']]
+        mid = np.mean([q[:, 0].mean() for q in eyes])
+        ends = np.array([q[np.abs(q[:, 0] - mid).argmax()] for q in eyes])
+        px = self.view.pixels(V).astype(int).clip(0, 1023)
+        front = V[:, 1] < self.Z[px[:, 1], px[:, 0]] + .02
+        d = np.where(front, cKDTree(ends).query(V[:, [0, 2]])[0], 9)
+        i = np.unique(T[(d[T] < 1.5 * gone).any(1)])
+        w = np.clip((gone - d[i]) / (gone - near), 0, 1)
+        w = (w * w * (3 - 2 * w))[:, None]
+        g = graph(T, len(V))[i][:, i]
+        e = sparse.coo_matrix(sparse.triu(g))
+        step = np.median(np.linalg.norm(V[i][e.row] - V[i][e.col], axis=1))
+        L = sparse.diags(np.asarray(g.sum(1)).ravel()) - g
+        V[i] += w * (spsolve((sparse.eye(len(i)) + (soft / step) ** 2 / 2 * L).tocsc(), V[i]) - V[i])
+        print('FACE the scan\'s lids calmed at the outer corners, at most mm', (np.linalg.norm(V[i] - self.V[i], axis=1).max() * 1000).round(1))
+        return V
 
     def fade_to_the_side(self, P, D, keep, over=.02, least=.3):
         """At the side of the cheeks the moving face meets skin that keeps still: a smile dies away towards there, or the seam is
@@ -1092,7 +1277,6 @@ class Fit:
 
     def one_piece(self, keep):
         from scipy import sparse
-        from scipy.sparse import csgraph
         F, n = self.F, len(self.P)
         for _ in range(12):
             f = F[keep]
@@ -1173,12 +1357,40 @@ class Fit:
         for _ in range(4):
             w = np.maximum(w, .8 * ((M @ (w > 0)) > 0) * (w == 0))
         w[ring] = w[np.concatenate(list(self.rims.values()))] = w[self.inset('eye_sockets', 'mouth_sock')] = 0
+        if self.person:                                          # the border may pass close by a lid, which lies smooth already
+            d, _ = cKDTree(P[np.concatenate([self.rims[s] for s in 'rl'])]).query(P)
+            w *= np.clip((d - .005) / .004, 0, 1)
         near = np.flatnonzero(w)
         for _ in range(12):
             P[near] += (w[near] * .6)[:, None] * ((M @ P)[near] - P[near])
         P[near] = on_scan(P[near])
         self.P = self.out_of_eyes(P, w > 0)
+        if self.person:
+            self.P = self.flatten_folds(self.ease_under_lids(self.P, keep, on_scan), keep)
         return self.P
+
+    def ease_under_lids(self, P, keep, on_scan, wide=.016):
+        """An eyeball pushes the lower lid off the scan, and the skin under it stays behind: a ledge. What the lid stands off is handed
+        on to the skin below, less and less down to the border, so the cheek keeps its form."""
+        T = self.F[keep]
+        rim = np.concatenate([self.rims[s] for s in 'rl'])
+        M, n = averaging(graph(T, len(P))), np.zeros_like(P)
+        on = np.zeros(len(P), bool)
+        on[T] = True
+        n[on] = normals(P, self.F)[on]
+        off = np.zeros(len(P))
+        off[on] = ((P[on] - on_scan(P[on])) * n[on]).sum(1)      # how far it stands out from the scan
+        d, j = cKDTree(P[rim]).query(P)
+        lining = self.inset('eye_sockets', 'mouth_sock')
+        free = on & ~lining & (d < wide) & (d > .0025) & (P[:, 2] < P[rim][j, 2])
+        held = np.isin(np.arange(len(P)), self.border)
+        free &= ~held
+        want = off.copy()
+        for _ in range(400):
+            want[free] = (M @ want)[free]
+        up = np.where(free, np.clip(want - off, 0, None), 0)
+        print('FACE skin under the lids lifted to meet them, at most mm', round(up.max() * 1000, 1))
+        return P + up[:, None] * n
 
     def save(self):
         c, F, keep = self.c, self.F, self.patch()
@@ -1199,10 +1411,9 @@ class Fit:
         for m in self.marks['tusks'] + list(self.marks['eye_masks']):
             gone |= cv2.dilate(np.asarray(m, np.uint8), np.ones((9, 9))) > 0
         over |= gone[px[:, 1], px[:, 0]] & (self.V[:, 1] < self.Z[px[:, 1], px[:, 0]] + .02)
-        rest = self.T[~over[self.T].any(1)]
-        from common import big_pieces
         front = (self.V[:, 1] < max(C[1] for C, _ in self.eyes.values())) & (self.V[:, 2] > c.chin_z)
-        RV, RT = big_pieces(self.out_of_eyes(self.V, front, self.clear + .0016), rest, 1500)      # wide faces once it is reduced
+        RV = self.out_of_eyes(self.V, front, self.clear + .0016)                                 # wide faces once it is reduced
+        RV, RT, _ = compact(RV, crumbs_out(self.T, over, len(RV)))
         out = dict(self.pieces)
         tusks, own = self.tusk_pieces(), self.own_lids(P) if self.cartoon else []
         tv = [q[0] for q in tusks + own]
@@ -1236,7 +1447,7 @@ class Fit:
         ends, line = np.zeros((1024, 1024), np.uint8), np.asarray(self.marks['mouth'], float)
         cv2.polylines(ends, [np.round(along(line, np.linspace(0, 1, 100))).astype(np.int32)], False, 1, 13)
         lid = np.max([np.linalg.norm(self.D[self.names.index(f'eyes_closed_{s}')], axis=1) for s in 'lr' if f'eyes_closed_{s}' in self.names] or [np.zeros(len(P))], 0)
-        c.save('face/openings.npz', eyes=wide(self.marks['eye_masks'], 7), tusks=wide(self.marks['tusks'], 9), corners=ends, tusk_ends=np.array([q[3] for q in tusks]).reshape(-1, 2, 3),
+        c.save('face/openings.npz', eyes=wide(self.marks['eye_masks'], 7), eye_masks=np.array([np.asarray(m) > 0 for m in self.marks['eye_masks']]), tusks=wide(self.marks['tusks'], 9), corners=ends, tusk_ends=np.array([q[3] for q in tusks]).reshape(-1, 2, 3),
                lips=np.concatenate([along(P[q], np.linspace(0, 1, 1500)) for q in self.lips]), mouth_line=line, lip_radius=self.lip_radius, lining=self.inset('mouth_sock')[used],
                lids_V=P[used], lids=lid[used] / max(lid.max(), 1e-9), tusk=np.any([np.asarray(m) > 0 for m in self.marks['tusks']] or [ends * 0 > 1], 0).astype(np.uint8))
         out.update(balls=np.array([[*C, r] for C, r in self.eyes.values()]), talk_lining=self.inset('eye_sockets', 'mouth_sock')[used])
@@ -1266,19 +1477,27 @@ class Fit:
         for q, s in enumerate('rl'):
             C, r = self.eyes[s]
             m = np.asarray(k['eye_masks'][q]) > 0
-            m = cv2.erode(m.astype(np.uint8), np.ones((5, 5))) > 0
-            white = m & (lab[..., 0] > 66) & (np.hypot(lab[..., 1], lab[..., 2]) < 18)
-            dark = cv2.morphologyEx((m & ~white).astype(np.uint8), cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11)))
-            _, cc, st, _ = cv2.connectedComponentsWithStats(dark)
-            iris = ndimage.binary_fill_holes(cc == 1 + st[1:, 4].argmax())
-            cs, _ = cv2.findContours(iris.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-            p = max(cs, key=cv2.contourArea)[:, 0].astype(float)
-            p = p[cv2.distanceTransform(m.astype(np.uint8), cv2.DIST_L2, 5)[p[:, 1].astype(int), p[:, 0].astype(int)] > 4]      # its own edge, not a lid's
-            for _ in range(4):
-                a = np.linalg.lstsq(np.c_[2 * p, np.ones(len(p))], (p ** 2).sum(1), rcond=None)[0]
-                R = np.sqrt(a[2] + a[:2] @ a[:2])
-                off = np.abs(np.linalg.norm(p - a[:2], axis=1) - R)
-                p = p[off < max(1.5, np.percentile(off, 85))]
+            person = k['whites'][q] is not None
+            if person:                                           # narrow, its iris half under a lid: a circle on the edge that shows
+                *a, R = face_marks.iris(m, k['whites'][q])
+                a = np.array(a)
+                y, x = np.mgrid[:1024, :1024]
+                white = m & k['whites'][q] & (np.hypot(x - a[0], y - a[1]) > 1.12 * R)
+                m = cv2.erode(m.astype(np.uint8), np.ones((3, 3))) > 0
+            else:
+                m = cv2.erode(m.astype(np.uint8), np.ones((5, 5))) > 0
+                white = m & (lab[..., 0] > 66) & (np.hypot(lab[..., 1], lab[..., 2]) < 18)
+                dark = cv2.morphologyEx((m & ~white).astype(np.uint8), cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11)))
+                _, cc, st, _ = cv2.connectedComponentsWithStats(dark)
+                iris = ndimage.binary_fill_holes(cc == 1 + st[1:, 4].argmax())
+                cs, _ = cv2.findContours(iris.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+                p = max(cs, key=cv2.contourArea)[:, 0].astype(float)
+                p = p[cv2.distanceTransform(m.astype(np.uint8), cv2.DIST_L2, 5)[p[:, 1].astype(int), p[:, 0].astype(int)] > 4]      # its own edge, not a lid's
+                for _ in range(4):
+                    a = np.linalg.lstsq(np.c_[2 * p, np.ones(len(p))], (p ** 2).sum(1), rcond=None)[0]
+                    R = np.sqrt(a[2] + a[:2] @ a[:2])
+                    off = np.abs(np.linalg.norm(p - a[:2], axis=1) - R)
+                    p = p[off < max(1.5, np.percentile(off, 85))]
             mid = (c.head_metres(a[:2]) - C[[0, 2]]) / r
             d = np.array([mid[0], -np.sqrt(max(1 - mid @ mid, .1)), mid[1]])
             d /= np.linalg.norm(d)
@@ -1295,12 +1514,17 @@ class Fit:
             L = cv2.cvtColor(got, cv2.COLOR_BGR2LAB)
             ok = cv2.remap(m.astype(np.float32), px[..., 0], px[..., 1], cv2.INTER_LINEAR) > .95
             glint = (t < .93) & (L[..., 0] > 60) & (np.hypot(L[..., 1], L[..., 2]) < 30)
+            if person:                                           # not the lid's shade over its top, nor the glint in the pupil
+                ok &= (px[..., 1] > a[1] + .2 * R) | (t < .3)
+                glint = (t < .93) & (L[..., 0] > np.median(L[..., 0][ok & (t > .4) & (t < .8)]) + 14)
             ok &= ~(cv2.dilate(glint.astype(np.uint8), np.ones((13, 25))) > 0)
             row = np.array([np.median(got[i][ok[i]], 0) if ok[i].sum() > 40 else np.full(3, np.nan) for i in range(len(t))])
             for j in range(3):
                 bad = np.isnan(row[:, j])
                 row[bad, j] = np.interp(np.flatnonzero(bad), np.flatnonzero(~bad), row[~bad, j])
             w = ok.astype(np.float32)
+            if person:                                           # what shows is its lower half: the ring colours found there go all round
+                row, w[:] = ndimage.gaussian_filter1d(row, 2, axis=0, mode='nearest'), 0
             blur = lambda z: ndimage.gaussian_filter(z, (1.5, 14), mode=('nearest', 'wrap'))  # noqa: E731
             near = np.dstack([blur((got[..., j] - row[:, None, j]) * w) / (blur(w) + .15) for j in range(3)])
             iris_map = np.clip(row[:, None] + near, 0, 1)
@@ -1308,7 +1532,17 @@ class Fit:
             fibre = ndimage.gaussian_filter1d(z, 1.2, mode='wrap') + .7 * ndimage.gaussian_filter1d(z[::-1], 3, mode='wrap')
             lit = cv2.cvtColor(iris_map.astype(np.float32), cv2.COLOR_BGR2LAB)[..., 0]
             iris_map *= 1 + .16 * fibre[None, :, None] * (np.clip((lit - 12) / 14, 0, 1) * (t < .95))[..., None]
-            bright = np.median(im[white], 0)
+            if person:                                           # dark under the upper lid, bright below: as much as it is drawn
+                y, x = np.nonzero(m & (np.hypot(*(np.indices(m.shape)[::-1] - a[:, None, None])) < .9 * R))
+                far, down = np.hypot(x - a[0], y - a[1]) / R, (y - a[1]) / R
+                shade = im[y, x].sum(1) / np.maximum(np.interp(far, t[:, 0], row.sum(1)), .05)
+                use = (far > .45) & (shade < 1.6)
+                cells = [(down[q].mean(), np.median(shade[q])) for lo in np.arange(-.9, .9, .15) for q in [use & (down >= lo) & (down < lo + .15)] if q.sum() > 15]
+                k1, k0 = np.polyfit(*np.array(cells).T, 1) if len(cells) > 3 else (.3, 1.)
+                k0, k1 = np.clip(k0, .74, 1.1), np.clip(k1, 0, .45)                 # no darker: the real lid throws a shade too
+                print(f'FACE iris {s} drawn with shade {k0:.2f} {k1:+.2f} downwards')
+                iris_map *= np.clip(k0 - k1 * np.sin(f) * np.sign(e2[2]) * np.minimum(t, 1), .25, 1.3)[..., None]
+            bright = np.median(im[white], 0) if not person else np.percentile(im[white], 65, axis=0)
             y, x = np.mgrid[:n, :n].astype(np.float32)
             u, v = (x + .5) / n - .5, .5 - (y + .5) / n
             theta, phi = np.hypot(u, v) / .48 * np.radians(115), np.arctan2(v, u) % (2 * np.pi)
@@ -1316,7 +1550,7 @@ class Fit:
             tex = cv2.remap(np.concatenate([iris_map, iris_map[:, :1]], 1).astype(np.float32), (phi / 2 / np.pi * 720).astype(np.float32), (tt / 1.25 * 199).astype(np.float32),
                             cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
             out = np.clip((tt - 1.02) / .15, 0, 1)[..., None]
-            sheet.append(tex * (1 - out) + bright * out)
+            sheet.append((tex, out, bright))
             pts, uv = [C + r * d], [[.5, .5]]
             for a_ in th[1:-1]:
                 pts += list(C + r * (np.cos(a_) * d + np.sin(a_) * (np.cos(ph)[:, None] * e1 + np.sin(ph)[:, None] * e2)))
@@ -1342,6 +1576,8 @@ class Fit:
             UV.append(np.array(uv) * [.5, 1] + [.5 * q, 0])
             print(f'FACE eye {s}: ball {2 * r * 100:.1f} cm, iris {np.degrees(wide):.0f} degrees, looking {np.degrees(np.arcsin(d[0])):+.0f} across {np.degrees(np.arcsin(d[2])):+.0f} up')
         (c.work / 'tex').mkdir(exist_ok=True)
+        same = person and np.mean([q[2] for q in sheet], 0)       # one person, one white
+        sheet = [tex * (1 - out) + (same if person else own) * out for tex, out, own in sheet]
         cv2.imwrite(c.f('tex/Eyes_C.jpg'), (np.hstack(sheet) * 255 + .5).clip(0, 255).astype(np.uint8), [cv2.IMWRITE_JPEG_QUALITY, 94])
         return {'Eyes_V': np.concatenate(V).astype(np.float32), 'Eyes_T': np.concatenate(T).astype(np.int32), 'Eyes_uv': np.concatenate(UV).astype(np.float32)}
 
@@ -1376,6 +1612,17 @@ class Fit:
                 col_.append(shot(X, T, col, (-.55 * np.ptp([lo[0], hi[0]]), lo[2] - .02), (hi[2] - lo[2] + .04) / 520, 520))
             tiles.append(np.vstack(col_))
         cv2.imwrite(c.f('scratch/face-fit.jpg'), np.hstack(tiles)[..., ::-1])
+
+
+def crumbs_out(T, over, n, least=1500, own=50):
+    """The faces left when the points `over` are cut away, without the crumbs the cut made. A piece that lay by itself before, such as
+    the strip of skin that shows between two collars, is the character's own."""
+    rest = T[~over[T].any(1)]
+    before = csgraph.connected_components(graph(T, n), directed=False)[1]
+    after = csgraph.connected_components(graph(rest, n), directed=False)[1]
+    cut = np.bincount(before, over) > 0
+    size = np.bincount(after)[after]
+    return rest[np.where(cut[before], size > least, size > own)[rest].all(1)]
 
 
 @njit(cache=True)

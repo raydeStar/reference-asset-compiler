@@ -57,6 +57,10 @@ def run(together, env, log):
     return bad
 
 
+def blender(script, *a):
+    return [str(find_blender()), '-b', '--factory-startup', '--python-exit-code', '1', '--python', str(HERE / script), '--', *a]
+
+
 def model_files(path, blend):
     """The finished textures onto the model, and for a talking face its expressions."""
     work, spec = path.parent, json.loads(path.read_text(encoding='utf-8'))
@@ -67,7 +71,7 @@ def model_files(path, blend):
         out.append([sys.executable, '-c', 'import shutil, sys; sys.path.insert(0, sys.argv.pop(1)); shutil.rmtree(sys.argv[3], ignore_errors=True); '
                     'from reference_asset_compiler.cli import main; sys.exit(main())',
                     str(HERE.parents[1] / 'src'), 'face-rig', str(work / 'character.glb'), str(to), '--shapes', str(work / 'face/fitted.npz'), '--placement',
-                    str(work / 'face/placement.json'), '--teeth-back-mm', '0', '--teeth-scale', '1', '--crown-mm', '12.5' if spec.get('teeth') == 'pointed' else '8.5', '--no-lid-paint', '--sewn', *parts])
+                    str(work / 'face/placement.json'), '--teeth-back-mm', '0', '--teeth-scale', '1', '--crown-mm', '12.5' if spec.get('teeth') == 'pointed' else '8.5', '--no-lid-paint', '--sewn', *([] if spec.get('face_points') else ['--whole-jaw']), *parts])
     return out
 
 
@@ -99,7 +103,7 @@ def trellis(path):
 def commands(step, path, before):
     """What to run, in order. A list of commands in place of one means side by side."""
     work, py = path.parent, lambda s, *a: [sys.executable, '-W', 'ignore', str(HERE / s), str(path), *a]
-    blend = lambda s, *a: [str(find_blender()), '-b', '--factory-startup', '--python-exit-code', '1', '--python', str(HERE / s), '--', *a]  # noqa: E731
+    blend = blender
     if step == 'measure':
         out = []
         drawn = json.loads(path.read_text(encoding='utf-8')).get('drawn', [])
@@ -175,7 +179,7 @@ def recipe(path):
         out['notes'] = f'No drawing of the {not_drawn(spec)}: made up by a picture model.'
     if talking:
         out['face_bones'] = True
-        out['teeth_look'] = {'roughness': .7, 'specular': .15}     # wetter ones show the sky's blue at the back of the mouth
+        out['teeth_look'] = {'roughness': .7, 'specular': .15, 'albedo': 1.5}     # wetter ones show the sky's blue, darker ones are lost under the lip
     if spec.get('face_points'):                         # no grown person: joints from the drawing, and no human body to check them with
         out.update(drawn_points='points.json', body_fit=False)
     return out

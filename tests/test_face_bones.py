@@ -38,6 +38,19 @@ def test_gaze_pivot_when_part_of_the_ball_stays_narrow():
     assert report["yaw"]["degrees"] == pytest.approx(16, abs=.3)
 
 
+def test_gaze_pivot_of_a_narrow_eye_of_which_less_than_half_turns():
+    centre = np.array([.034, -.02, 1.62])
+    d = np.random.default_rng(5).normal(size=(900, 3))
+    rest = centre + d / np.linalg.norm(d, axis=1, keepdims=True) * .0125
+    left, up = rotate(rest, centre, [0, 1], 16), rotate(rest, centre, [1, 2], -12)
+    stays = np.clip((np.abs(rest[:, 2] - centre[2]) / .0125 - .38) / .5, 0, 1)[:, None]   # over and under the lids it is held back
+    for moved in (left, up):
+        moved += (rest - moved) * stays * .8
+    found, report = eye_fit(rest, left, up)
+    assert found == pytest.approx(centre, abs=4e-4)
+    assert report["pitch"]["degrees"] == pytest.approx(-12, abs=.5)
+
+
 def test_jaw_recovers_partial_influence_and_refuses_translation():
     centre = np.array([.01, .03, 1.55])
     rest = centre + np.random.default_rng(8).normal(size=(60, 3)) * .015 - [0, .05, .01]

@@ -1290,6 +1290,7 @@ if __name__ == '__main__':
     p.add_argument('--size', type=int, default=4096)
     p.add_argument('--only', choices=MATERIALS, help='one of the three; build.py paints them side by side')
     p.add_argument('--surfaces-only', action='store_true', help='keep the colours already painted; only make the materials again')
+    p.add_argument('--carry', metavar='FINISHED', help='then lay the skin of this finished folder over the new one (carry.py)')
     a = p.parse_args()
     painter = Painter(Character(a.character), a.size)
     todo = [a.only] if a.only else MATERIALS
@@ -1297,3 +1298,6 @@ if __name__ == '__main__':
         for m in todo:
             painter.paint(m)
     materials.run(painter, todo)
+    if a.carry:
+        import carry
+        carry.carry(painter, a.carry)

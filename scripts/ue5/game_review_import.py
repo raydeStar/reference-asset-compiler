@@ -154,7 +154,7 @@ def import_mesh():
     return mesh
 
 
-def import_texture(file, srgb, kind):
+def import_texture(file, srgb, kind, always_sharp=False):
     key = (file, kind)
     if key in TEXTURES:
         return TEXTURES[key]
@@ -175,6 +175,7 @@ def import_texture(file, srgb, kind):
         tex.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_MASKS)
     elif kind == 'normal':
         tex.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_NORMALMAP)
+    tex.set_editor_property('never_stream', always_sharp)
     save(tex)
     TEXTURES[key] = tex
     return tex
@@ -296,7 +297,9 @@ def make_material(slot, e, look, suffix=''):
     base_tex = None
     if e.get('base'):
         base_tex = lib.create_material_expression(m, unreal.MaterialExpressionTextureSample, -900, 0)
-        base_tex.texture = import_texture(e['base'], True, 'colour')
+        # an eye shows a tenth of its texture on a few pixels: streamed, Unreal loaded a 64-pixel copy and Remora's pupils were
+        # gone (2026-12-31). Kept whole it costs about 4 MB.
+        base_tex.texture = import_texture(e['base'], True, 'colour', always_sharp=kind == 'eyes')
         colour, pin = base_tex, 'RGB'
         if translucent:
             link_property(base_tex, 'A', P.MP_OPACITY)

@@ -94,6 +94,16 @@ def test_a_hand_that_did_not_lock_on_is_not_judged(fitted):
     assert (verdict["hand_l"], verdict["hand_r"]) == ("unsure", "wrong")
 
 
+def test_a_thick_sleeve_costs_only_its_own_arm(fitted):
+    parts = ("head", "hips", "spine_1", "spine_2", "spine_3", "left_arm", "left_elbow", "right_arm", "right_elbow",
+             "left_leg", "left_knee", "right_leg", "right_knee")
+    run = {"off_mm": dict.fromkeys(parts, 8.) | {"right_arm": 25.}}
+    assert body_fit.believable(run, 1.75) == []
+    assert body_fit.loose_arms(run, 1.75) == {"upperarm_r", "lowerarm_r", "hand_r"}
+    run["off_mm"]["right_arm"] = 60.                                # no arm at all
+    assert body_fit.believable(run, 1.75)
+
+
 def landmarks(fitted, floor=0.):
     joints = {k: body_fit._to_blender(v, floor) for k, v in fitted.items()}
     joints["head_end"] = [0., 0., 1.7 + floor]

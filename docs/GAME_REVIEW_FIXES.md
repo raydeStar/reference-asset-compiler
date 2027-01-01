@@ -51,6 +51,10 @@ reuse an attempt it says which setting differs; build in full then.
 | Cloth is the wrong colour, trims are right | | `material_look` with `cloth_tint` (below) |
 | The outfit or build is not the drawing's: belt, hem, folds, trims, proportions | The generated model drifted from its concept | Not a recipe setting. `rac match-artwork` on the character GLB, before rigging ([MATCH_ARTWORK.md](MATCH_ARTWORK.md)) |
 | Face, neck or ears glow red where light meets shadow | The skin profile holds the engine's starting values, so red light spreads across the whole head | Rebuild. Since 2026-12-23 the import writes measured skin into the profile. `skin_look.scatter` below 1 only hides it |
+| Pale, blurred eyes without pupils in the game, sharp ones in Blender | Unreal streamed in a tiny copy of the eye texture | Rebuild from `06-unreal`. Since 2026-12-31 the import keeps eye textures whole (about 4 MB) |
+| Trouser knees stick out sideways over the boots, on a character with a long coat | The knee bags out further than `coat.leg_clearance_m`, so the coat's bones carried it | Rebuild from `04-finish`. Since 2026-12-31 a whole sheet is coat or trousers (`sheets_all_coat`, `sheets_all_legs` in `*.coat.json`; expect at least one of each). Both 0: coat and trousers are joined under the belt, raise `leg_clearance_m` |
+| A dark crack between collar and neck when the head turns | The neck follows the head, the shirt the chest | Rebuild from `04-finish`. Since 2026-12-31 the collar moves with the neck for 3 cm from the seam (`collar` in the finish log counts the points) |
+| Every expression on `face.jpg` looks like idle | The game's face keeps an expression of its own (the portrait Ennix's smile) | Rebuild from `07-closeups`. The review now compares the mesh with what it asked for and sets the shapes itself (`set_by_review` in `done.json`). The game's own table still has to be set when the head is installed |
 | Everything is flat grey, once | Shaders were still compiling | Nothing. Take the picture again |
 
 **Recolouring cloth.** `cloth_tint` moves grey and blue cloth and leaves gold, leather and teal detail alone. `tint` is
